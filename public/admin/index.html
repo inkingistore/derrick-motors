@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DERRICK Motors Admin</title>
+    <meta name="robots" content="noindex, nofollow">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/admin/admin.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+</head>
+<body>
+    <!-- Login Screen -->
+    <div class="login-screen" id="loginScreen">
+        <div class="login-card">
+            <div class="login-logo">
+                <span class="logo-icon"><i class="fas fa-gem"></i></span>
+                <span>DERRICK <span>Motors</span></span>
+            </div>
+            <h1>Admin Panel</h1>
+            <p class="login-sub">Sign in to manage your cars</p>
+            <form id="loginForm">
+                <label for="password">Password</label>
+                <div class="password-field">
+                    <input type="password" id="password" placeholder="Enter admin password" required>
+                    <button type="button" class="toggle-password" id="togglePassword" aria-label="Show password">
+                        <i class="fas fa-eye"></i>
+                    </button>
+                </div>
+                <p class="login-error" id="loginError"></p>
+                <button type="submit" class="btn-primary" id="loginBtn">
+                    <span>Sign In</span>
+                    <i class="fas fa-arrow-right"></i>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Dashboard -->
+    <div class="dashboard" id="dashboard" style="display:none">
+        <header class="admin-header">
+            <div class="admin-nav">
+                <a href="/" class="admin-logo">
+                    <span class="logo-icon"><i class="fas fa-gem"></i></span>
+                    <span>DERRICK <span>Motors</span>&nbsp;· Admin</span>
+                </a>
+                <div class="admin-nav-actions">
+                    <a href="https://wa.me/250796882681" target="_blank" rel="noopener" class="btn-wa"><i class="fab fa-whatsapp"></i> WhatsApp</a>
+                    <a href="/" target="_blank" class="btn-ghost"><i class="fas fa-external-link-alt"></i> View Site</a>
+                    <button id="logoutBtn" class="btn-ghost"><i class="fas fa-sign-out-alt"></i> Logout</button>
+                </div>
+            </div>
+        </header>
+
+        <main class="admin-main">
+            <div class="admin-toolbar">
+                <div>
+                    <h2>Your Cars</h2>
+                    <p id="carCount">Loading...</p>
+                </div>
+                <button class="btn-primary" id="addCarBtn">
+                    <i class="fas fa-plus"></i>
+                    Add Car
+                </button>
+            </div>
+
+            <div class="settings-card">
+                <div class="settings-header">
+                    <h3><i class="fas fa-palette"></i> Website Settings</h3>
+                    <p>Manage the look of your public site</p>
+                </div>
+                <div class="settings-body">
+                    <div class="settings-field">
+                        <div class="settings-label">
+                            <strong>Car Categories</strong>
+                            <span>Add or remove category options for your cars</span>
+                        </div>
+                        <div class="category-manager">
+                            <div class="category-chips" id="categoryChips"></div>
+                            <div class="category-add">
+                                <input type="text" id="newCategoryName" placeholder="e.g. Truck, Van, Luxury" maxlength="20">
+                                <button type="button" class="btn-primary" id="addCategoryBtn">
+                                    <i class="fas fa-plus"></i> Add
+                                </button>
+                            </div>
+                            <p id="categoryStatus" class="settings-status"></p>
+                        </div>
+                    </div>
+
+                    <div class="settings-field">
+                        <div class="settings-label">
+                            <strong>Hero Image</strong>
+                            <span>The big photo on the front page</span>
+                        </div>
+                        <div class="hero-settings">
+                            <div class="hero-preview" id="heroPreview">
+                                <img id="heroPreviewImg" alt="Current hero image" style="display:none">
+                                <div class="hero-preview-placeholder" id="heroPreviewPlaceholder">
+                                    <i class="fas fa-camera"></i>
+                                    <span>No custom hero set — using the default</span>
+                                </div>
+                            </div>
+                            <div class="hero-actions">
+                                <input type="file" id="heroImageFile" accept=".jpg,.jpeg,.png,.webp" hidden>
+                                <button class="btn-primary" id="heroUploadBtn">
+                                    <i class="fas fa-cloud-upload-alt"></i>
+                                    Upload New
+                                </button>
+                                <button class="btn-ghost" id="heroResetBtn">
+                                    <i class="fas fa-undo"></i>
+                                    Reset to Default
+                                </button>
+                                <p id="heroStatus" class="settings-status"></p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="cars-table-wrap" id="carsTableWrap">
+                <table class="cars-table">
+                    <thead>
+                        <tr>
+                            <th>Image</th>
+                            <th>Name</th>
+                            <th>Category</th>
+                            <th>Price (RWF)</th>
+                            <th>Range</th>
+                            <th>Location</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="carsTableBody"></tbody>
+                </table>
+                <div class="empty-state" id="emptyState" style="display:none">
+                    <i class="fas fa-car"></i>
+                    <p>No cars yet. Add your first car.</p>
+                </div>
+            </div>
+
+            <!-- ===== EV Charging Data ===== -->
+            <div class="settings-card" style="margin-top:28px">
+                <div class="settings-header">
+                    <h3><i class="fas fa-bolt"></i> EV Charging Data</h3>
+                    <p>Connected data sources, sync health and manual runs. Credentials stay on the server.</p>
+                </div>
+                <div class="settings-body">
+
+                    <div class="settings-field">
+                        <div class="settings-label">
+                            <strong>Data sources</strong>
+                            <span id="chargingSourcesHint">Loading...</span>
+                        </div>
+                        <div id="chargingSources" style="display:grid;gap:8px;width:100%">
+                            <span class="settings-status">Loading...</span>
+                        </div>
+                        <div style="display:flex;gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap">
+                            <button class="btn-primary" id="chargingSyncBtn">
+                                <i class="fas fa-rotate"></i> Sync all sources
+                            </button>
+                            <button class="btn-ghost" id="chargingRefreshBtn">
+                                <i class="fas fa-rotate"></i> Refresh status
+                            </button>
+                            <span id="chargingSyncStatus" class="settings-status"></span>
+                        </div>
+                    </div>
+
+                    <div class="settings-field" style="border-top:1px solid var(--border);padding-top:18px">
+                        <div class="settings-label">
+                            <strong>Recent sync runs</strong>
+                            <span>Newest first. A source with no credentials is skipped, not failed.</span>
+                        </div>
+                        <div id="chargingRuns" style="display:grid;gap:8px;width:100%">
+                            <span class="settings-status">Loading...</span>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- ===== AI Tools ===== -->
+            <div class="settings-card" style="margin-top:28px">
+                <div class="settings-header">
+                    <h3><i class="fas fa-robot"></i> AI Tools</h3>
+                    <p>Scrape cars from a website or auto-enrich your inventory with AI</p>
+                </div>
+                <div class="settings-body">
+
+                    <div class="settings-field">
+                        <div class="settings-label">
+                            <strong>Car Listing Scraper</strong>
+                            <span>Paste a car URL to pull it into stock. A single car page imports that one car with all its photos; a listing page imports every car on it.</span>
+                        </div>
+                        <div style="display:flex;gap:8px;width:100%">
+                            <input type="url" id="scrapeUrl" placeholder="https://car-site.example/vehicles-for-sale" style="flex:1;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-soft);color:var(--text)">
+                            <button class="btn-primary" id="scrapeBtn"><i class="fas fa-search"></i> Scan</button>
+                        </div>
+                        <div id="scrapeStatus" class="settings-status"></div>
+                        <div id="aiEnrichBox" style="display:none;margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
+                            <strong style="font-size:13px;display:block;margin-bottom:6px">After import: enrich with AI (descriptions + categories)?</strong>
+                            <button class="btn-primary" id="enrichImportedBtn"><i class="fas fa-wand-magic-sparkles"></i> Enrich Imported with AI</button>
+                        </div>
+                        <div id="scrapeResults" style="margin-top:12px;display:none">
+                            <div id="scrapePreview" style="display:grid;gap:10px;max-height:340px;overflow:auto;padding:4px"></div>
+                            <div style="display:flex;gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap">
+                                <button class="btn-primary" id="scrapeImportBtn">
+                                    <i class="fas fa-cloud-arrow-down"></i> Import Selected
+                                </button>
+                                <span id="scrapeCount" class="settings-status"></span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="settings-field" style="border-top:1px solid var(--border);padding-top:18px">
+                        <div class="settings-label">
+                            <strong>Enrich All Cars (AI)</strong>
+                            <span>Generates Kinyarwanda descriptions, keywords, fuel/transmission/category for every car in stock.</span>
+                        </div>
+                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                            <button class="btn-primary" id="enrichAllBtn"><i class="fas fa-wand-magic-sparkles"></i> Enrich All Cars</button>
+                            <span id="enrichAllStatus" class="settings-status"></span>
+                        </div>
+                        <div id="enrichProgress" style="display:none;margin-top:10px;background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:13px;max-height:200px;overflow:auto"></div>
+                    </div>
+
+                    <div class="settings-field" style="border-top:1px solid var(--border);padding-top:18px">
+                        <div class="settings-label">
+                            <strong>Saved Leads</strong>
+                            <span>Customers the AI assistant captured (test drives / call-backs).</span>
+                        </div>
+                        <div id="leadsList" style="display:grid;gap:8px;width:100%">
+                            <span class="settings-status">Loading...</span>
+                        </div>
+                        <button class="btn-ghost" id="refreshLeadsBtn" style="margin-top:8px"><i class="fas fa-rotate"></i> Refresh</button>
+                    </div>
+
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Car Modal -->
+    <div class="modal-overlay" id="carModal" style="display:none">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 id="modalTitle">Add Car</h3>
+                <button class="modal-close" id="modalClose" aria-label="Close"><i class="fas fa-times"></i></button>
+            </div>
+            <form id="carForm">
+                <input type="hidden" id="carId">
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="carName">Car Name *</label>
+                        <input type="text" id="carName" placeholder="e.g. BYD Yuan Up" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="carCategory">Category *</label>
+                        <select id="carCategory" required></select>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="carYear">Year *</label>
+                        <input type="number" id="carYear" placeholder="e.g. 2025" min="1990" max="2030" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="carLocation">Location *</label>
+                        <input type="text" id="carLocation" placeholder="e.g. Kigali Showroom" required>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="carPrice">Price (RWF) *</label>
+                        <input type="number" id="carPrice" placeholder="e.g. 34500000" min="0" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="carBadge">Badge (optional)</label>
+                        <input type="text" id="carBadge" placeholder="e.g. Popular, New, Long Range">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="carRange">Range</label>
+                        <input type="text" id="carRange" placeholder="e.g. 401 km">
+                    </div>
+                    <div class="form-group">
+                        <label for="carBattery">Battery</label>
+                        <input type="text" id="carBattery" placeholder="e.g. 45 kWh">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Car Photo</label>
+                    <div class="upload-box" id="uploadBox">
+                        <input type="file" id="carImageFile" accept=".jpg,.jpeg,.png,.webp" hidden>
+                        <div class="upload-preview" id="uploadPreview" style="display:none">
+                            <img id="previewImg" alt="Car preview">
+                            <button type="button" class="remove-photo" id="removePhoto"><i class="fas fa-times"></i></button>
+                        </div>
+                        <div class="upload-placeholder" id="uploadPlaceholder">
+                            <i class="fas fa-cloud-upload-alt"></i>
+                            <p>Click to upload a photo</p>
+                            <span>JPG, PNG or WEBP - max 5MB</span>
+                        </div>
+                    </div>
+                    <input type="hidden" id="carImage" value="">
+                    <input type="hidden" id="carGallery" value="">
+                </div>
+
+                <div class="form-group" id="galleryGroup">
+                    <label>Gallery Photos</label>
+                    <div class="gallery-thumbs" id="galleryThumbs"></div>
+                    <div class="gallery-actions">
+                        <input type="file" id="galleryImageFiles" accept=".jpg,.jpeg,.png,.webp" multiple hidden>
+                        <button type="button" class="btn-ghost" id="addGalleryBtn"><i class="fas fa-images"></i> Add Photos</button>
+                        <span class="gallery-note">Add extra photos for this car (max 5MB each)</span>
+                    </div>
+                </div>
+
+                <p class="form-error" id="formError"></p>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn-ghost" id="modalCancel">Cancel</button>
+                    <button type="submit" class="btn-primary" id="saveCarBtn">
+                        <span>Save Car</span>
+                        <i class="fas fa-check"></i>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Confirm Modal -->
+    <div class="modal-overlay" id="confirmModal" style="display:none">
+        <div class="modal modal-sm">
+            <div class="modal-header">
+                <h3 id="confirmTitle"><i class="fas fa-trash"></i> Confirm</h3>
+                <button class="modal-close" id="confirmClose" aria-label="Close"><i class="fas fa-times"></i></button>
+            </div>
+            <p class="confirm-text" id="confirmText">Are you sure?</p>
+            <div class="modal-footer">
+                <button class="btn-ghost" id="confirmCancel">Cancel</button>
+                <button class="btn-danger" id="confirmOkBtn"><i class="fas fa-trash"></i> Delete</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/admin/admin.js"></script>
+</body>
+</html>

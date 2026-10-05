@@ -1,0 +1,53 @@
+import { Router } from 'express';
+import * as scraper from '../services/scraper';
+import { db } from '../db';
+import { requireAdmin } from '../middleware/require-admin';
+import { invalidateCarCache } from '../services/inventory';
+import type { ScrapedCar } from '../services/scraper';
+
+export const scrapeRouter = Router();
+
+// Scan a car listing URL and return candidates.
+scrapeRouter.post('/scan', requireAdmin, async (req, res) => {
+  const { url } = req.body || {};
+  if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
+  try {
+    const result = await scraper.scanCarUrl(url);
+    res.json(result);
+  } catch (err) {
+    console.error('scrape error:', (err as Error).message);
+    res.status(500).json({ error: (err as Error).message || 'Scrape failed' });
+  }
+});
+
+// Import scraped/selected candidates into inventory.
+scrapeRouter.post('/import', requireAdmin, (req, res) => {
+  const { items } = req.body || {};
+  if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'items required' });
+
+  const created = [];
+  for (const it of items as ScrapedCar[]) {
+    if (!it.name) continue;
+    const yearMatch = String(it.year || it.name || '').match(/\b(19|20)\d{2}\b/);
+    const car = {
+      name: String(it.name).trim().slice(0, 120),
+      id: db.cars.nextId(),
+      category: String(it.category || it.body || 'sedan').toLowerCase(),
+      price: Number(it.price) || 0,
+      year: yearMatch ? Number(yearMatch[0]) : Number(it.year) || null,
+      location: String(it.location || 'Kigali').trim() || null,
+      range: String(it.range || ''),
+      battery: String(it.battery || ''),
+      badge: String(it.badge || ''),
+      image: String(it.image || ''),
+      gallery: Array.isArray(it.gallery) ? it.gallery : [],
+      source_url: String(it.url || ''),
+      notes: String(it.notes || ''),
+      status: 'available' as const,
+    };
+    const saved = db.cars.insert(car);
+    created.push(saved);
+  }
+  invalidateCarCache();
+  res.status(201).json({ imported: created.length, cars: created });
+});

@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DERRICK Motors — Fine Automobiles in Kigali</title>
+    <meta name="description" content="DERRICK Motors — fine pre-owned and new automobiles in Kigali. Inspected cars, honest prices in RWF, cash or installment. Chat with our AI assistant 24/7.">
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "AutomobileBusiness",
+        "name": "DERRICK Motors",
+        "telephone": "+250796882681",
+        "address": {
+            "@type": "PostalAddress",
+            "addressLocality": "Kigali",
+            "addressRegion": "Kicukiro",
+            "addressCountry": "RW"
+        },
+        "openingHours": "Mo-Sa 08:00-18:00",
+        "priceRange": "RWF",
+        "description": "Fine pre-owned and new automobiles in Kigali — inspected cars, honest all-inclusive prices, cash or installment (ideni)."
+    }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/viewer.css">
+</head>
+<body>
+
+    <!-- Top ribbon -->
+    <div class="announce">
+        <span class="announce-dot"></span> AI Assistant online — chat in the corner for instant help
+    </div>
+
+    <!-- Header -->
+    <header class="header">
+        <div class="header-inner">
+            <a href="#home" class="brand">
+                <span class="brand-mark">DM</span>
+                <span class="brand-name">DERRICK <em>Motors</em></span>
+            </a>
+            <nav class="header-nav">
+                <a href="#inventory">Collection</a>
+                <a href="#charging">Charging</a>
+                <a href="#why">Why Us</a>
+                <a href="#pay">Payment</a>
+                <a href="#contact">Contact</a>
+            </nav>
+            <div class="header-actions">
+                <a href="tel:+250796882681" class="header-phone" aria-label="Call +250 796 882 681">
+                    <i class="fas fa-phone"></i>
+                    <span id="headerPhone">+250 796 882 681</span>
+                </a>
+                <a href="https://wa.me/250796882681?text=Hello%20DERRICK%20Motors!%20I%20want%20to%20find%20a%20car." class="btn btn-ghost btn-wa" target="_blank" rel="noopener">
+                    <i class="fab fa-whatsapp"></i> <span class="wa-text">WhatsApp</span>
+                </a>
+                <button class="mobile-toggle" id="mobileToggle" aria-label="Menu"><i class="fas fa-bars"></i></button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Hero -->
+    <section class="hero" id="home">
+        <div class="hero-media">
+            <img id="heroImg" src="https://images.unsplash.com/photo-1494976388531-d1058494cdd8?w=1600&q=80" alt="Fine automobile">
+        </div>
+        <div class="hero-overlay"></div>
+        <div class="hero-inner">
+            <span class="hero-eyebrow">DERRICK Motors · Kigali</span>
+            <h1>Own the road.<br><span class="serif">Drive in elegance.</span></h1>
+            <p class="hero-sub">A curated collection of inspected automobiles — petrol, diesel and electric — with honest prices in RWF, cash or flexible ideni.</p>
+            <div class="hero-actions">
+                <a href="#inventory" class="btn btn-gold btn-large"><i class="fas fa-car"></i> View Collection</a>
+                <a href="#pay" class="btn btn-outline-light btn-large">Payment Plans</a>
+            </div>
+            <div class="hero-meta" id="heroMeta">
+                <div class="hm"><strong id="hmCars">—</strong><span>In stock</span></div>
+                <div class="hm"><strong>30%</strong><span>Ideni deposit</span></div>
+                <div class="hm"><strong>3–6</strong><span>Months to pay</span></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Horline -->
+    <div class="rule"><div class="rule-line"></div></div>
+
+    <!-- Trust ribbon -->
+    <div class="trust-ribbon">
+        <div class="trust-ribbon-inner">
+            <span><i class="fas fa-clipboard-check"></i> Inspected Before Listing</span>
+            <span><i class="fas fa-receipt"></i> All-Inclusive Pricing, No Surprises</span>
+            <span><i class="fas fa-car-side"></i> Test Drive First, Pay After</span>
+            <span><i class="fas fa-clock"></i> 24-Hour Reply Guarantee</span>
+        </div>
+    </div>
+
+    <!-- Collection -->
+    <section class="section" id="inventory">
+        <div class="container">
+            <div class="section-head">
+                <div>
+                    <span class="tag">The Collection</span>
+                    <h2>Available <span class="serif">Automobiles</span></h2>
+                </div>
+                <div class="filter-sort">
+                    <select id="sortSel" aria-label="Sort">
+                        <option value="featured">Featured</option>
+                        <option value="price-asc">Price · Low to High</option>
+                        <option value="price-desc">Price · High to Low</option>
+                        <option value="newest">Newest first</option>
+                    </select>
+                    <div class="fresh-note"><i class="fas fa-circle-check"></i> Listings verified · prices include taxes</div>
+                </div>
+            </div>
+
+            <div class="filter-bar">
+                <div class="filter-tabs" id="filterTabs">
+                    <button class="filter-chip active" data-filter="all">All</button>
+                </div>
+            </div>
+
+            <div class="cars-grid" id="carsGrid"></div>
+            <div class="empty-state" id="emptyState" style="display:none;text-align:center;padding:40px;color:var(--muted)">
+                <i class="fas fa-car" style="font-size:28px;margin-bottom:12px;display:block"></i>
+                The collection is being refreshed — check back soon.
+            </div>
+        </div>
+    </section>
+
+    <!-- EV Charging -->
+    <!-- Every value here is rendered from /api/charging. No station is hard-coded. -->
+    <section class="section section-tinted" id="charging">
+        <div class="container">
+            <div class="section-head">
+                <div>
+                    <span class="tag">EV Charging</span>
+                    <h2>Charging <span class="serif">Near You</span></h2>
+                </div>
+                <div class="fresh-note"><i class="fas fa-circle-info"></i> Listings from connected networks and data sources</div>
+            </div>
+
+            <p class="charging-note" id="chargingCoverage" role="status"></p>
+
+            <div class="charging-map-wrap">
+                <div id="chargingMap" class="charging-map" aria-label="Map of charging station locations"></div>
+                <p class="charging-map-note" id="chargingMapNote" style="display:none"></p>
+            </div>
+
+            <form class="charging-filters" id="chargingFilters">
+                <label>
+                    <span>City</span>
+                    <input type="text" id="chargingCity" placeholder="e.g. Kigali" autocomplete="off">
+                </label>
+                <label>
+                    <span>Connector</span>
+                    <select id="chargingConnector">
+                        <option value="">Any</option>
+                        <option value="CCS2">CCS2</option>
+                        <option value="TYPE2">Type 2</option>
+                        <option value="CHADEMO">CHAdeMO</option>
+                        <option value="TYPE1">Type 1</option>
+                        <option value="GB_T_DC">GB/T DC</option>
+                        <option value="NACS">NACS</option>
+                    </select>
+                </label>
+                <label>
+                    <span>Power</span>
+                    <select id="chargingPower">
+                        <option value="">Any</option>
+                        <option value="AC">AC</option>
+                        <option value="DC">DC fast</option>
+                    </select>
+                </label>
+                <label>
+                    <span>Minimum kW</span>
+                    <select id="chargingMinPower">
+                        <option value="">Any</option>
+                        <option value="7">7 kW+</option>
+                        <option value="22">22 kW+</option>
+                        <option value="50">50 kW+</option>
+                        <option value="100">100 kW+</option>
+                    </select>
+                </label>
+                <button type="submit" class="btn btn-outline-light">Search</button>
+            </form>
+
+            <div class="cars-grid" id="chargingGrid"></div>
+            <div class="empty-state" id="chargingEmpty" style="display:none;text-align:center;padding:40px;color:var(--muted)">
+                <i class="fas fa-bolt" style="font-size:28px;margin-bottom:12px;display:block"></i>
+                No charging stations match those filters yet.
+            </div>
+        </div>
+    </section>
+
+    <!-- Payment -->
+    <section class="section section-tinted" id="pay">
+        <div class="container">
+            <div class="section-head">
+                <div>
+                    <span class="tag">Payment</span>
+                    <h2>Cash or Installment <span class="serif">(Ideni)</span></h2>
+                    <p class="section-sub">Drive today, pay comfortably. All prices include taxes — no surprises.</p>
+                </div>
+            </div>
+            <div class="plans">
+                <div class="plan">
+                    <span class="plan-num">01</span>
+                    <h4>Cash</h4>
+                    <p>Pay in full and take the keys the same day.</p>
+                    <span class="plan-pct">100%</span>
+                </div>
+                <div class="plan plan-featured">
+                    <span class="plan-num">02</span>
+                    <h4>Installment</h4>
+                    <p>Down payment, then simple monthly payments.</p>
+                    <span class="plan-pct">30% <small>down</small></span>
+                </div>
+                <div class="plan">
+                    <span class="plan-num">03</span>
+                    <h4>Terms</h4>
+                    <p>Flexible duration that fits your budget.</p>
+                    <span class="plan-pct">3–6 <small>months</small></span>
+                </div>
+            </div>
+
+            <div class="calc-box">
+                <div class="calc-head">
+                    <div>
+                        <span class="tag">Ideni Calculator</span>
+                        <h4>See your monthly payment — in plain numbers</h4>
+                    </div>
+                </div>
+                <div class="calc-grid">
+                    <div class="calc-field">
+                        <label for="calcCar">Car</label>
+                        <select id="calcCar"></select>
+                    </div>
+                    <div class="calc-field">
+                        <label for="calcMonths">Duration (months)</label>
+                        <div class="calc-range">
+                            <input type="range" id="calcMonths" min="3" max="6" step="1" value="3" aria-label="Loan duration">
+                            <span id="calcMonthsVal">3 months</span>
+                        </div>
+                    </div>
+                    <div class="calc-result">
+                        <div><span>Price (taxes included)</span><strong id="calcPrice">—</strong></div>
+                        <div><span>Down payment (30%)</span><strong id="calcDown">—</strong></div>
+                        <div class="calc-total"><span>Estimated monthly</span><strong id="calcMonthly">—</strong></div>
+                    </div>
+                </div>
+                <p class="calc-note">Illustrative estimate only — final terms are confirmed with our team in writing before you commit. No obligation.</p>
+            </div>
+        </div>
+    </section>
+
+    <!-- Why us -->
+    <section class="section" id="why">
+        <div class="container">
+            <div class="section-head">
+                <div>
+                    <span class="tag">Why DERRICK Motors</span>
+                    <h2>Buy With <span class="serif">Confidence</span></h2>
+                </div>
+            </div>
+            <div class="features" id="whyGrid">
+                <div class="feature">
+                    <div class="feature-icon"><i class="fas fa-shield-heart"></i></div>
+                    <h4>Inspected Cars</h4>
+                    <p>Every automobile is checked before it joins the collection. Honest photos and true specs.</p>
+                </div>
+                <div class="feature">
+                    <div class="feature-icon"><i class="fas fa-robot"></i></div>
+                    <h4>AI Concierge 24/7</h4>
+                    <p>Instant answers day or night — in English, or French and Kinyarwanda on request.</p>
+                </div>
+                <div class="feature">
+                    <div class="feature-icon"><i class="fas fa-hand-holding-dollar"></i></div>
+                    <h4>Fair Financing</h4>
+                    <p>Clear cash or installment options that respect your budget.</p>
+                </div>
+                <div class="feature">
+                    <div class="feature-icon"><i class="fas fa-road"></i></div>
+                    <h4>Test Drives</h4>
+                    <p>Feel the car yourself before you decide. Book in one message.</p>
+                </div>
+            </div>
+            <div class="promise-row">
+                <div class="promise"><i class="fas fa-car-side"></i><div><strong>Drive Before You Decide</strong><span>Test drives from our Kicukiro showroom — no pressure, no obligation.</span></div></div>
+                <div class="promise"><i class="fas fa-file-signature"></i><div><strong>Clear Written Terms</strong><span>Every cash sale or ideni plan is documented in plain language before you commit.</span></div></div>
+                <div class="promise"><i class="fas fa-headset"></i><div><strong>Answers Within 24 Hours</strong><span>Call, WhatsApp or use the form — a real person replies, every working day.</span></div></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Contact -->
+    <section class="section" id="contact">
+        <div class="container">
+            <div class="contact-grid">
+                <div class="contact-info">
+                    <span class="tag">Get In Touch</span>
+                    <h2 style="font-size:34px;font-weight:600;letter-spacing:-.5px;margin:8px 0 6px">Book a <span class="serif">Test Drive</span></h2>
+                    <p style="color:var(--muted);margin-bottom:10px">Call, message, or visit the showroom — every enquiry is free and a real person replies within 24 hours. Your details are used only to respond to your request.</p>
+                    <ul class="info-list">
+                        <li>
+                            <div class="ic"><i class="fas fa-map-marker-alt"></i></div>
+                            <div><h4>Showroom</h4><p>Kigali — Kicukiro</p></div>
+                        </li>
+                        <li>
+                            <div class="ic"><i class="fas fa-phone"></i></div>
+                            <div><h4>Phone</h4><p id="contactPhone">+250 796 882 681</p></div>
+                        </li>
+                        <li>
+                            <div class="ic"><i class="fas fa-envelope"></i></div>
+                            <div><h4>Email</h4><p id="contactEmail">info@derrickmotors.rw</p></div>
+                        </li>
+                        <li>
+                            <div class="ic"><i class="fas fa-clock"></i></div>
+                            <div><h4>Hours</h4><p>Mon–Sat, 8AM–6PM</p></div>
+                        </li>
+                    </ul>
+                    <div class="contact-actions" style="display:flex;gap:10px;margin-top:18px">
+                        <a href="https://wa.me/250796882681?text=Hello%20DERRICK%20Motors!" class="btn btn-wa" target="_blank" rel="noopener"><i class="fab fa-whatsapp"></i> WhatsApp Us</a>
+                        <a href="tel:+250796882681" class="btn btn-outline"><i class="fas fa-phone"></i> Call Now</a>
+                    </div>
+                </div>
+                <form class="contact-form" id="contactForm">
+                    <h3>Request a Test Drive</h3>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="firstName">First Name</label>
+                            <input type="text" id="firstName" placeholder="Jean" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="lastName">Last Name</label>
+                            <input type="text" id="lastName" placeholder="Niyonzima" required>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="phone">Phone</label>
+                            <input type="tel" id="phone" placeholder="+250 7XX XXX XXX" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="email">Email</label>
+                            <input type="email" id="email" placeholder="you@example.com">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="carInterest">Car</label>
+                        <select id="carInterest"><option value="">Choose a car</option></select>
+                    </div>
+                    <button type="submit" class="btn btn-gold" style="width:100%;justify-content:center;padding:14px">
+                        <span>Send Request</span> <i class="fas fa-paper-plane"></i>
+                    </button>
+                    <p class="form-note">We reply within 24 hours. Instant answers from the AI concierge below.</p>
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="footer-grid">
+            <div>
+                <a href="#home" class="brand">
+                    <span class="brand-mark">DM</span>
+                    <span class="brand-name">DERRICK <em>Motors</em></span>
+                </a>
+                <p style="margin-top:14px;font-size:13px;color:var(--muted)">Fine automobiles, honest prices, real support — in the heart of Kigali.</p>
+                <div class="footer-social">
+                    <a href="https://wa.me/250796882681" class="wa" aria-label="WhatsApp"><i class="fab fa-whatsapp"></i></a>
+                    <a href="#" aria-label="Facebook"><i class="fab fa-facebook-f"></i></a>
+                    <a href="#" aria-label="Instagram"><i class="fab fa-instagram"></i></a>
+                </div>
+            </div>
+            <div>
+                <h4>Explore</h4>
+                <ul>
+                    <li><a href="#inventory">Collection</a></li>
+                    <li><a href="#charging">EV Charging</a></li>
+                    <li><a href="#why">Why Us</a></li>
+                    <li><a href="#pay">Payment</a></li>
+                    <li><a href="#contact">Contact</a></li>
+                </ul>
+            </div>
+            <div>
+                <h4>Popular Brands</h4>
+                <ul>
+                    <li><a href="#inventory" class="brand-link" data-brand="Toyota">Toyota</a></li>
+                    <li><a href="#inventory" class="brand-link" data-brand="BYD">BYD</a></li>
+                    <li><a href="#inventory" class="brand-link" data-brand="Hyundai">Hyundai</a></li>
+                    <li><a href="#inventory" class="brand-link" data-brand="Dongfeng">Dongfeng</a></li>
+                </ul>
+            </div>
+            <div>
+                <h4>Support</h4>
+                <ul>
+                    <li><a href="#" data-message="Financing is simple: cash or ideni — a 30% down payment, then monthly payments over 3–6 months. Ask the AI concierge for an instant estimate on any car.">Financing</a></li>
+                    <li><a href="#" data-message="Test drives are welcome from our Kicukiro showroom — Mon–Sat, 8AM–6PM. No pressure, no obligation.">Test Drives</a></li>
+                    <li><a href="#" data-message="Privacy: your information is used only to contact you about your car request. We never sell or share your data.">Privacy</a></li>
+                    <li><a href="#" data-message="Terms: prices and stock can change without notice; final price and ideni terms are confirmed in writing before purchase.">Terms</a></li>
+                </ul>
+            </div>
+        </div>
+        <div class="footer-bottom">© 2026 DERRICK Motors</div>
+    </footer>
+
+    <!-- Back to top -->
+    <button class="back-to-top" id="backToTop" aria-label="Back to top"><i class="fas fa-chevron-up"></i></button>
+
+    <!-- Car detail modal -->
+    <div class="modal-overlay" id="carModal">
+        <div class="car-modal">
+            <button class="car-modal-close" id="carModalClose" aria-label="Close"><i class="fas fa-times"></i></button>
+            <div class="car-modal-media">
+                <img id="modalMainImg" src="" alt="Car photo">
+                <div class="car-modal-thumbs" id="modalThumbs"></div>
+            </div>
+            <div class="car-modal-body">
+                <div>
+                    <span class="car-modal-cat" id="modalCat"></span>
+                    <h3 id="modalName"></h3>
+                </div>
+                <div class="car-modal-specs" id="modalSpecs"></div>
+                <p class="car-modal-price" id="modalPrice"></p>
+                <div class="car-modal-trust" id="modalTrust"></div>
+                <p class="car-modal-notes" id="modalNotes"></p>
+                <div class="car-modal-actions">
+                    <a class="btn btn-wa" id="modalWhatsApp" href="#" target="_blank" rel="noopener" style="flex:1;justify-content:center">
+                        <i class="fab fa-whatsapp"></i> Ask About This Car
+                    </a>
+                    <button class="btn btn-gold" id="modalBook" style="flex:1;justify-content:center">
+                        <i class="fas fa-calendar-check"></i> Test Drive
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script src="/js/main.js"></script>
+<script src="/js/viewer.js"></script>
+<script src="/js/charging.js"></script>
+<script src="/js/charging-map.js"></script>
+
+    <!-- AI chat widget -->
+    <script src="/js/car-agent-config.js"></script>
+    <link rel="stylesheet" href="/widget.css">
+    <script src="/widget.js"></script>
+</body>
+</html>
