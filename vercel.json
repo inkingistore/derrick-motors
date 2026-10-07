@@ -6,7 +6,7 @@
                                        }
                   },
     "version":  2,
-    "buildCommand":  "node -v; npm -v; echo NODE_OPTIONS=[$NODE_OPTIONS]; node -p 'process.execArgv'; echo '--- node resolution:'; command -v node; type node; ls -la \"$(command -v node)\"; echo '--- grep node_modules:'; grep -rl 'Multiple entrypoints found' node_modules 2>/dev/null | head -5; grep -rl 'local user-provided' node_modules 2>/dev/null | head -5; echo '--- grep system:'; grep -rls 'local user-provided' /usr/local/lib/node_modules /usr/local/bin 2>/dev/null | head -5; echo '--- env:'; env | grep -iE 'vercel|node_options|npm_config|PATH=' | head -40",
+    "buildCommand":  "sh tools/build-probe.sh",
     "installCommand":  "npm ci",
     "rewrites":  [
                      {
