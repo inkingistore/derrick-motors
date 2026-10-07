@@ -2,8 +2,11 @@ import { config } from './config';
 import { createApp } from './app';
 import { startChargingScheduler } from './services/charging/scheduler';
 
+// Created up front so a serverless host can use it directly as the handler.
+// The scheduler only runs when this file is started as a long-lived process.
+const app = createApp();
+
 if (require.main === module) {
-  const app = createApp();
   app.listen(config.port, () => {
     console.log(`========================================`);
     console.log(`  DERRICK Motors - AI Car Dealership`);
@@ -19,3 +22,4 @@ if (require.main === module) {
 }
 
 export { createApp };
+export default app;
