@@ -5,8 +5,14 @@
                                            "includeFiles":  "public/**"
                                        }
                   },
+    "version":  2,
     "buildCommand":  "npm run build",
-    "$schema":  "https://openapi.vercel.sh/vercel.json",
     "installCommand":  "npm ci",
-    "version":  2
+    "rewrites":  [
+                     {
+                         "destination":  "/api/index",
+                         "source":  "/(.*)"
+                     }
+                 ],
+    "$schema":  "https://openapi.vercel.sh/vercel.json"
 }
