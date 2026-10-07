@@ -6,7 +6,7 @@
                                        }
                   },
     "version":  2,
-    "buildCommand":  "node -v; npm -v; ls -la node_modules/.bin/tsc 2>&1; readlink -f node_modules/.bin/tsc 2>&1; head -c 400 node_modules/.bin/tsc 2>&1; echo; command -v tsc 2>&1; node ./node_modules/typescript/bin/tsc -p tsconfig.json",
+    "buildCommand":  "node -v; npm -v; echo NODE_OPTIONS=[$NODE_OPTIONS]; node -p 'process.execArgv'; echo '--- node resolution:'; command -v node; type node; ls -la \"$(command -v node)\"; echo '--- grep node_modules:'; grep -rl 'Multiple entrypoints found' node_modules 2>/dev/null | head -5; grep -rl 'local user-provided' node_modules 2>/dev/null | head -5; echo '--- grep system:'; grep -rls 'local user-provided' /usr/local/lib/node_modules /usr/local/bin 2>/dev/null | head -5; echo '--- env:'; env | grep -iE 'vercel|node_options|npm_config|PATH=' | head -40",
     "installCommand":  "npm ci",
     "rewrites":  [
                      {
