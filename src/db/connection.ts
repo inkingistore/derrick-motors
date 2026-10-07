@@ -1,15 +1,15 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import fs from 'fs';
-
-const ROOT = path.resolve(__dirname, '../..');
+import { DATA_DIR } from '../lib/paths';
 
 function ensureDir(p: string): void {
   if (p === ':memory:') return;
   if (!fs.existsSync(p)) fs.mkdirSync(p, { recursive: true });
 }
 
-const DB_PATH: string = process.env.DB_PATH || path.join(ROOT, 'data', 'db.sqlite');
+// Defaults inside DATA_DIR so a mounted volume carries the database too.
+const DB_PATH: string = process.env.DB_PATH || path.join(DATA_DIR, 'db.sqlite');
 ensureDir(path.dirname(DB_PATH));
 
 export const db = new DatabaseSync(DB_PATH);

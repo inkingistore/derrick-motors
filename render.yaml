@@ -1,0 +1,60 @@
+# Render blueprint for Derrick Motors.
+#
+# SQLite, sessions and uploaded photos all live under DATA_DIR, which is the
+# single mounted disk below, so nothing is lost on restart or redeploy.
+#
+# A persistent disk requires a paid instance type; the free tier has an
+# ephemeral filesystem and would silently drop the database and every upload.
+services:
+  - type: web
+    name: derrick-motors
+    runtime: node
+    plan: starter
+    region: frankfurt
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: false
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      # --- application ---
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # --- persistence: one volume for the database, sessions and uploads ---
+      - key: DATA_DIR
+        value: /data
+      - key: UPLOAD_DIR
+        value: /data/uploads/cars
+      - key: HERO_UPLOAD_DIR
+        value: /data/uploads/hero
+      - key: SESSION_DIR
+        value: /data/sessions
+      # --- secrets: set these in the Render dashboard, never in this file ---
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      # --- EV charging providers (all optional) ---
+      - key: MAPBOX_TOKEN
+        sync: false
+      - key: CHARGING_OCM_API_KEY
+        sync: false
+      - key: CHARGING_OCPI_TOKEN_URL
+        sync: false
+      - key: CHARGING_OCPI_AUTHORIZATION_TOKEN
+        sync: false
+      - key: CHARGING_OCPI_PARTY_ID
+        sync: false
+      - key: KABISA_API_BASE
+        sync: false
+      - key: KABISA_API_KEY
+        sync: false

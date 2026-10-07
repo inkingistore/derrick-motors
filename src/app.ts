@@ -8,7 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { config } from './config';
 import { FileStore } from './lib/session-store';
-import { ensureDirs, PUBLIC_DIR, DATA_DIR } from './lib/paths';
+import { ensureDirs, PUBLIC_DIR, DATA_DIR, UPLOAD_DIR, HERO_UPLOAD_DIR } from './lib/paths';
 import { adminAuthRouter } from './routes/admin-auth';
 import { carsRouter } from './routes/cars';
 import { chatRouter } from './routes/chat';
@@ -92,6 +92,18 @@ export function createApp(): Express {
         maxAge: config.sessionTtl,
       },
     })
+  );
+
+  // Serve uploaded photos from wherever they are configured to live. Mounted
+  // before the public dir so these always win, including when UPLOAD_DIR sits
+  // outside the public folder (for example on a mounted volume).
+  app.use(
+    '/images/cars',
+    express.static(UPLOAD_DIR, { maxAge: '7d', fallthrough: true })
+  );
+  app.use(
+    '/images/hero',
+    express.static(HERO_UPLOAD_DIR, { maxAge: '7d', fallthrough: true })
   );
 
   // Serve static files
