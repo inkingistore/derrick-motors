@@ -6,7 +6,7 @@
                                        }
                   },
     "version":  2,
-    "buildCommand":  "npm run build",
+    "buildCommand":  "node -v; npm -v; ls -la node_modules/@types 2>&1 | head -40; test -f node_modules/@types/node/index.d.ts && echo NODE_TYPES_INDEX_OK || echo NODE_TYPES_INDEX_MISSING; npm run build",
     "installCommand":  "npm ci",
     "rewrites":  [
                      {
