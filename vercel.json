@@ -6,7 +6,7 @@
                                        }
                   },
     "version":  2,
-    "buildCommand":  "node -v; npm -v; ls -la node_modules/@types 2>&1 | head -40; test -f node_modules/@types/node/index.d.ts && echo NODE_TYPES_INDEX_OK || echo NODE_TYPES_INDEX_MISSING; npm run build",
+    "buildCommand":  "node -v; npm -v; ls -la node_modules/.bin/tsc 2>&1; readlink -f node_modules/.bin/tsc 2>&1; head -c 400 node_modules/.bin/tsc 2>&1; echo; command -v tsc 2>&1; node ./node_modules/typescript/bin/tsc -p tsconfig.json",
     "installCommand":  "npm ci",
     "rewrites":  [
                      {
