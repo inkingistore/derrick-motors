@@ -6,7 +6,8 @@
                                        }
                   },
     "version":  2,
-    "buildCommand":  "sh tools/build-probe.sh",
+    "framework":  null,
+    "buildCommand":  "npm run build",
     "installCommand":  "npm ci",
     "rewrites":  [
                      {
