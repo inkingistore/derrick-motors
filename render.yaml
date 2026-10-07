@@ -24,7 +24,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: "22"
+        value: "24"
       # --- persistence: one volume for the database, sessions and uploads ---
       - key: DATA_DIR
         value: /data
