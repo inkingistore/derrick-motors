@@ -84,8 +84,8 @@ exports.adminAuthRouter.post('/upload', require_admin_1.requireAdmin, upload_1.u
         res.status(201).json({ path: storedPath });
     }
     catch (err) {
-        console.error('[upload] failed to store image:', err.message);
-        res.status(500).json({ error: 'Failed to store image' });
+        console.error('[upload] failed to store image:', err.message, err);
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to store image' });
     }
 });
 //# sourceMappingURL=admin-auth.js.map

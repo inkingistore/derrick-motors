@@ -89,7 +89,7 @@ adminAuthRouter.post('/upload', requireAdmin, upload.single('image'), async (req
     const storedPath = await storeUpload({ originalname: `upload${ext}`, buffer, mimetype }, purpose);
     res.status(201).json({ path: storedPath });
   } catch (err) {
-    console.error('[upload] failed to store image:', (err as Error).message);
-    res.status(500).json({ error: 'Failed to store image' });
+    console.error('[upload] failed to store image:', (err as Error).message, err);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to store image' });
   }
 });
