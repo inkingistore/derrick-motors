@@ -27,11 +27,23 @@ export class SqliteDriver extends BaseDriver {
 
   constructor(file: string) {
     super();
+    let dbFile = file;
     if (file !== ':memory:') {
       const dir = path.dirname(file);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      try {
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      } catch {
+        // Fallback to temp dir on read-only filesystems (e.g. Vercel serverless)
+        const tmpDir = path.join('/tmp', 'derrick-motors', 'data');
+        try {
+          if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+        } catch {
+          // ignore
+        }
+        dbFile = path.join(tmpDir, path.basename(file));
+      }
     }
-    this.db = new DatabaseSync(file);
+    this.db = new DatabaseSync(dbFile);
     this.addInit(async () => {
       this.db.exec('PRAGMA journal_mode = WAL');
       this.db.exec('PRAGMA busy_timeout = 5000');
