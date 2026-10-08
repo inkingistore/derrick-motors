@@ -24,24 +24,30 @@ function safeEqual(a, b) {
     return crypto_1.default.timingSafeEqual(ha, hb);
 }
 exports.adminAuthRouter.post('/login', async (req, res) => {
-    const ip = (0, rate_limit_1.clientIp)(req);
-    const limit = await (0, rate_limit_1.consumeRateLimit)(`admin-login:${ip}`, config_1.config.auth.loginMaxAttempts, config_1.config.auth.loginWindowMs);
-    if (!limit.allowed) {
-        return res
-            .status(429)
-            .json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
+    try {
+        const ip = (0, rate_limit_1.clientIp)(req);
+        const limit = await (0, rate_limit_1.consumeRateLimit)(`admin-login:${ip}`, config_1.config.auth.loginMaxAttempts, config_1.config.auth.loginWindowMs);
+        if (!limit.allowed) {
+            return res
+                .status(429)
+                .json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
+        }
+        const { password } = req.body || {};
+        if (!config_1.config.adminPassword) {
+            return res.status(500).json({ error: 'Admin password not configured' });
+        }
+        if (safeEqual(String(password || ''), config_1.config.adminPassword)) {
+            req.__setStatelessSession?.({ isAdmin: true });
+            if (!req.session?.isAdmin)
+                req.session = { isAdmin: true };
+            return res.json({ ok: true });
+        }
+        res.status(401).json({ error: 'Wrong password' });
     }
-    const { password } = req.body || {};
-    if (!config_1.config.adminPassword) {
-        return res.status(500).json({ error: 'Admin password not configured' });
+    catch (err) {
+        console.error('[admin.login] error:', err.message, err);
+        res.status(500).json({ error: 'Internal Server Error' });
     }
-    if (safeEqual(String(password || ''), config_1.config.adminPassword)) {
-        req.__setStatelessSession?.({ isAdmin: true });
-        if (!req.session?.isAdmin)
-            req.session = { isAdmin: true };
-        return res.json({ ok: true });
-    }
-    res.status(401).json({ error: 'Wrong password' });
 });
 exports.adminAuthRouter.post('/logout', (req, res) => {
     req.__clearStatelessSession?.();

@@ -21,28 +21,33 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 adminAuthRouter.post('/login', async (req, res) => {
-  const ip = clientIp(req);
-  const limit = await consumeRateLimit(
-    `admin-login:${ip}`,
-    config.auth.loginMaxAttempts,
-    config.auth.loginWindowMs
-  );
-  if (!limit.allowed) {
-    return res
-      .status(429)
-      .json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
-  }
+  try {
+    const ip = clientIp(req);
+    const limit = await consumeRateLimit(
+      `admin-login:${ip}`,
+      config.auth.loginMaxAttempts,
+      config.auth.loginWindowMs
+    );
+    if (!limit.allowed) {
+      return res
+        .status(429)
+        .json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
+    }
 
-  const { password } = req.body || {};
-  if (!config.adminPassword) {
-    return res.status(500).json({ error: 'Admin password not configured' });
+    const { password } = req.body || {};
+    if (!config.adminPassword) {
+      return res.status(500).json({ error: 'Admin password not configured' });
+    }
+    if (safeEqual(String(password || ''), config.adminPassword)) {
+      (req as any).__setStatelessSession?.({ isAdmin: true });
+      if (!(req as any).session?.isAdmin) req.session = { isAdmin: true } as any;
+      return res.json({ ok: true });
+    }
+    res.status(401).json({ error: 'Wrong password' });
+  } catch (err) {
+    console.error('[admin.login] error:', (err as Error).message, err);
+    res.status(500).json({ error: 'Internal Server Error' });
   }
-  if (safeEqual(String(password || ''), config.adminPassword)) {
-    (req as any).__setStatelessSession?.({ isAdmin: true });
-    if (!(req as any).session?.isAdmin) req.session = { isAdmin: true } as any;
-    return res.json({ ok: true });
-  }
-  res.status(401).json({ error: 'Wrong password' });
 });
 
 adminAuthRouter.post('/logout', (req, res) => {
