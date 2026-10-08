@@ -38,14 +38,17 @@ adminAuthRouter.post('/login', async (req, res) => {
     return res.status(500).json({ error: 'Admin password not configured' });
   }
   if (safeEqual(String(password || ''), config.adminPassword)) {
-    req.session.isAdmin = true;
+    (req as any).__setStatelessSession?.({ isAdmin: true });
+    if (!(req as any).session?.isAdmin) req.session = { isAdmin: true } as any;
     return res.json({ ok: true });
   }
   res.status(401).json({ error: 'Wrong password' });
 });
 
 adminAuthRouter.post('/logout', (req, res) => {
-  req.session.destroy(() => res.json({ ok: true }));
+  (req as any).__clearStatelessSession?.();
+  req.session = {} as any;
+  res.json({ ok: true });
 });
 
 adminAuthRouter.get('/me', (req, res) => {

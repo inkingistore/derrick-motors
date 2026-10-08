@@ -3,10 +3,9 @@ import helmet from 'helmet';
 import compression from 'compression';
 import cors from 'cors';
 import morgan from 'morgan';
-import session from 'express-session';
 import path from 'path';
 import { config } from './config';
-import { createSessionStore } from './lib/session-store';
+import { createStatelessSession } from './middleware/stateless-session';
 import { ensureDirs, PUBLIC_DIR, DATA_DIR, UPLOAD_DIR, HERO_UPLOAD_DIR } from './lib/paths';
 import { adminAuthRouter } from './routes/admin-auth';
 import { carsRouter } from './routes/cars';
@@ -78,9 +77,8 @@ export function createApp(): Express {
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
-  // Admin sessions. Postgres-backed on Vercel/Supabase so logins survive cold
-  // starts and are shared across instances; file-backed for local development.
-  const SESSION_DIR = path.join(DATA_DIR, 'sessions');
+  // Admin sessions (stateless signed cookies — no server-side store).
+  // Works on Vercel serverless without external DB/KV.
   if (config.nodeEnv === 'production' && !process.env.SESSION_SECRET) {
     throw new Error('SESSION_SECRET must be set in production');
   }
@@ -93,20 +91,13 @@ export function createApp(): Express {
   app.set('trust proxy', 1);
 
   app.use(
-    session({
+    createStatelessSession({
+      cookieName: 'admin_session',
       secret: config.sessionSecret,
-      store: createSessionStore(SESSION_DIR),
-      resave: false,
-      saveUninitialized: false,
-      rolling: true,
-      cookie: {
-        httpOnly: true,
-        sameSite: 'lax',
-        // 'auto' -> Secure whenever the request arrives over HTTPS, which is
-        // always true behind Vercel's proxy, and never locally over HTTP.
-        secure: 'auto',
-        maxAge: config.sessionTtl,
-      },
+      ttlMs: config.sessionTtl,
+      secureAuto: true,
+      sameSite: 'lax',
+      httpOnly: true,
     })
   );
 
