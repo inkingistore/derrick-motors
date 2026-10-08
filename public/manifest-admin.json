@@ -1,0 +1,18 @@
+{
+  "name": "DERRICK Motors Admin",
+  "short_name": "DM Admin",
+  "start_url": "/admin/",
+  "display": "standalone",
+  "background_color": "#08080a",
+  "theme_color": "#ff5a1f",
+  "orientation": "portrait",
+  "description": "DERRICK Motors Admin Panel",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
