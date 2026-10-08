@@ -707,3 +707,4 @@ section[id] { scroll-margin-top: 84px; }
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
   .reveal { opacity: 1; transform: none; }
 }
+\n@media (max-width: 480px){.hero{min-height:70vh;}.hero-actions{flex-direction:column;}.car-card-img img{height:190px;}.car-modal-media img{min-height:220px;}.container,.header-inner,.trust-ribbon-inner,.footer-grid,.hero-inner{padding-left:14px;padding-right:14px;}}\n

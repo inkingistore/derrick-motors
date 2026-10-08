@@ -1031,22 +1031,116 @@ input, select {
     .admin-toolbar {
         flex-direction: column;
         align-items: flex-start;
+        gap: 12px;
+    }
+
+    .admin-toolbar-actions {
+        flex-wrap: wrap;
+        width: 100%;
+        justify-content: flex-start;
     }
 
     .cars-table {
-        min-width: 640px;
+        min-width: 720px;
     }
 
     .cars-table-wrap {
         overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
     }
 
     .form-row {
         grid-template-columns: 1fr;
     }
 
+    .modal-overlay {
+        padding: 12px;
+        align-items: flex-end;
+    }
+
     .modal {
-        padding: 24px;
+        padding: 20px;
+        max-height: 92vh;
+        width: 100%;
+        border-radius: 16px;
+    }
+
+    .modal-footer {
+        flex-direction: column-reverse;
+        gap: 8px;
+    }
+
+    .modal-footer .btn-primary,
+    .modal-footer .btn-ghost {
+        width: 100%;
+    }
+
+    .hero-actions {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .hero-actions .btn-primary,
+    .hero-actions .btn-ghost {
+        width: 100%;
+    }
+
+    .category-add {
+        flex-direction: column;
+    }
+
+    .category-add .btn-primary {
+        width: 100%;
+    }
+
+    .settings-field {
+        flex-direction: column;
+        gap: 16px;
+    }
+
+    .settings-label {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .hero-settings,
+    .category-manager {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .hero-preview {
+        height: 180px;
+    }
+
+    .row-actions {
+        flex-wrap: wrap;
+    }
+
+    .gallery-thumbs {
+        justify-content: flex-start;
+    }
+
+    .gallery-thumb {
+        width: 80px;
+        height: 80px;
+    }
+
+    .upload-box {
+        min-height: 160px;
+    }
+
+    .admin-main {
+        padding: 20px 16px 24px;
+    }
+
+    .settings-card {
+        border-radius: 14px;
+    }
+
+    .settings-header,
+    .settings-body {
+        padding: 18px;
     }
 }
 
@@ -1101,3 +1195,4 @@ textarea {
     font-size: 13px;
     resize: vertical;
 }
+\n@media (max-width: 640px){.login-screen{padding:16px;align-items:flex-start;padding-top:40px;}.login-card{padding:24px;width:100%;max-width:100%;border-radius:16px;}.admin-header{padding:14px 16px;}.admin-header-inner{flex-direction:column;gap:10px;align-items:flex-start;}.admin-actions{width:100%;justify-content:space-between;flex-wrap:wrap;gap:8px;}.table-info{flex-direction:column;align-items:flex-start;gap:12px;}}\n\n@media (max-width: 480px){.modal-overlay{padding:8px;align-items:stretch;}.modal{max-height:100vh;height:100vh;border-radius:12px;padding:16px;}.modal-header h3{font-size:1.1rem;}.admin-main{padding:16px 12px 20px;}.cars-table{min-width:660px;}}\n
