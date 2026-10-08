@@ -33,10 +33,13 @@ import { engineSql } from '../src/db/driver';
 import { CORE_DDL } from '../src/db/schema';
 import { CHARGING_DDL } from '../src/db/charging-ddl';
 import { pgSslFor } from '../src/db/pg-driver';
+import { resizeToWidth } from '../src/lib/resize';
 import { DATA_DIR, PUBLIC_DIR } from '../src/lib/paths';
 
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'db.sqlite');
 const OUTPUT = path.join(process.cwd(), 'supabase-seed.sql');
+/** Gallery photos are downscaled automatically to this width (fit, no crop). */
+const GALLERY_WIDTH = 1600;
 
 const args = new Set(process.argv.slice(2));
 const doUploads = args.has('--upload-images');
@@ -125,7 +128,7 @@ function collectLocalImages(): Array<{ localPath: string; ref: string; bucket: s
   return out;
 }
 
-async function uploadImages(): Promise<Map<string, string>> {
+async function uploadImages(mainCarRefs: Set<string>): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   if (!SUPABASE_URL || !SUPABASE_KEY) {
     console.warn('[seed] --upload-images requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY — skipping.');
@@ -148,11 +151,25 @@ async function uploadImages(): Promise<Map<string, string>> {
       while (queue.length) {
         const item = queue.pop();
         if (!item) return;
-        const bytes = fs.readFileSync(item.localPath);
+        const originalBytes = fs.readFileSync(item.localPath);
+        // Gallery photos and other non-main car images are downscaled on the
+        // way up (fit, no crop); main car photos and the hero keep full quality.
+        let bytes = originalBytes;
+        let contentType = 'image/jpeg';
+        const ext = path.extname(item.localPath).toLowerCase();
+        if (ext === '.png') contentType = 'image/png';
+        if (ext === '.webp') contentType = 'image/webp';
+        if (item.bucket === 'cars' && !mainCarRefs.has(item.ref)) {
+          const out = await resizeToWidth(originalBytes, GALLERY_WIDTH);
+          if (out) {
+            bytes = out.buffer;
+            contentType = out.mimetype;
+          }
+        }
         const name = path.basename(item.localPath);
         const { error } = await client.storage
           .from(item.bucket)
-          .upload(name, bytes, { contentType: 'image/jpeg', upsert: true });
+          .upload(name, bytes, { contentType, upsert: true });
         if (error) {
           console.warn(`[seed] upload failed for ${item.localPath}: ${error.message}`);
         } else {
@@ -258,7 +275,24 @@ async function applySql(sql: string): Promise<void> {
 
 async function main(): Promise<void> {
   const readDb = openReadableDb();
-  const imageMap = doUploads ? await uploadImages() : new Map<string, string>();
+
+  // Main car photos keep their full quality during upload; every other car
+  // image (gallery) is downscaled to GALLERY_WIDTH by the resize rule below.
+  const mainCarRefs = new Set<string>();
+  const carRows = readDb.prepare('SELECT data FROM cars').all() as Array<{ data: unknown }>;
+  for (const row of carRows) {
+    if (typeof row.data !== 'string') continue;
+    try {
+      const car = JSON.parse(row.data);
+      if (typeof car.image === 'string' && car.image.startsWith('/images/cars/')) {
+        mainCarRefs.add(car.image);
+      }
+    } catch {
+      /* skip unparseable rows */
+    }
+  }
+
+  const imageMap = doUploads ? await uploadImages(mainCarRefs) : new Map<string, string>();
   if (doUploads && imageMap.size) {
     console.log(`[seed] ${imageMap.size} image reference(s) will be rewritten.`);
   }
