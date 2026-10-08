@@ -17,6 +17,13 @@
     <link rel="apple-touch-icon" href="/favicon.svg">
     <link rel="stylesheet" href="/admin/admin.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/sw.js').catch(() => {});
+            });
+        }
+    </script>
 </head>
 <body>
     <!-- Login Screen -->
