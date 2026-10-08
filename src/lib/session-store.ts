@@ -87,5 +87,11 @@ export function createSessionStore(dir: string): session.Store {
       pruneSessionInterval: 15 * 60,
     }) as session.Store;
   }
+  if (process.env.NODE_ENV === 'production') {
+    console.error(
+      '[sessions] DATABASE_URL/SUPABASE_DB_URL not set in production; falling back to FileStore (ephemeral). ' +
+        'Admin sessions will NOT survive cold starts/reloads. Set a Postgres URL to persist sessions.'
+    );
+  }
   return new FileStore(dir ?? path.join(DATA_DIR, 'sessions'));
 }
