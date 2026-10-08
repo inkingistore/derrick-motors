@@ -15,6 +15,15 @@ export const config = {
     .map((m) => m.trim())
     .filter(Boolean),
   sessionTtl: 30 * 24 * 60 * 60 * 1000,
+  auth: {
+    loginMaxAttempts: Number(process.env.LOGIN_MAX_ATTEMPTS || 10),
+    loginWindowMs: 15 * 60 * 1000,
+  },
+  /** Cross-origin sites allowed to call the API with credentials. Empty = same-origin only. */
+  corsOrigins: (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
   upload: {
     maxSize: 5 * 1024 * 1024,
     allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp'],

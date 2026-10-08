@@ -108,7 +108,7 @@ function useFake(key: string, options: FakeOptions = {}): ChargingProviderAdapte
   return adapter;
 }
 
-function resetTables(): void {
+async function resetTables(): Promise<void> {
   for (const table of [
     'charging_status',
     'charging_tariffs',
@@ -119,12 +119,12 @@ function resetTables(): void {
     'charging_sync_runs',
     'charging_data_sources',
   ]) {
-    db.exec(`DELETE FROM ${table}`);
+    await db.exec(`DELETE FROM ${table}`);
   }
 }
 
-beforeEach(() => {
-  resetTables();
+beforeEach(async () => {
+  await resetTables();
   __resetSyncState();
 });
 
@@ -144,7 +144,7 @@ describe('initial import', () => {
     expect(result.status).toBe('success');
     expect(result.imported).toBe(1);
 
-    const stored = chargingStations.list();
+    const stored = await chargingStations.list();
     expect(stored).toHaveLength(1);
     expect(stored[0].name).toBe('Kigali Test Hub');
     expect(stored[0].provider_key).toBe('testnet');
@@ -188,9 +188,9 @@ describe('updating an existing station', () => {
 
     expect(result.updated).toBe(1);
     expect(result.imported).toBe(0);
-    expect(chargingStations.list()).toHaveLength(1);
-    expect(chargingStations.list()[0].name).toBe('Kigali Test Hub (renamed)');
-    expect(chargingStations.list()[0].max_power_kw).toBe(120);
+    expect(await chargingStations.list()).toHaveLength(1);
+    expect((await chargingStations.list())[0].name).toBe('Kigali Test Hub (renamed)');
+    expect((await chargingStations.list())[0].max_power_kw).toBe(120);
   });
 
   it('does not erase a known status when a later sync omits it', async () => {
@@ -219,7 +219,7 @@ describe('updating an existing station', () => {
     await syncProvider('testnet');
     await syncProvider('testnet');
 
-    const stored = chargingStations.list()[0];
+    const stored = (await chargingStations.list())[0];
     expect(stored.status_known).toBe(1);
     expect(stored.status_code).toBe('AVAILABLE');
   });
@@ -257,7 +257,7 @@ describe('updating an existing station', () => {
     await syncProvider('testnet');
     await syncProvider('testnet');
 
-    const stored = chargingStations.list()[0];
+    const stored = (await chargingStations.list())[0];
     expect(stored.status_code).toBe('CHARGING');
     expect(stored.status_live).toBe(1);
     expect(stored.status_updated_at).toBe('2026-01-01T11:00:00Z');
@@ -296,7 +296,7 @@ describe('updating an existing station', () => {
     await syncProvider('testnet');
     await syncProvider('testnet');
 
-    expect(chargingStations.list()[0].status_code).toBe('OUT_OF_ORDER');
+    expect((await chargingStations.list())[0].status_code).toBe('OUT_OF_ORDER');
   });
 });
 
@@ -325,7 +325,7 @@ describe('new station creation', () => {
     const result = await syncProvider('testnet');
 
     expect(result.imported).toBe(1);
-    expect(chargingStations.countActive()).toBe(2);
+    expect(await chargingStations.countActive()).toBe(2);
   });
 });
 
@@ -346,13 +346,13 @@ describe('station removal', () => {
     });
 
     await syncProvider('testnet');
-    expect(chargingStations.countActive()).toBe(2);
+    expect(await chargingStations.countActive()).toBe(2);
 
     const result = await syncProvider('testnet');
 
     expect(result.deactivated).toBe(1);
-    expect(chargingStations.countActive()).toBe(1);
-    expect(chargingStations.list().map((s) => s.external_id)).toEqual(['S-1']);
+    expect(await chargingStations.countActive()).toBe(1);
+    expect((await chargingStations.list()).map((s) => s.external_id)).toEqual(['S-1']);
   });
 
   it('leaves the previous data intact when a run fails', async () => {
@@ -366,7 +366,7 @@ describe('station removal', () => {
 
     expect(result.status).toBe('failed');
     // The failing provider owns nothing, and the healthy data survives.
-    expect(chargingStations.countActive()).toBe(1);
+    expect(await chargingStations.countActive()).toBe(1);
   });
 });
 
@@ -396,10 +396,10 @@ describe('duplicate detection', () => {
 
     expect(first.imported).toBe(1);
     expect(second.duplicatesMerged).toBe(1);
-    expect(chargingStations.countActive()).toBe(1);
+    expect(await chargingStations.countActive()).toBe(1);
 
     // Both provider ids remain traceable.
-    const claims = chargingClaims.forStation(chargingStations.list()[0].id);
+    const claims = await chargingClaims.forStation((await chargingStations.list())[0].id);
     expect(claims).toHaveLength(2);
     expect(claims.map((c) => c.provider_key).sort()).toEqual(['ocpi-a', 'ocpi-b']);
   });
@@ -431,7 +431,7 @@ describe('duplicate detection', () => {
     await syncProvider('ocpi-a');
     await syncProvider('ocpi-b');
 
-    expect(chargingStations.countActive()).toBe(2);
+    expect(await chargingStations.countActive()).toBe(2);
   });
 });
 
@@ -455,7 +455,7 @@ describe('unusable records', () => {
 
     expect(result.status).toBe('partial');
     expect(result.skippedInvalid).toBe(1);
-    expect(chargingStations.countActive()).toBe(0);
+    expect(await chargingStations.countActive()).toBe(0);
   });
 
   it('accepts a record that is missing optional fields', async () => {
@@ -480,7 +480,7 @@ describe('unusable records', () => {
     const result = await syncProvider('testnet');
 
     expect(result.status).toBe('success');
-    const stored = chargingStations.list()[0];
+    const stored = (await chargingStations.list())[0];
     expect(stored.external_id).toBe('S-1');
     expect(stored.city).toBeNull();
     expect(stored.connector_count).toBe(0);
@@ -496,7 +496,7 @@ describe('failure and retry handling', () => {
     expect(result.status).toBe('failed');
     expect(result.error).toContain('simulated provider outage');
 
-    const runs = chargingSyncRuns.recent('flaky');
+    const runs = await chargingSyncRuns.recent('flaky');
     expect(runs[0].status).toBe('failed');
     expect(runs[0].error).toContain('simulated provider outage');
   });
@@ -511,7 +511,7 @@ describe('failure and retry handling', () => {
 
     expect(result.status).toBe('success');
     expect(result.imported).toBe(1);
-    expect(chargingStations.countActive()).toBe(1);
+    expect(await chargingStations.countActive()).toBe(1);
   });
 
   it('skips a provider that has no credentials instead of failing', async () => {
@@ -568,7 +568,7 @@ describe('run bookkeeping', () => {
 
     await syncProvider('testnet');
 
-    const run = chargingSyncRuns.recent('testnet')[0];
+    const run = (await chargingSyncRuns.recent('testnet'))[0];
     expect(run.provider_key).toBe('testnet');
     expect(run.status).toBe('success');
     expect(run.imported).toBe(2);

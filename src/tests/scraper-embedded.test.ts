@@ -2,9 +2,10 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server } from 'http';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { tmpdir } from 'node:os';
 import { scanCarUrl } from '../services/scraper';
 
-const DIR = join(process.cwd(), '..', 'AppData', 'Local', 'Temp', 'opencode', 'fixtures');
+const DIR = join(tmpdir(), 'opencode', 'fixtures');
 const nextData = readFileSync(join(DIR, 'next-data.html'), 'utf8');
 const page1 = readFileSync(join(DIR, 'page1.html'), 'utf8');
 const page2 = readFileSync(join(DIR, 'page2.html'), 'utf8');

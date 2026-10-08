@@ -2,9 +2,10 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server } from 'http';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { tmpdir } from 'node:os';
 import { scanCarUrl } from '../services/scraper';
 
-const DIR = join(process.cwd(), '..', 'AppData', 'Local', 'Temp', 'opencode', 'fixtures');
+const DIR = join(tmpdir(), 'opencode', 'fixtures');
 const html = readFileSync(join(DIR, 'detail-with-related.html'), 'utf8');
 const nestedHtml = readFileSync(join(DIR, 'detail-nested-mainentity.html'), 'utf8');
 

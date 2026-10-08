@@ -21,7 +21,7 @@ scrapeRouter.post('/scan', requireAdmin, async (req, res) => {
 });
 
 // Import scraped/selected candidates into inventory.
-scrapeRouter.post('/import', requireAdmin, (req, res) => {
+scrapeRouter.post('/import', requireAdmin, async (req, res) => {
   const { items } = req.body || {};
   if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'items required' });
 
@@ -31,7 +31,7 @@ scrapeRouter.post('/import', requireAdmin, (req, res) => {
     const yearMatch = String(it.year || it.name || '').match(/\b(19|20)\d{2}\b/);
     const car = {
       name: String(it.name).trim().slice(0, 120),
-      id: db.cars.nextId(),
+      id: await db.cars.nextId(),
       category: String(it.category || it.body || 'sedan').toLowerCase(),
       price: Number(it.price) || 0,
       year: yearMatch ? Number(yearMatch[0]) : Number(it.year) || null,
@@ -45,7 +45,7 @@ scrapeRouter.post('/import', requireAdmin, (req, res) => {
       notes: String(it.notes || ''),
       status: 'available' as const,
     };
-    const saved = db.cars.insert(car);
+    const saved = await db.cars.insert(car);
     created.push(saved);
   }
   invalidateCarCache();

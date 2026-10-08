@@ -1,4 +1,4 @@
-import { db, rowToObj } from './connection';
+import { sql, rowToObj } from './connection';
 import type { Car } from '../types';
 
 interface CarRow {
@@ -7,29 +7,30 @@ interface CarRow {
 }
 
 export const cars = {
-  all(): Car[] {
-    const rows = db.prepare('SELECT id, data FROM cars ORDER BY id').all() as unknown as CarRow[];
+  async all(): Promise<Car[]> {
+    const rows = await sql.all<CarRow>('SELECT id, data FROM cars ORDER BY id');
     return rows.map((row): Car => rowToObj<Omit<Car, 'id'>>(row) as Car);
   },
-  get(id: number): Car | null {
-    return rowToObj<Omit<Car, 'id'>>(db.prepare('SELECT id, data FROM cars WHERE id = ?').get(id) as CarRow | undefined) as Car | null;
+  async get(id: number): Promise<Car | null> {
+    const row = await sql.get<CarRow>('SELECT id, data FROM cars WHERE id = ?', [id]);
+    return rowToObj<Omit<Car, 'id'>>(row) as Car | null;
   },
-  nextId(): number {
-    const r = db.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM cars').get() as { m: number | bigint };
-    return Number(r.m) + 1;
+  async nextId(): Promise<number> {
+    const r = await sql.get<{ m: number | bigint }>('SELECT COALESCE(MAX(id), 0) AS m FROM cars');
+    return Number(r?.m ?? 0) + 1;
   },
-  insert(car: Car): Car {
-    const id = car.id != null ? Number(car.id) : this.nextId();
+  async insert(car: Car): Promise<Car> {
+    const id = car.id != null ? Number(car.id) : await this.nextId();
     const { id: _ignored, ...rest } = car;
-    db.prepare('INSERT INTO cars (id, data) VALUES (?, ?)').run(id, JSON.stringify(rest));
+    await sql.run('INSERT INTO cars (id, data) VALUES (?, ?)', [id, JSON.stringify(rest)]);
     return { ...rest, id };
   },
-  update(id: number, car: Car): Car | null {
+  async update(id: number, car: Car): Promise<Car | null> {
     const { id: _ignored, ...rest } = car;
-    const r = db.prepare('UPDATE cars SET data = ? WHERE id = ?').run(JSON.stringify(rest), id);
+    const r = await sql.run('UPDATE cars SET data = ? WHERE id = ?', [JSON.stringify(rest), id]);
     return r.changes > 0 ? { ...rest, id: Number(id) } : null;
   },
-  remove(id: number): void {
-    db.prepare('DELETE FROM cars WHERE id = ?').run(id);
+  async remove(id: number): Promise<void> {
+    await sql.run('DELETE FROM cars WHERE id = ?', [id]);
   },
 };

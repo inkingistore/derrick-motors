@@ -2,9 +2,10 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server } from 'http';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { tmpdir } from 'node:os';
 import { scanCarUrl } from '../services/scraper';
 
-const DIR = join(process.cwd(), '..', 'AppData', 'Local', 'Temp', 'opencode', 'fixtures');
+const DIR = join(tmpdir(), 'opencode', 'fixtures');
 const grid = readFileSync(join(join(DIR, 'listing-grid.html')), 'utf8');
 
 let server: Server;

@@ -48,11 +48,11 @@ const TOOLS: ToolDef[] = [
 ];
 
 export async function agentReply(messages: AgentMessage[], opts: AgentReplyOpts = {}): Promise<string> {
-  const cars = cachedCars();
+  const cars = await cachedCars();
   const systemPrompt = aiAgent.buildSystemPrompt({ cars, env: process.env });
 
   async function runTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-    const all = cachedCars().filter((c: Car) => c.status !== 'sold');
+    const all = (await cachedCars()).filter((c: Car) => c.status !== 'sold');
     switch (name) {
       case 'search_cars': {
         const q = String(args.query || '').toLowerCase().trim();
@@ -103,7 +103,7 @@ export async function agentReply(messages: AgentMessage[], opts: AgentReplyOpts 
       }
       case 'save_lead': {
         const phone = String(args.phone || '').trim() || String(opts.senderPhone || '').trim();
-        const lead = db.leads.add({
+        const lead = await db.leads.add({
           name: String(args.name || ''),
           phone,
           interest: String(args.interest || ''),

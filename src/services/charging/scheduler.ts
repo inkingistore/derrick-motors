@@ -21,7 +21,7 @@ function log(message: string): void {
   console.log(`[charging] ${message}`);
 }
 
-async function runCatalogSync(trigger: string): Promise<void> {
+export async function runCatalogSync(trigger: string): Promise<void> {
   for (const provider of CHARGING_PROVIDERS) {
     if (!provider.isConfigured()) continue;
     try {

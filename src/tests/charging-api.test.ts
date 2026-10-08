@@ -78,7 +78,7 @@ const apiAdapter = (stations: NormalizedStation[]): ChargingProviderAdapter => (
   },
 });
 
-function resetTables(): void {
+async function resetTables(): Promise<void> {
   for (const table of [
     'charging_status',
     'charging_tariffs',
@@ -89,7 +89,7 @@ function resetTables(): void {
     'charging_sync_runs',
     'charging_data_sources',
   ]) {
-    db.exec(`DELETE FROM ${table}`);
+    await db.exec(`DELETE FROM ${table}`);
   }
 }
 
@@ -97,8 +97,8 @@ beforeAll(() => {
   app = createApp();
 });
 
-beforeEach(() => {
-  resetTables();
+beforeEach(async () => {
+  await resetTables();
   __resetSyncState();
 });
 

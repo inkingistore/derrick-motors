@@ -1,10 +1,11 @@
-// Database barrel. Exposes the shared SQLite connection plus namespaced
-// collections (`db.cars`, `db.leads`, `db.settings`) so the rest of the app
-// reads like the original JSON-backed helpers while living in one SQLite file.
+// Database barrel. Exposes the shared connection plus namespaced collections
+// (`db.cars`, `db.leads`, `db.settings`) so the rest of the app reads like the
+// original JSON-backed helpers while living behind one driver: SQLite locally,
+// Supabase PostgreSQL in production.
 
 import path from 'path';
 import fs from 'fs';
-import { db as rawDb, DB_PATH } from './db/connection';
+import { sql, DB_PATH } from './db/connection';
 import { cars } from './db/cars';
 import { leads } from './db/leads';
 import { settings, DEFAULT_CATEGORIES } from './db/settings';
@@ -23,7 +24,13 @@ export const db = {
 
 const ROOT = path.resolve(__dirname, '../..');
 
-function migrateFromJson(): void {
+/**
+ * One-time import of the original JSON files (cars/leads/settings) into the
+ * database, kept exactly as before: it only runs when the tables are empty and
+ * the files exist. Production (Supabase) is seeded separately by
+ * `scripts/seed-supabase.ts`, and `data/` is never present on Vercel.
+ */
+async function migrateFromJson(): Promise<void> {
   if (process.env.SKIP_MIGRATION === '1' || (DB_PATH === ':memory:' && process.env.SKIP_MIGRATION !== '0')) {
     return;
   }
@@ -32,34 +39,34 @@ function migrateFromJson(): void {
   const leadsFile = path.join(dataDir, 'leads.json');
   const settingsFile = path.join(dataDir, 'settings.json');
 
-  if (cars.all().length === 0 && fs.existsSync(carsFile)) {
+  if ((await cars.all()).length === 0 && fs.existsSync(carsFile)) {
     try {
       const raw = JSON.parse(fs.readFileSync(carsFile, 'utf8')) as { cars?: unknown[] };
       if (Array.isArray(raw.cars) && raw.cars.length) {
-        for (const c of raw.cars) cars.insert(c as never);
-        console.log('[db] migrated ${raw.cars.length} cars from cars.json');
+        for (const c of raw.cars) await cars.insert(c as never);
+        console.log(`[db] migrated ${raw.cars.length} cars from cars.json`);
       }
     } catch (err) {
       console.error('[db] cars migration failed:', (err as Error).message);
     }
   }
 
-  if (leads.all().length === 0 && fs.existsSync(leadsFile)) {
+  if ((await leads.all()).length === 0 && fs.existsSync(leadsFile)) {
     try {
       const raw = JSON.parse(fs.readFileSync(leadsFile, 'utf8')) as unknown[];
       if (Array.isArray(raw) && raw.length) {
-        for (const l of raw) leads.add(l as never);
-        console.log('[db] migrated ${raw.length} leads from leads.json');
+        for (const l of raw) await leads.add(l as never);
+        console.log(`[db] migrated ${raw.length} leads from leads.json`);
       }
     } catch (err) {
       console.error('[db] leads migration failed:', (err as Error).message);
     }
   }
 
-  if (settings.get('site') === null && fs.existsSync(settingsFile)) {
+  if ((await settings.get('site')) === null && fs.existsSync(settingsFile)) {
     try {
       const raw = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as Record<string, unknown>;
-      settings.set('site', { ...settings.defaults(), ...raw });
+      await settings.set('site', { ...settings.defaults(), ...raw });
       console.log('[db] migrated settings from settings.json');
     } catch (err) {
       console.error('[db] settings migration failed:', (err as Error).message);
@@ -67,7 +74,13 @@ function migrateFromJson(): void {
   }
 }
 
-migrateFromJson();
+/**
+ * Resolves once the legacy-JSON import has finished. The HTTP app awaits this
+ * before the first request reaches a route, so no handler ever races it.
+ */
+export const dbReady: Promise<void> = migrateFromJson().catch((err) => {
+  console.error('[db] migration error:', (err as Error).message);
+});
 
 export {
   cars,
@@ -76,5 +89,6 @@ export {
   charging,
   migrateFromJson,
   DB_PATH,
+  sql,
   DEFAULT_CATEGORIES,
 };

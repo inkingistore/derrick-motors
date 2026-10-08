@@ -6,12 +6,14 @@ Built with Node.js, Express, and vanilla HTML/CSS/JS. The AI assistant speaks Ki
 
 ## Tech Stack
 
-- **Backend:** Node.js + Express (Helmet security, gzip compression, CORS, morgan logging, sessions, file uploads)
+- **Backend:** Node.js + Express (Helmet security, gzip compression, CORS, morgan logging, sessions, uploads)
 - **AI provider:** Google Gemini (free tier) by default, switchable to OpenAI
-- **Storage:** JSON files (`data/cars.json`, `data/leads.json`) — easy to back up, no database to install
+- **Storage:** SQLite locally (`data/db.sqlite`) and PostgreSQL via Supabase in production — one schema shared by both, selected automatically by `DATABASE_URL`
+- **Sessions:** file-backed locally, Postgres-backed (`connect-pg-simple`) on Vercel so admin logins survive cold starts
+- **Images:** Supabase Storage in production; local `public/images/` in development
+- **Charging sync:** Vercel Cron endpoint (`/api/cron/charging`) replaces the in-process timer
 - **Frontend:** HTML5, CSS3 (custom light design system), Vanilla JavaScript
 - **Scraping:** Cheerio + JSON-LD extraction (domain-generic, no per-site config)
-- **Images:** Uploads stored in `public/images/cars/`; scraped listings keep their source image URLs
 
 ## Features
 
@@ -135,37 +137,121 @@ The website's AI concierge also runs over WhatsApp — customers message your nu
 ## Project Structure
 
 ```
-Derick Motors/
+Derrick Motors/
 ├── public/               # Static site (served at root)
 │   ├── index.html        # Landing page
 │   ├── css/style.css
 │   ├── js/main.js
-│   ├── js/car-agent-config.js
+│   ├── js/charging.js    # Charging map + station list
 │   ├── widget.js         # AI chat widget (bottom-right)
-│   ├── widget.css
 │   ├── admin/            # Admin panel (login + cars + AI tools)
-│   └── images/cars/      # Uploaded car photos
-├── data/cars.json        # Car inventory (edit via admin, or manually)
-├── data/leads.json       # Saved customer leads
+│   └── images/cars/      # Local uploads (development only)
+├── data/db.sqlite        # Local SQLite database (never modify manually)
+├── api/index.js          # Vercel serverless entry
 ├── src/
-│   ├── ai-agent.js       # Gemini/OpenAI tool-calling agent
-│   ├── ai-enrich.js      # AI enrichment for listings
-│   ├── whatsapp.js       # Meta Cloud API webhook + sender
-│   └── scraper.js        # Generic car listing scraper
-├── server.js             # Express application + API
+│   ├── app.ts            # Express app (helmet, sessions, routes)
+│   ├── config.ts         # All environment config in one place
+│   ├── db/               # SQLite + Postgres drivers, schema, repositories
+│   ├── routes/           # /api handlers including /api/cron/charging
+│   ├── services/         # AI agent, scraper, enrichment, charging sync
+│   ├── lib/              # storage, sessions, rate limiting, paths
+│   └── tests/            # Vitest suite (11 files, 123 tests)
+├── scripts/
+│   └── seed-supabase.ts  # SQLite → Supabase export + image upload
+├── vercel.json           # Build, rewrite, function config, crons
 ├── package.json
 ├── .env                  # local config (not committed)
-├── .env.example
-└── smoke-test.js         # end-to-end endpoint smoke test
+└── .env.example
 ```
 
 ## Tests
 
 ```bash
-npm test   # runs smoke-test.js (spins up the server on :3999, exercises APIs, restores data/)
+npm test          # vitest suite — 11 files / 123 tests (src/tests/**/*.test.ts)
+npm run typecheck # tsc --noEmit
 ```
 
-## Deployment
+## Deployment (Vercel + Supabase)
 
-- **Railway / Render / Heroku** — persistent disk hosts are best (JSON files + uploads): connect the repo, set `NODE_ENV=production`, `ADMIN_PASSWORD`, `SESSION_SECRET`, `GEMINI_API_KEY`, and run `npm start`.
-- **Vercel** — not recommended: serverless functions don't support persistent file writes or sessions.
+Vercel serverless functions have no persistent filesystem, so production runs
+against **Supabase** (PostgreSQL + Storage + Postgres-backed sessions) while
+local development keeps using the SQLite file untouched.
+
+### 1. Create the Supabase project
+
+1. Sign up at [supabase.com](https://supabase.com) → **New project** (any region
+   near your users; the free tier is enough to start).
+2. Under **SQL Editor** you can later paste `supabase-seed.sql` to import data —
+   but the tables are also created automatically by the app on first use, so
+   nothing has to be done by hand.
+
+### 2. Gather credentials
+
+| Variable | Where to find it |
+|---|---|
+| `SUPABASE_URL` | Project Settings → API → Project URL (`https://<ref>.supabase.co`) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Project Settings → API → `service_role` key (**server secret**, never ship it to a browser) |
+| `SUPABASE_DB_URL` | Project Settings → Database → Connection string. Use the **Transaction pooler** for serverless (port 6543). If the password contains special characters, replace them with URL-encoded equivalents (`@`→`%40`, `#`→`%23`) |
+| `CRON_SECRET` | Any long random string; Vercel sends it as a Bearer token when it invokes the cron |
+
+### 3. Create the storage buckets
+
+Storage → **New bucket** twice: `cars` (private? no — **public**, since the
+website loads photos straight from the CDN URL) and `hero`. Bucket names are
+hard-coded, do not rename them.
+
+### 4. Set Vercel environment variables
+
+In the Vercel project → **Settings → Environment Variables** add **all** of:
+
+```
+NODE_ENV=production
+ADMIN_PASSWORD=<strong password>
+SESSION_SECRET=<long random string>
+SUPABASE_URL=...
+SUPABASE_SERVICE_ROLE_KEY=...
+SUPABASE_DB_URL=...              (or DATABASE_URL)
+CRON_SECRET=...
+GEMINI_API_KEY=...               (or OPENAI_API_KEY + AI_PROVIDER=openai)
+CHARGING_OCM_API_KEY=...         (only if you want the charging map)
+MAPBOX_TOKEN=...                 (only if you want a map; restrict to your domain)
+CORS_ORIGINS=                    (optional; blank = same-origin only)
+```
+
+Set them for **Production**, **Preview** and **Development** so custom builds
+work too. `npm run build` runs `tsc`; the `api/index.js` handler re-exports
+`dist/index.js`.
+
+### 5. Move your existing data
+
+Back up first — `data/db.sqlite` is your source of truth and this script only
+ever reads a checkpointed copy of it:
+
+```bash
+# Dry run: writes supabase-seed.sql without touching anything
+npx tsx scripts/seed-supabase.ts
+
+# Upload local photos to Supabase Storage and rewrite the image URLs in the dump
+# (requires SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY in the environment)
+npx tsx scripts/seed-supabase.ts --upload-images
+
+# Apply the resulting SQL directly to Supabase
+npx tsx scripts/seed-supabase.ts --apply
+```
+
+You can also paste the generated `supabase-seed.sql` into the Supabase SQL
+editor — same result, no client needed.
+
+### 6. Deploy and verify
+
+1. Push to GitHub and import the repo into Vercel (framework preset: **Other**;
+   the existing `vercel.json` sets the build and the rewrite to `api/index.js`).
+2. Open the site → `/api/health`, then `/admin` → sign in, add/edit a car and
+   upload a photo (it should land in Supabase Storage).
+3. The charging sync runs on the `0 1 * * *` schedule. The Hobby plan allows
+   one run per day; on Pro you can make it more frequent by editing the
+   `crons` block in `vercel.json`.
+
+> **Cron security:** the endpoint only accepts calls with `CRON_SECRET` as a
+> Bearer token (Vercel sends this automatically). In development with no secret
+> set it stays callable so you can exercise it manually.

@@ -4,10 +4,9 @@ import compression from 'compression';
 import cors from 'cors';
 import morgan from 'morgan';
 import session from 'express-session';
-import fs from 'fs';
 import path from 'path';
 import { config } from './config';
-import { FileStore } from './lib/session-store';
+import { createSessionStore } from './lib/session-store';
 import { ensureDirs, PUBLIC_DIR, DATA_DIR, UPLOAD_DIR, HERO_UPLOAD_DIR } from './lib/paths';
 import { adminAuthRouter } from './routes/admin-auth';
 import { carsRouter } from './routes/cars';
@@ -17,10 +16,11 @@ import { scrapeRouter } from './routes/scrape';
 import { enrichRouter } from './routes/enrich';
 import { leadsRouter } from './routes/leads';
 import { chargingRouter } from './routes/charging';
-import { registerProviders } from './services/charging/sync';
+import { cronRouter } from './routes/cron';
 import { settingsRouter, categoriesRouter } from './routes/settings';
 import { healthRouter } from './routes/health';
 import { adminPageRouter } from './routes/admin-page';
+import { dbReady } from './db';
 
 export function createApp(): Express {
   ensureDirs();
@@ -56,8 +56,20 @@ export function createApp(): Express {
   // Enable gzip compression
   app.use(compression());
 
-  // CORS for API access
-  app.use(cors({ origin: true, credentials: true }));
+  // CORS for API access. Same-origin (the site and its admin live on one
+  // domain) needs no special headers; only explicitly allowlisted origins may
+  // do cross-origin requests with credentials, so a hostile page can never
+  // ride on the browser's admin session.
+  app.use(
+    cors({
+      origin: (origin, cb) => {
+        if (!origin) return cb(null, false);
+        if (config.corsOrigins.includes(origin)) return cb(null, origin);
+        cb(null, false);
+      },
+      credentials: true,
+    })
+  );
 
   // Request logging
   app.use(morgan('combined'));
@@ -66,29 +78,33 @@ export function createApp(): Express {
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
-  // Admin sessions (file-backed)
+  // Admin sessions. Postgres-backed on Vercel/Supabase so logins survive cold
+  // starts and are shared across instances; file-backed for local development.
   const SESSION_DIR = path.join(DATA_DIR, 'sessions');
-  if (fs.existsSync(SESSION_DIR)) {
-    fs.readdirSync(SESSION_DIR).forEach((f) => {
-      const p = path.join(SESSION_DIR, f);
-      try {
-        if (Date.now() - fs.statSync(p).mtimeMs > config.sessionTtl) fs.unlinkSync(p);
-      } catch {
-        /* ignore */
-      }
-    });
+  if (config.nodeEnv === 'production' && !process.env.SESSION_SECRET) {
+    throw new Error('SESSION_SECRET must be set in production');
   }
+  if (config.nodeEnv === 'production' && !process.env.ADMIN_PASSWORD) {
+    throw new Error('ADMIN_PASSWORD must be set in production');
+  }
+
+  // Vercel sits behind a proxy; trust the forwarded headers so `secure` cookies
+  // and `req.protocol` are correct.
+  app.set('trust proxy', 1);
 
   app.use(
     session({
       secret: config.sessionSecret,
-      store: new FileStore(SESSION_DIR),
+      store: createSessionStore(SESSION_DIR),
       resave: false,
       saveUninitialized: false,
       rolling: true,
       cookie: {
         httpOnly: true,
         sameSite: 'lax',
+        // 'auto' -> Secure whenever the request arrives over HTTPS, which is
+        // always true behind Vercel's proxy, and never locally over HTTP.
+        secure: 'auto',
         maxAge: config.sessionTtl,
       },
     })
@@ -118,9 +134,12 @@ export function createApp(): Express {
   );
 
   // Routes
-  // Registers charging providers up-front so the admin monitoring view always
-  // has a row to show, even before the first sync runs.
-  registerProviders();
+  // Waits for the database driver and the one-time JSON import to settle
+  // before any request reaches a handler (SQLite boot and Postgres lazy init
+  // both finish through this promise; failures are logged, never fatal).
+  app.use((_req, _res, next) => {
+    dbReady.then(() => next(), () => next());
+  });
 
   app.use('/api/admin', adminAuthRouter);
   app.use('/api/cars', carsRouter);
@@ -132,6 +151,7 @@ export function createApp(): Express {
   app.use('/api/settings', settingsRouter);
   app.use('/api/categories', categoriesRouter);
   app.use('/api/charging', chargingRouter);
+  app.use('/api/cron', cronRouter);
   app.use('/api/health', healthRouter);
 
   // Admin panel page
@@ -147,11 +167,19 @@ export function createApp(): Express {
 
   // Error handling middleware
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-    console.error(err.stack);
-    res.status(500).json({
-      error: err.message || 'Internal Server Error',
-    });
+  app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
+    // Keep stack traces server-side; clients only ever see a generic message.
+    console.error(`[error] ${req.method} ${req.originalUrl}`, err.stack || err);
+
+    let status = 500;
+    if ((err as NodeJS.ErrnoException & { name?: string }).name === 'MulterError') {
+      status = 400;
+    }
+    const message =
+      config.nodeEnv === 'production' && status === 500
+        ? 'Internal Server Error'
+        : err.message || 'Internal Server Error';
+    res.status(status).json({ error: message });
   });
 
   return app;

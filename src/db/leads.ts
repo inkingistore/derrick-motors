@@ -1,16 +1,17 @@
-import { db } from './connection';
+import { sql } from './connection';
 import type { Lead } from '../types';
 
 export const leads = {
-  all(): Lead[] {
-    const rows = db.prepare('SELECT id, data FROM leads ORDER BY id').all() as { id: number; data: string }[];
+  async all(): Promise<Lead[]> {
+    const rows = await sql.all<{ id: number; data: string }>('SELECT id, data FROM leads ORDER BY id');
     return rows.map((row) => ({ ...JSON.parse(row.data), id: row.id }));
   },
-  add(lead: Omit<Lead, 'id'>): Lead {
-    const r = db.prepare('INSERT INTO leads (data) VALUES (?)').run(JSON.stringify(lead));
-    return { ...lead, id: Number(r.lastInsertRowid) };
+  async add(lead: Omit<Lead, 'id'>): Promise<Lead> {
+    const id = await sql.insert('INSERT INTO leads (data) VALUES (?)', [JSON.stringify(lead)]);
+    return { ...lead, id };
   },
-  count(): number {
-    return Number((db.prepare('SELECT COUNT(*) AS n FROM leads').get() as { n: number | bigint }).n);
+  async count(): Promise<number> {
+    const row = await sql.get<{ n: number | bigint }>('SELECT COUNT(*) AS n FROM leads');
+    return Number(row?.n ?? 0);
   },
 };

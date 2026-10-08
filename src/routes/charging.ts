@@ -72,49 +72,51 @@ function parseFilter(query: Record<string, unknown>): StationFilter {
  * GET /api/charging/stations
  * Filters: city, connector_type, power_type, min_power_kw, bbox=minLat,minLng,maxLat,maxLng
  */
-chargingRouter.get('/stations', (req, res) => {
+chargingRouter.get('/stations', async (req, res) => {
   const filter = parseFilter(req.query as Record<string, unknown>);
-  const rows = chargingStations.list(filter);
+  const rows = await chargingStations.list(filter);
 
-  const stations = rows.map((row) => {
-    const connectors = chargingConnectors.forStation(row.id);
+  const stations = await Promise.all(
+    rows.map(async (row) => {
+      const connectors = await chargingConnectors.forStation(row.id);
 
-    // A status is only published when the provider actually supplies a live
-    // one. Everything else reads as unavailable rather than guessed.
-    const availability =
-      row.status_live === 1 && row.status_code ? row.status_code : AVAILABILITY_UNAVAILABLE;
+      // A status is only published when the provider actually supplies a live
+      // one. Everything else reads as unavailable rather than guessed.
+      const availability =
+        row.status_live === 1 && row.status_code ? row.status_code : AVAILABILITY_UNAVAILABLE;
 
-    return {
-      id: row.public_id,
-      name: row.name,
-      operator: row.operator,
-      address: row.address,
-      city: row.city,
-      country: row.country,
-      latitude: row.latitude,
-      longitude: row.longitude,
-      evseCount: row.evse_count,
-      connectorCount: row.connector_count,
-      maxPowerKw: row.max_power_kw,
-      hasAc: row.has_ac === 1,
-      hasDc: row.has_dc === 1,
-      connectorTypes: row.connector_types ? row.connector_types.split(',') : [],
-      connectors: connectors.map((connector) => ({
-        type: connector.connector_type,
-        powerType: connector.power_type,
-        maxPowerKw: connector.max_power_kw,
-        quantity: connector.qty,
-      })),
-      accessType: row.access_type,
-      reservations: row.reservations === 1,
-      availability,
-      availabilityIsLive: row.status_live === 1,
-      lastSyncedAt: row.last_synced_at,
-      lastUpdatedAt: row.last_updated_at,
-      source: row.source_attribution,
-      sourceUrl: row.source_url,
-    };
-  });
+      return {
+        id: row.public_id,
+        name: row.name,
+        operator: row.operator,
+        address: row.address,
+        city: row.city,
+        country: row.country,
+        latitude: row.latitude,
+        longitude: row.longitude,
+        evseCount: row.evse_count,
+        connectorCount: row.connector_count,
+        maxPowerKw: row.max_power_kw,
+        hasAc: row.has_ac === 1,
+        hasDc: row.has_dc === 1,
+        connectorTypes: row.connector_types ? row.connector_types.split(',') : [],
+        connectors: connectors.map((connector) => ({
+          type: connector.connector_type,
+          powerType: connector.power_type,
+          maxPowerKw: connector.max_power_kw,
+          quantity: connector.qty,
+        })),
+        accessType: row.access_type,
+        reservations: row.reservations === 1,
+        availability,
+        availabilityIsLive: row.status_live === 1,
+        lastSyncedAt: row.last_synced_at,
+        lastUpdatedAt: row.last_updated_at,
+        source: row.source_attribution,
+        sourceUrl: row.source_url,
+      };
+    })
+  );
 
   res.json({
     coverageNote: COVERAGE_NOTE,
@@ -124,16 +126,16 @@ chargingRouter.get('/stations', (req, res) => {
 });
 
 /** GET /api/charging/meta - what is connected, without exposing credentials. */
-chargingRouter.get('/meta', (_req, res) => {
-  const health = providerHealth();
+chargingRouter.get('/meta', async (_req, res) => {
+  const health = await providerHealth();
   const connected = health.filter((provider) => provider.configured).length;
 
   res.json({
     coverageNote: COVERAGE_NOTE,
-    totalStations: chargingStations.countActive(),
-    withLiveAvailability: chargingStations.countByStatusKnown(1),
+    totalStations: await chargingStations.countActive(),
+    withLiveAvailability: await chargingStations.countByStatusKnown(1),
     /** Stations we can actually place on a map. */
-    mappedStations: chargingStations.listMapped().length,
+    mappedStations: (await chargingStations.listMapped()).length,
     providers: {
       total: health.length,
       configured: connected,
@@ -159,12 +161,14 @@ chargingRouter.get('/meta', (_req, res) => {
 });
 
 /** GET /api/charging/health - admin monitoring. */
-chargingRouter.get('/health', requireAdmin, (_req, res) => {
-  const health = providerHealth();
-  const runs = chargingSyncRuns.recent(undefined, 25);
+chargingRouter.get('/health', requireAdmin, async (_req, res) => {
+  const [health, runs] = await Promise.all([
+    providerHealth(),
+    chargingSyncRuns.recent(undefined, 25),
+  ]);
 
   res.json({
-    totalStations: chargingStations.countActive(),
+    totalStations: await chargingStations.countActive(),
     providers: health,
     recentRuns: runs.map((run) => ({
       provider: run.provider_key,

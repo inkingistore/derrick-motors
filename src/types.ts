@@ -10,13 +10,16 @@ export interface Car {
   badge?: string;
   image?: string;
   gallery?: string[];
-  status?: 'available' | 'sold';
+  status?: 'available' | 'reserved' | 'sold';
+  featured?: boolean;
   fuel?: string;
   transmission?: string;
   body?: string;
   mileage?: string;
   color?: string;
   brand?: string;
+  condition?: string;
+  description?: string;
   notes?: string;
   notesExtra?: string;
   keywords?: string;

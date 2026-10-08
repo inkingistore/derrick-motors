@@ -1,7 +1,18 @@
 import session from 'express-session';
+import connectPgSimple from 'connect-pg-simple';
+import pg from 'pg';
 import fs from 'fs';
 import path from 'path';
+import { pgSslFor } from '../db/pg-driver';
+import { DATA_DIR } from './paths';
 
+/**
+ * File-backed session store.
+ *
+ * Used only for local development. JSON files on disk cannot survive a
+ * serverless cold start and are invisible to other instances, so production
+ * uses `createSessionStore()` below with the Postgres store instead.
+ */
 export class FileStore extends session.Store {
   private dir: string;
 
@@ -41,4 +52,40 @@ export class FileStore extends session.Store {
   touch(sid: string, sess: session.SessionData, cb?: (err?: unknown) => void): void {
     this.set(sid, sess, cb);
   }
+}
+
+let sessionPool: pg.Pool | null = null;
+
+function pgSessionPool(): pg.Pool {
+  if (sessionPool) return sessionPool;
+  const url = (process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '').trim();
+  sessionPool = new pg.Pool({
+    connectionString: url,
+    max: 3,
+    ...pgSslFor(url),
+  });
+  return sessionPool;
+}
+
+/**
+ * Picks the right session store for the runtime.
+ *
+ * - `DATABASE_URL` / `SUPABASE_DB_URL` set -> connect-pg-simple on the shared
+ *   Postgres (Supabase) database. Sessions survive cold starts, are shared
+ *   across instances, and the table is created automatically.
+ * - otherwise -> FileStore (local development, unchanged).
+ */
+export function createSessionStore(dir: string): session.Store {
+  const url = (process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '').trim();
+  if (url) {
+    const PgStore = connectPgSimple(session);
+    return new PgStore({
+      pool: pgSessionPool(),
+      tableName: 'sessions',
+      createTableIfMissing: true,
+      // Keep the table tidy without hammering Postgres on every write.
+      pruneSessionInterval: 15 * 60,
+    }) as session.Store;
+  }
+  return new FileStore(dir ?? path.join(DATA_DIR, 'sessions'));
 }

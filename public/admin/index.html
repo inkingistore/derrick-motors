@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DERRICK Motors Admin</title>
     <meta name="robots" content="noindex, nofollow">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -265,7 +266,9 @@
                 <div class="form-row">
                     <div class="form-group">
                         <label for="carYear">Year *</label>
-                        <input type="number" id="carYear" placeholder="e.g. 2025" min="1990" max="2030" required>
+                        <select id="carYear" required>
+                            <option value="">Select year…</option>
+                        </select>
                     </div>
                     <div class="form-group">
                         <label for="carLocation">Location *</label>
@@ -293,6 +296,82 @@
                         <label for="carBattery">Battery</label>
                         <input type="text" id="carBattery" placeholder="e.g. 45 kWh">
                     </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="carStatus">Status</label>
+                        <select id="carStatus">
+                            <option value="available">Available</option>
+                            <option value="reserved">Reserved</option>
+                            <option value="sold">Sold</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="carCondition">Condition</label>
+                        <select id="carCondition">
+                            <option value="">— Select —</option>
+                            <option value="Brand New">Brand New</option>
+                            <option value="Foreign Used">Foreign Used</option>
+                            <option value="Certified Pre-Owned">Certified Pre-Owned</option>
+                            <option value="Used">Used</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="carTransmission">Transmission</label>
+                        <input type="text" id="carTransmission" placeholder="e.g. Automatic">
+                    </div>
+                    <div class="form-group">
+                        <label for="carFuel">Fuel</label>
+                        <input type="text" id="carFuel" placeholder="e.g. EV, Hybrid, Diesel">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="carMileage">Mileage (km)</label>
+                        <input type="text" id="carMileage" placeholder="e.g. 20,000">
+                    </div>
+                    <div class="form-group">
+                        <label for="carColor">Color</label>
+                        <input type="text" id="carColor" placeholder="e.g. Grey">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="carBrand">Make</label>
+                    <input type="text" id="carBrand" placeholder="e.g. BYD">
+                </div>
+
+                <div class="form-group">
+                    <label for="carVin">VIN</label>
+                    <input type="text" id="carVin" placeholder="Vehicle identification number (17 characters)" maxlength="17">
+                </div>
+
+                <div class="form-group">
+                    <label for="carDescription">Description</label>
+                    <textarea id="carDescription" rows="3" placeholder="Short summary shown on the listing (English or Kinyarwanda)"></textarea>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="carNotes">Notes (AI description)</label>
+                        <textarea id="carNotes" rows="3" placeholder="Used by the AI assistant; usually in Kinyarwanda"></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label for="carKeywords">Keywords</label>
+                        <input type="text" id="carKeywords" placeholder="Comma-separated search words">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="carFeatured">
+                        <span><strong>Featured car</strong> — shows first on the homepage</span>
+                    </label>
                 </div>
 
                 <div class="form-group">

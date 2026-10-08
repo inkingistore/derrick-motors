@@ -1049,3 +1049,55 @@ input, select {
         padding: 24px;
     }
 }
+
+/* ===== Expanded car fields ===== */
+.status-pill {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    vertical-align: middle;
+}
+.status-pill.status-sold {
+    background: rgba(220, 53, 69, 0.14);
+    color: var(--color-danger, #dc3545);
+}
+.status-pill.status-reserved {
+    background: rgba(255, 193, 7, 0.16);
+    color: #b98a00;
+}
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--text, #0f172a);
+    background: var(--bg-soft, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    padding: 12px 14px;
+}
+.checkbox-label input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--color-primary, #0f766e);
+}
+.row-actions .row-action.featured i {
+    font-size: 14px;
+}
+textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    background: var(--bg-soft, #f8fafc);
+    color: var(--text, #0f172a);
+    font-family: inherit;
+    font-size: 13px;
+    resize: vertical;
+}

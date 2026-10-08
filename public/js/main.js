@@ -102,6 +102,7 @@
         if (v === 'price-asc') list.sort((a, b) => a.price - b.price);
         else if (v === 'price-desc') list.sort((a, b) => b.price - a.price);
         else if (v === 'newest') list.sort((a, b) => (b.year || 0) - (a.year || 0));
+        else list.sort((a, b) => (Number(b.featured) - Number(a.featured)) || (b.year || 0) - (a.year || 0));
         return list;
     }
     function renderGrid() {
@@ -116,6 +117,12 @@
             const badge = c.badge
                 ? `<span class="car-badge badge-${c.badge.toLowerCase() === 'new' ? 'new' : 'sale'}">${c.badge}</span>`
                 : '';
+            const featureChip = c.featured
+                ? '<span class="car-featured-tag"><i class="fas fa-star"></i> Featured</span>'
+                : '';
+            const soldOverlay = c.status === 'sold'
+                ? '<span class="car-sold-tag"><i class="fas fa-check-circle"></i> Sold</span>'
+                : '';
             const photos = 1 + (Array.isArray(c.gallery) ? c.gallery.length : 0);
             const photoChip = photos > 1
                 ? `<span class="car-photo-count"><i class="fas fa-camera"></i>${photos}</span>`
@@ -124,6 +131,8 @@
             card.innerHTML = `
                 <div class="car-card-img">
                     ${badge}
+                    ${featureChip}
+                    ${soldOverlay}
                     <span class="car-cat">${catLabel(c.category)}</span>
                     ${photoChip}
                     <span class="car-zoom-hint" aria-hidden="true"><i class="fas fa-expand"></i></span>
@@ -242,13 +251,18 @@
         mainImg.src = c.image || 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=800&q=80';
         document.getElementById('modalCat').textContent = catLabel(c.category);
         document.getElementById('modalName').textContent = c.name || '';
-        specs.innerHTML = ['year', 'price', 'fuel', 'transmission', 'mileage', 'range', 'battery', 'location']
-            .filter((k) => c[k])
+        specs.innerHTML = ['year', 'price', 'fuel', 'transmission', 'mileage', 'range', 'battery', 'body', 'color', 'condition', 'location']
+            .filter((k) => c[k] !== undefined && c[k] !== null && c[k] !== '')
             .map((k) => {
-                const label = { year: 'Year', price: 'Price', fuel: 'Fuel', transmission: 'Transmission', mileage: 'Mileage', range: 'Range', battery: 'Battery', location: 'Location' }[k];
+                const label = { year: 'Year', price: 'Price', fuel: 'Fuel', transmission: 'Transmission', mileage: 'Mileage', range: 'Range', battery: 'Battery', body: 'Body', color: 'Color', condition: 'Condition', location: 'Location' }[k];
                 const val = k === 'price' ? fmtPrice(c.price) + ' RWF' : (k === 'mileage' ? fmtPrice(c.mileage) + ' km' : c[k]);
                 return `<div class="car-modal-spec"><span>${label}</span><strong>${val}</strong></div>`;
             }).join('');
+        const descEl = document.getElementById('modalDesc');
+        if (descEl) {
+            descEl.textContent = c.description || '';
+            descEl.style.display = c.description ? '' : 'none';
+        }
         document.getElementById('modalPrice').innerHTML = fmtPrice(c.price) + ' RWF <small>· ' + catLabel(c.category) + '</small>';
         const mt = document.getElementById('modalTrust');
         if (mt) {
@@ -282,6 +296,14 @@
 
         const wa = document.getElementById('modalWhatsApp');
         wa.href = 'https://wa.me/250796882681?text=' + encodeURIComponent('Hello, I am interested in ' + (c.name || 'this car') + ' at ' + fmtPrice(c.price) + ' RWF.');
+        const bookBtn = document.getElementById('modalBook');
+        if (c.status === 'sold') {
+            bookBtn.disabled = true;
+            bookBtn.innerHTML = '<i class="fas fa-check-circle"></i> Sold';
+        } else {
+            bookBtn.disabled = false;
+            bookBtn.innerHTML = '<i class="fas fa-calendar-check"></i> Test Drive';
+        }
         document.getElementById('modalBook').onclick = () => {
             if (carInterest) {
                 carInterest.value = String(c.id);

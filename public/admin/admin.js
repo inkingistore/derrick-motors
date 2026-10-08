@@ -290,6 +290,26 @@ function populateCategorySelect(selected) {
     if (selected) select.value = selected;
 }
 
+/** Fills the Year dropdown newest-first (current year down to 1990). */
+function populateYearSelect(selected) {
+    const select = $('#carYear');
+    if (!select) return;
+    const thisYear = new Date().getFullYear();
+    const options = [];
+    for (let y = thisYear; y >= 1990; y--) options.push(y);
+    const selNum = Number(selected || '');
+    if (selNum && !options.includes(selNum)) options.push(selNum); // out-of-range years (e.g. classics)
+    options.sort((a, b) => b - a);
+    select.innerHTML = '';
+    options.forEach(y => {
+        const opt = document.createElement('option');
+        opt.value = String(y);
+        opt.textContent = String(y);
+        select.appendChild(opt);
+    });
+    select.value = selNum ? String(selNum) : String(thisYear);
+}
+
 async function loadCategories() {
     try {
         categories = await api('/api/categories');
@@ -377,16 +397,23 @@ function renderCars(list) {
             : `<div class="car-thumb placeholder"><i class="fas fa-car"></i></div>`;
         const badge = car.badge ? `<span class="car-badge-pill">${car.badge}</span>` : '';
         const yearBadge = car.year ? `<span class="year-pill">${car.year}</span>` : '';
+        const statusPill = car.status && car.status !== 'available'
+            ? `<span class="status-pill status-${car.status}">${car.status}</span>`
+            : '';
+        const featuredBtn = car.featured
+            ? '<button class="row-action featured" data-id="' + car.id + '" title="Unfeature car"><i class="fas fa-star" style="color:var(--color-primary)"></i></button>'
+            : '<button class="row-action featured" data-id="' + car.id + '" title="Feature this car"><i class="far fa-star"></i></button>';
 
         tr.innerHTML = `
             <td>${thumb}</td>
-            <td class="car-name-cell">${escapeHtml(car.name)}${yearBadge}${badge}</td>
+            <td class="car-name-cell">${escapeHtml(car.name)}${yearBadge}${badge}${statusPill}</td>
             <td><span class="category-pill">${escapeHtml(car.category)}</span></td>
             <td class="price-cell">${formatRWF(car.price)}</td>
             <td>${escapeHtml(car.range)}</td>
             <td class="location-cell">${escapeHtml(car.location || '')}</td>
             <td>
                 <div class="row-actions">
+                    ${featuredBtn}
                     <button class="row-action edit" data-id="${car.id}" title="Edit"><i class="fas fa-pen"></i></button>
                     <button class="row-action delete" data-id="${car.id}" title="Delete"><i class="fas fa-trash"></i></button>
                 </div>
@@ -401,6 +428,21 @@ function renderCars(list) {
     });
     tbody.querySelectorAll('.row-action.delete').forEach(btn => {
         btn.addEventListener('click', () => deleteCar(Number(btn.dataset.id)));
+    });
+    tbody.querySelectorAll('.row-action.featured').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const car = cars.find(c => c.id === Number(btn.dataset.id));
+            if (!car) return;
+            try {
+                await api(`/api/cars/${car.id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ featured: !car.featured })
+                });
+                loadCars();
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        });
     });
 }
 
@@ -432,6 +474,9 @@ async function deleteCar(id) {
 /* ===== Modal ===== */
 let tempGallery = [];
 
+/** Filled in automatically for new cars so the listing always starts with a sentence. */
+const DEFAULT_DESCRIPTION = 'This car is available now at DERRICK Motors in Kigali — contact us for a test drive and more details.';
+
 function openModal(car = null) {
     $('#modalTitle').textContent = car ? 'Edit Car' : 'Add Car';
     $('#carId').value = car ? car.id : '';
@@ -441,14 +486,28 @@ function openModal(car = null) {
     $('#carBadge').value = car ? (car.badge || '') : '';
     $('#carRange').value = car ? (car.range || '') : '';
     $('#carBattery').value = car ? (car.battery || '') : '';
-    $('#carYear').value = car ? (car.year || '') : '';
+    populateYearSelect(car ? car.year : new Date().getFullYear());
     $('#carLocation').value = car ? (car.location || '') : '';
     $('#carImage').value = car ? (car.image || '') : '';
+    $('#carStatus').value = car ? (car.status || 'available') : 'available';
+    $('#carCondition').value = car ? (car.condition || '') : '';
+    $('#carTransmission').value = car ? (car.transmission || '') : '';
+    $('#carFuel').value = car ? (car.fuel || '') : '';
+    $('#carMileage').value = car ? (car.mileage || '') : '';
+    $('#carColor').value = car ? (car.color || '') : '';
+    $('#carBrand').value = car ? (car.brand || '') : '';
+    $('#carVin').value = car ? (car.vin || '') : '';
+    $('#carDescription').value = car ? (car.description || '') : DEFAULT_DESCRIPTION;
+    $('#carNotes').value = car ? (car.notes || '') : '';
+    $('#carKeywords').value = car ? (car.keywords || '') : '';
+    $('#carFeatured').checked = !!(car && car.featured);
     tempGallery = Array.isArray(car?.gallery) ? [...car.gallery] : [];
     $('#formError').textContent = '';
     updateUploadUI(car ? car.image : '');
     renderGalleryThumbs();
     $('#carModal').style.display = 'flex';
+    const scrollBox = $('#carModal').querySelector('.modal');
+    if (scrollBox) scrollBox.scrollTop = 0;
 }
 
 function closeModal() {
@@ -573,6 +632,18 @@ function initModal() {
             range: $('#carRange').value.trim(),
             battery: $('#carBattery').value.trim(),
             badge: $('#carBadge').value.trim(),
+            status: $('#carStatus').value,
+            condition: $('#carCondition').value.trim(),
+            transmission: $('#carTransmission').value.trim(),
+            fuel: $('#carFuel').value.trim(),
+            mileage: $('#carMileage').value.trim(),
+            color: $('#carColor').value.trim(),
+            brand: $('#carBrand').value.trim(),
+            vin: $('#carVin').value.trim().toUpperCase(),
+            description: $('#carDescription').value.trim(),
+            notes: $('#carNotes').value.trim(),
+            keywords: $('#carKeywords').value.trim(),
+            featured: $('#carFeatured').checked,
             image: $('#carImage').value,
             gallery: tempGallery
         };

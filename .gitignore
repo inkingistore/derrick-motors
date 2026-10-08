@@ -42,3 +42,6 @@ data/
 *.db
 *.db-wal
 *.db-shm
+
+# Generated export of the local database (contains business data)
+supabase-seed.sql

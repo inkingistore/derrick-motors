@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { db } from './connection';
+import { sql } from './connection';
+import type { SqlParam } from './driver';
 import { ensureChargingSchema } from './charging-schema';
 import {
   buildDedupeKey,
@@ -14,6 +15,9 @@ import type {
 } from '../services/charging/types';
 
 ensureChargingSchema();
+
+/** SQL expression for "now" — `datetime('now')` on SQLite, `to_char(now(), …)` on Postgres. */
+const NOW = sql.nowExpr;
 
 const MERGE_RADIUS_M = 120;
 
@@ -79,7 +83,7 @@ export interface StationRow {
 }
 
 export const chargingDataSources = {
-  upsert(input: {
+  async upsert(input: {
     providerKey: string;
     displayName: string;
     kind: string;
@@ -90,90 +94,93 @@ export const chargingDataSources = {
     config?: unknown;
     docsUrl?: string | null;
     contactNote?: string | null;
-  }): DataSourceRow {
-    const existing = db
-      .prepare('SELECT * FROM charging_data_sources WHERE provider_key = ?')
-      .get(input.providerKey) as DataSourceRow | undefined;
+  }): Promise<DataSourceRow> {
+    const existing = await sql.get<DataSourceRow>(
+      'SELECT * FROM charging_data_sources WHERE provider_key = ?',
+      [input.providerKey]
+    );
 
     if (existing) {
-      db.prepare(
+      await sql.run(
         `UPDATE charging_data_sources
          SET display_name = ?, kind = ?, enabled = ?, base_url = ?, auth_mode = ?,
              credential_env = ?, config_json = ?, docs_url = ?, contact_note = ?,
-             updated_at = datetime('now')
-         WHERE provider_key = ?`
-      ).run(
-        input.displayName,
-        input.kind,
-        input.enabled === undefined ? existing.enabled : input.enabled ? 1 : 0,
-        input.baseUrl ?? existing.base_url,
-        input.authMode ?? existing.auth_mode,
-        input.credentialEnv ?? existing.credential_env,
-        input.config === undefined ? existing.config_json : JSON.stringify(input.config),
-        input.docsUrl ?? existing.docs_url,
-        input.contactNote ?? existing.contact_note,
-        input.providerKey
+             updated_at = ${NOW}
+         WHERE provider_key = ?`,
+        [
+          input.displayName,
+          input.kind,
+          input.enabled === undefined ? existing.enabled : input.enabled ? 1 : 0,
+          input.baseUrl ?? existing.base_url,
+          input.authMode ?? existing.auth_mode,
+          input.credentialEnv ?? existing.credential_env,
+          input.config === undefined ? existing.config_json : JSON.stringify(input.config),
+          input.docsUrl ?? existing.docs_url,
+          input.contactNote ?? existing.contact_note,
+          input.providerKey,
+        ]
       );
-      return this.get(input.providerKey) as DataSourceRow;
+      return (await this.get(input.providerKey)) as DataSourceRow;
     }
 
-    db.prepare(
+    await sql.run(
       `INSERT INTO charging_data_sources
         (provider_key, display_name, kind, enabled, base_url, auth_mode,
          credential_env, config_json, docs_url, contact_note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      input.providerKey,
-      input.displayName,
-      input.kind,
-      input.enabled ? 1 : 0,
-      input.baseUrl ?? null,
-      input.authMode ?? 'none',
-      input.credentialEnv ?? null,
-      input.config === undefined ? null : JSON.stringify(input.config),
-      input.docsUrl ?? null,
-      input.contactNote ?? null
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.providerKey,
+        input.displayName,
+        input.kind,
+        input.enabled ? 1 : 0,
+        input.baseUrl ?? null,
+        input.authMode ?? 'none',
+        input.credentialEnv ?? null,
+        input.config === undefined ? null : JSON.stringify(input.config),
+        input.docsUrl ?? null,
+        input.contactNote ?? null,
+      ]
     );
-    return this.get(input.providerKey) as DataSourceRow;
+    return (await this.get(input.providerKey)) as DataSourceRow;
   },
 
-  get(providerKey: string): DataSourceRow | null {
-    return (
-      (db
-        .prepare('SELECT * FROM charging_data_sources WHERE provider_key = ?')
-        .get(providerKey) as DataSourceRow | undefined) ?? null
+  async get(providerKey: string): Promise<DataSourceRow | null> {
+    const row = await sql.get<DataSourceRow>(
+      'SELECT * FROM charging_data_sources WHERE provider_key = ?',
+      [providerKey]
+    );
+    return row ?? null;
+  },
+
+  async all(): Promise<DataSourceRow[]> {
+    return sql.all<DataSourceRow>('SELECT * FROM charging_data_sources ORDER BY provider_key');
+  },
+
+  async enabled(): Promise<DataSourceRow[]> {
+    return sql.all<DataSourceRow>(
+      'SELECT * FROM charging_data_sources WHERE enabled = 1 ORDER BY provider_key'
     );
   },
 
-  all(): DataSourceRow[] {
-    return db
-      .prepare('SELECT * FROM charging_data_sources ORDER BY provider_key')
-      .all() as unknown as DataSourceRow[];
-  },
-
-  enabled(): DataSourceRow[] {
-    return db
-      .prepare('SELECT * FROM charging_data_sources WHERE enabled = 1 ORDER BY provider_key')
-      .all() as unknown as DataSourceRow[];
-  },
-
-  markAttempt(providerKey: string): void {
-    db.prepare(
+  async markAttempt(providerKey: string): Promise<void> {
+    await sql.run(
       `UPDATE charging_data_sources
-       SET last_attempt_at = datetime('now'), updated_at = datetime('now')
-       WHERE provider_key = ?`
-    ).run(providerKey);
+       SET last_attempt_at = ${NOW}, updated_at = ${NOW}
+       WHERE provider_key = ?`,
+      [providerKey]
+    );
   },
 
-  markResult(providerKey: string, status: string, error: string | null): void {
-    db.prepare(
+  async markResult(providerKey: string, status: string, error: string | null): Promise<void> {
+    await sql.run(
       `UPDATE charging_data_sources
        SET status = ?,
            last_error = ?,
-           last_success_at = CASE WHEN ? = 'connected' THEN datetime('now') ELSE last_success_at END,
-           updated_at = datetime('now')
-       WHERE provider_key = ?`
-    ).run(status, error, status, providerKey);
+           last_success_at = CASE WHEN ? = 'connected' THEN ${NOW} ELSE last_success_at END,
+           updated_at = ${NOW}
+       WHERE provider_key = ?`,
+      [status, error, status, providerKey]
+    );
   },
 };
 
@@ -224,45 +231,38 @@ function deriveAggregates(station: NormalizedStation) {
  *  2. same normalized name/operator/city -> same physical site
  *  3. coordinates within 120 m and a compatible operator or name -> same site
  */
-function findExisting(
+async function findExisting(
   station: NormalizedStation,
   dedupeKey: string | null,
   geoKey: string | null
-): StationRow | null {
+): Promise<StationRow | null> {
   if (station.externalId) {
-    const byExternal = db
-      .prepare(
-        'SELECT * FROM charging_stations WHERE provider_key = ? AND external_id = ? LIMIT 1'
-      )
-      .get(station.providerKey, station.externalId) as StationRow | undefined;
+    const byExternal = await sql.get<StationRow>(
+      'SELECT * FROM charging_stations WHERE provider_key = ? AND external_id = ? LIMIT 1',
+      [station.providerKey, station.externalId]
+    );
     if (byExternal) return byExternal;
   }
 
   if (dedupeKey) {
-    const byKey = db
-      .prepare(
-        `SELECT * FROM charging_stations
-         WHERE dedupe_key = ? AND active = 1
-         ORDER BY id LIMIT 1`
-      )
-      .get(dedupeKey) as StationRow | undefined;
+    const byKey = await sql.get<StationRow>(
+      `SELECT * FROM charging_stations
+       WHERE dedupe_key = ? AND active = 1
+       ORDER BY id LIMIT 1`,
+      [dedupeKey]
+    );
     if (byKey) return byKey;
   }
 
   if (station.latitude !== null && station.longitude !== null) {
     const nameKey = (station.name || '').toLowerCase().trim();
     if (nameKey) {
-      const nearby = db
-        .prepare(
-          `SELECT * FROM charging_stations
-           WHERE active = 1 AND latitude IS NOT NULL AND longitude IS NOT NULL
-             AND (geo_key = ? OR ABS(latitude - ?) < 0.002 AND ABS(longitude - ?) < 0.002)`
-        )
-        .all(
-          geoKey,
-          station.latitude,
-          station.longitude
-        ) as unknown as StationRow[];
+      const nearby = await sql.all<StationRow>(
+        `SELECT * FROM charging_stations
+         WHERE active = 1 AND latitude IS NOT NULL AND longitude IS NOT NULL
+           AND (geo_key = ? OR ABS(latitude - ?) < 0.002 AND ABS(longitude - ?) < 0.002)`,
+        [geoKey, station.latitude, station.longitude]
+      );
 
       for (const candidate of nearby) {
         if (candidate.latitude === null || candidate.longitude === null) continue;
@@ -294,11 +294,14 @@ export const chargingStations = {
    * Inserts or updates one normalized station, merging duplicates and keeping a
    * claim row so every provider id stays traceable.
    */
-  upsert(station: NormalizedStation, now: string): { id: number; outcome: UpsertOutcome } {
+  async upsert(
+    station: NormalizedStation,
+    now: string
+  ): Promise<{ id: number; outcome: UpsertOutcome }> {
     const dedupeKey = buildDedupeKey(station.name, station.operator, station.city);
     const geoKey = buildGeoKey(station.latitude, station.longitude);
     const agg = deriveAggregates(station);
-    const existing = findExisting(station, dedupeKey, geoKey);
+    const existing = await findExisting(station, dedupeKey, geoKey);
 
     const base = {
       name: station.name,
@@ -369,27 +372,26 @@ export const chargingStations = {
       const sets = Object.keys(merged)
         .map((k) => `${k} = ?`)
         .join(', ');
-      db.prepare(
-        `UPDATE charging_stations SET ${sets} WHERE id = ?`
-      ).run(...(Object.values(merged) as never[]), existing.id);
+      await sql.run(
+        `UPDATE charging_stations SET ${sets} WHERE id = ?`,
+        [...(Object.values(merged) as never[]), existing.id]
+      );
       stationId = existing.id;
       outcome = existing.provider_key === station.providerKey ? 'updated' : 'merged';
     } else {
       const publicId = stablePublicId(station);
-      const result = db
-        .prepare(
-          `INSERT INTO charging_stations (
-             public_id, provider_key, external_id, dedupe_key, geo_key,
-             name, operator, address, city, country, postal_code,
-             latitude, longitude, geo_accuracy_m,
-             evse_count, connector_count, max_power_kw, has_ac, has_dc,
-             connector_types, opening_hours, access_type, reservations,
-             status_known, status_live, status_code, status_updated_at,
-             source_url, source_license, source_attribution,
-             last_synced_at, last_updated_at, raw_json
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
+      stationId = await sql.insert(
+        `INSERT INTO charging_stations (
+           public_id, provider_key, external_id, dedupe_key, geo_key,
+           name, operator, address, city, country, postal_code,
+           latitude, longitude, geo_accuracy_m,
+           evse_count, connector_count, max_power_kw, has_ac, has_dc,
+           connector_types, opening_hours, access_type, reservations,
+           status_known, status_live, status_code, status_updated_at,
+           source_url, source_license, source_attribution,
+           last_synced_at, last_updated_at, raw_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
           publicId,
           station.providerKey,
           station.externalId,
@@ -422,142 +424,149 @@ export const chargingStations = {
           base.source_attribution,
           now,
           base.last_updated_at,
-          base.raw_json
-        );
-      stationId = Number(result.lastInsertRowid);
+          base.raw_json,
+        ]
+      );
       outcome = 'inserted';
     }
 
-    this.replaceChildren(stationId, station, now);
-    chargingClaims.record(stationId, station);
+    await this.replaceChildren(stationId, station, now);
+    await chargingClaims.record(stationId, station);
     return { id: stationId, outcome };
   },
 
   /** Child rows are rebuilt wholesale so removals upstream propagate. */
-  replaceChildren(stationId: number, station: NormalizedStation, now: string): void {
-    db.prepare('DELETE FROM charging_evses WHERE station_id = ?').run(stationId);
-
-    const insertEvse = db.prepare(
-      `INSERT INTO charging_evses
-         (station_id, external_id, name, status_code, status_known, status_updated_at, last_updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    );
-    const insertConnector = db.prepare(
-      `INSERT INTO charging_connectors
-         (station_id, evse_id, external_id, connector_type, format, power_type,
-          max_power_kw, quantity, nominal_voltage_v, nominal_current_a,
-          status_code, status_known, status_updated_at, tariff_ids, last_updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
+  async replaceChildren(
+    stationId: number,
+    station: NormalizedStation,
+    now: string
+  ): Promise<void> {
+    await sql.run('DELETE FROM charging_evses WHERE station_id = ?', [stationId]);
 
     for (const evse of station.evses) {
-      const evseResult = insertEvse.run(
-        stationId,
-        evse.externalId,
-        evse.name,
-        evse.statusKnown ? evse.status : null,
-        evse.statusKnown ? 1 : 0,
-        evse.statusUpdatedAt,
-        station.lastUpdated
+      const evseId = await sql.insert(
+        `INSERT INTO charging_evses
+           (station_id, external_id, name, status_code, status_known, status_updated_at, last_updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          stationId,
+          evse.externalId,
+          evse.name,
+          evse.statusKnown ? evse.status : null,
+          evse.statusKnown ? 1 : 0,
+          evse.statusUpdatedAt,
+          station.lastUpdated,
+        ]
       );
-      const evseId = Number(evseResult.lastInsertRowid);
 
       for (const connector of evse.connectors) {
-        insertConnector.run(
-          stationId,
-          evseId,
-          connector.externalId,
-          connector.connectorType,
-          connector.format,
-          connector.powerType,
-          connector.maxPowerKw,
-          Number.isFinite(connector.quantity) && connector.quantity > 0
-            ? Math.round(connector.quantity)
-            : 1,
-          connector.nominalVoltageV,
-          connector.nominalCurrentA,
-          connector.statusKnown ? connector.status : null,
-          connector.statusKnown ? 1 : 0,
-          connector.statusUpdatedAt,
-          connector.tariffIds.length ? JSON.stringify(connector.tariffIds) : null,
-          station.lastUpdated
+        await sql.run(
+          `INSERT INTO charging_connectors
+             (station_id, evse_id, external_id, connector_type, format, power_type,
+              max_power_kw, quantity, nominal_voltage_v, nominal_current_a,
+              status_code, status_known, status_updated_at, tariff_ids, last_updated)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            stationId,
+            evseId,
+            connector.externalId,
+            connector.connectorType,
+            connector.format,
+            connector.powerType,
+            connector.maxPowerKw,
+            Number.isFinite(connector.quantity) && connector.quantity > 0
+              ? Math.round(connector.quantity)
+              : 1,
+            connector.nominalVoltageV,
+            connector.nominalCurrentA,
+            connector.statusKnown ? connector.status : null,
+            connector.statusKnown ? 1 : 0,
+            connector.statusUpdatedAt,
+            connector.tariffIds.length ? JSON.stringify(connector.tariffIds) : null,
+            station.lastUpdated,
+          ]
         );
       }
     }
 
     void now;
 
-    db.prepare('DELETE FROM charging_tariffs WHERE station_id = ?').run(stationId);
-    const insertTariff = db.prepare(
-      `INSERT INTO charging_tariffs
-         (station_id, external_id, tariff_type, currency, price_per_kwh,
-          price_per_minute, valid_from, valid_to, min_price, max_price,
-          raw_json, last_synced_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT DO NOTHING`
-    );
+    await sql.run('DELETE FROM charging_tariffs WHERE station_id = ?', [stationId]);
     for (const tariff of station.tariffs) {
-      insertTariff.run(
-        stationId,
-        tariff.externalId,
-        tariff.tariffType,
-        tariff.currency,
-        tariff.pricePerKwh,
-        tariff.pricePerMinute,
-        tariff.validFrom,
-        tariff.validTo,
-        tariff.minPrice,
-        tariff.maxPrice,
-        JSON.stringify(tariff.raw ?? null),
-        now
+      await sql.run(
+        `INSERT INTO charging_tariffs
+           (station_id, external_id, tariff_type, currency, price_per_kwh,
+            price_per_minute, valid_from, valid_to, min_price, max_price,
+            raw_json, last_synced_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO NOTHING`,
+        [
+          stationId,
+          tariff.externalId,
+          tariff.tariffType,
+          tariff.currency,
+          tariff.pricePerKwh,
+          tariff.pricePerMinute,
+          tariff.validFrom,
+          tariff.validTo,
+          tariff.minPrice,
+          tariff.maxPrice,
+          JSON.stringify(tariff.raw ?? null),
+          now,
+        ]
       );
     }
   },
 
   /** Deactivates anything this provider previously reported but no longer does. */
-  deactivateMissing(providerKey: string, seenPublicIds: Set<string>, now: string): number {
-    const rows = db
-      .prepare('SELECT id, public_id FROM charging_stations WHERE provider_key = ? AND active = 1')
-      .all(providerKey) as unknown as Array<{ id: number; public_id: string }>;
+  async deactivateMissing(
+    providerKey: string,
+    seenPublicIds: Set<string>,
+    now: string
+  ): Promise<number> {
+    const rows = await sql.all<{ id: number; public_id: string }>(
+      'SELECT id, public_id FROM charging_stations WHERE provider_key = ? AND active = 1',
+      [providerKey]
+    );
 
     let count = 0;
     for (const row of rows) {
       if (seenPublicIds.has(row.public_id)) continue;
-      db.prepare(
+      await sql.run(
         `UPDATE charging_stations
          SET active = 0, deactivated_at = ?, updated_at = ?
-         WHERE id = ?`
-      ).run(now, now, row.id);
+         WHERE id = ?`,
+        [now, now, row.id]
+      );
       count += 1;
     }
     return count;
   },
 
-  get(id: number): StationRow | null {
-    return (
-      (db.prepare('SELECT * FROM charging_stations WHERE id = ?').get(id) as
-        | StationRow
-        | undefined) ?? null
+  async get(id: number): Promise<StationRow | null> {
+    const row = await sql.get<StationRow>('SELECT * FROM charging_stations WHERE id = ?', [id]);
+    return row ?? null;
+  },
+
+  async countActive(): Promise<number> {
+    const row = await sql.get<{ c: number | bigint }>(
+      'SELECT COUNT(*) AS c FROM charging_stations WHERE active = 1'
     );
+    return Number(row?.c ?? 0);
   },
 
-  countActive(): number {
-    const row = db
-      .prepare('SELECT COUNT(*) AS c FROM charging_stations WHERE active = 1')
-      .get() as { c: number };
-    return Number(row.c);
-  },
-
-  countByStatusKnown(known: 0 | 1): number {
-    const row = db
-      .prepare('SELECT COUNT(*) AS c FROM charging_stations WHERE active = 1 AND status_known = ?')
-      .get(known) as { c: number };
-    return Number(row.c);
+  async countByStatusKnown(known: 0 | 1): Promise<number> {
+    const row = await sql.get<{ c: number | bigint }>(
+      'SELECT COUNT(*) AS c FROM charging_stations WHERE active = 1 AND status_known = ?',
+      [known]
+    );
+    return Number(row?.c ?? 0);
   },
 
   /** Active stations that have real coordinates, i.e. can be placed on a map. */
-  listMapped(filter: StationFilter = {}): StationRow[] {
-    return this.list(filter).filter(
+  async listMapped(filter: StationFilter = {}): Promise<StationRow[]> {
+    const rows = await this.list(filter);
+    return rows.filter(
       (station) => station.latitude !== null && station.longitude !== null
     );
   },
@@ -566,9 +575,9 @@ export const chargingStations = {
    * Public read path. Only active stations, only normalized columns, and the
    * availability wording is decided here rather than in the client.
    */
-  list(filter: StationFilter = {}): StationRow[] {
+  async list(filter: StationFilter = {}): Promise<StationRow[]> {
     const where: string[] = ['active = 1'];
-    const params: unknown[] = [];
+    const params: SqlParam[] = [];
 
     if (filter.city) {
       where.push('LOWER(city) = LOWER(?)');
@@ -598,105 +607,104 @@ export const chargingStations = {
     }
 
     const limit = Math.min(Math.max(filter.limit ?? 500, 1), 2000);
-    return db
-      .prepare(
-        `SELECT * FROM charging_stations WHERE ${where.join(' AND ')}
-         ORDER BY name COLLATE NOCASE LIMIT ?`
-      )
-      .all(...(params as never[]), limit) as unknown as StationRow[];
+    return sql.all<StationRow>(
+      `SELECT * FROM charging_stations WHERE ${where.join(' AND ')}
+       ORDER BY LOWER(COALESCE(name, '')) LIMIT ?`,
+      [...params, limit]
+    );
   },
 };
 
 export const chargingEvses = {
-  forStation(stationId: number) {
-    return db
-      .prepare('SELECT * FROM charging_evses WHERE station_id = ? ORDER BY id')
-      .all(stationId) as unknown as Array<Record<string, unknown>>;
+  async forStation(stationId: number): Promise<Array<Record<string, unknown>>> {
+    return sql.all<Record<string, unknown>>(
+      'SELECT * FROM charging_evses WHERE station_id = ? ORDER BY id',
+      [stationId]
+    );
   },
 };
 
 export const chargingConnectors = {
-  forStation(stationId: number) {
-    return db
-      .prepare(
-        `SELECT connector_type, power_type, MAX(max_power_kw) AS max_power_kw,
-                COUNT(*) AS qty
-         FROM charging_connectors WHERE station_id = ?
-         GROUP BY connector_type, power_type
-         ORDER BY max_power_kw DESC`
-      )
-      .all(stationId) as unknown as Array<{
+  async forStation(stationId: number): Promise<
+    Array<{
       connector_type: string;
       power_type: string;
       max_power_kw: number | null;
       qty: number;
-    }>;
+    }>
+  > {
+    // CAST keeps COUNT(*) integral on Postgres, where it comes back as a string.
+    return sql.all(
+      `SELECT connector_type, power_type, MAX(max_power_kw) AS max_power_kw,
+              CAST(COUNT(*) AS INTEGER) AS qty
+       FROM charging_connectors WHERE station_id = ?
+       GROUP BY connector_type, power_type
+       ORDER BY max_power_kw DESC`,
+      [stationId]
+    );
   },
 };
 
 export const chargingClaims = {
-  record(stationId: number, station: NormalizedStation): void {
-    db.prepare(
+  async record(stationId: number, station: NormalizedStation): Promise<void> {
+    await sql.run(
       `INSERT INTO charging_station_claims
          (station_id, provider_key, external_id, source_url, seen_at, raw_json)
-       VALUES (?, ?, ?, ?, datetime('now'), ?)
+       VALUES (?, ?, ?, ?, ${NOW}, ?)
        ON CONFLICT (station_id, provider_key, external_id)
-       DO UPDATE SET seen_at = datetime('now'), source_url = excluded.source_url, raw_json = excluded.raw_json`
-    ).run(
-      stationId,
-      station.providerKey,
-      station.externalId,
-      station.sourceUrl,
-      JSON.stringify(station.raw ?? null)
+       DO UPDATE SET seen_at = ${NOW}, source_url = excluded.source_url, raw_json = excluded.raw_json`,
+      [
+        stationId,
+        station.providerKey,
+        station.externalId,
+        station.sourceUrl,
+        JSON.stringify(station.raw ?? null),
+      ]
     );
   },
 
-  forStation(stationId: number) {
-    return db
-      .prepare(
-        'SELECT provider_key, external_id, source_url, seen_at FROM charging_station_claims WHERE station_id = ? ORDER BY id'
-      )
-      .all(stationId) as unknown as Array<{
+  async forStation(stationId: number): Promise<
+    Array<{
       provider_key: string;
       external_id: string | null;
       source_url: string | null;
       seen_at: string;
-    }>;
+    }>
+  > {
+    return sql.all(
+      'SELECT provider_key, external_id, source_url, seen_at FROM charging_station_claims WHERE station_id = ? ORDER BY id',
+      [stationId]
+    );
   },
 };
 
 export const chargingStatus = {
-  record(entries: Array<{
+  async record(entries: Array<{
     stationId: number;
     connectorId: number | null;
     providerKey: string;
     status: AvailabilityStatus;
     observedAt: string;
-  }>): void {
-    const insert = db.prepare(
-      `INSERT INTO charging_status
-         (station_id, connector_id, provider_key, status_code, observed_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT DO NOTHING`
-    );
+  }>): Promise<void> {
     for (const entry of entries) {
-      insert.run(
-        entry.stationId,
-        entry.connectorId,
-        entry.providerKey,
-        entry.status,
-        entry.observedAt
+      await sql.run(
+        `INSERT INTO charging_status
+           (station_id, connector_id, provider_key, status_code, observed_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT DO NOTHING`,
+        [entry.stationId, entry.connectorId, entry.providerKey, entry.status, entry.observedAt]
       );
     }
   },
 
-  latestForStation(stationId: number) {
-    return db
-      .prepare(
-        `SELECT status_code, observed_at FROM charging_status
-         WHERE station_id = ? ORDER BY observed_at DESC LIMIT 1`
-      )
-      .get(stationId) as { status_code: string; observed_at: string } | undefined;
+  async latestForStation(
+    stationId: number
+  ): Promise<{ status_code: string; observed_at: string } | undefined> {
+    return sql.get<{ status_code: string; observed_at: string }>(
+      `SELECT status_code, observed_at FROM charging_status
+       WHERE station_id = ? ORDER BY observed_at DESC LIMIT 1`,
+      [stationId]
+    );
   },
 };
 
@@ -719,18 +727,16 @@ export interface SyncRunRow {
 }
 
 export const chargingSyncRuns = {
-  start(providerKey: string, triggeredBy: string, attempt = 1): number {
-    const result = db
-      .prepare(
-        `INSERT INTO charging_sync_runs
-           (provider_key, started_at, status, triggered_by, attempt)
-         VALUES (?, datetime('now'), 'running', ?, ?)`
-      )
-      .run(providerKey, triggeredBy, attempt);
-    return Number(result.lastInsertRowid);
+  async start(providerKey: string, triggeredBy: string, attempt = 1): Promise<number> {
+    return sql.insert(
+      `INSERT INTO charging_sync_runs
+         (provider_key, started_at, status, triggered_by, attempt)
+       VALUES (?, ${NOW}, 'running', ?, ?)`,
+      [providerKey, triggeredBy, attempt]
+    );
   },
 
-  finish(
+  async finish(
     runId: number,
     outcome: {
       status: string;
@@ -743,74 +749,62 @@ export const chargingSyncRuns = {
       httpRequests: number;
       error: string | null;
     }
-  ): void {
-    db.prepare(
+  ): Promise<void> {
+    await sql.run(
       `UPDATE charging_sync_runs SET
-         finished_at = datetime('now'), status = ?, imported = ?, updated = ?,
+         finished_at = ${NOW}, status = ?, imported = ?, updated = ?,
          unchanged = ?, deactivated = ?, duplicates_merged = ?,
          skipped_invalid = ?, http_requests = ?, error = ?
-       WHERE id = ?`
-    ).run(
-      outcome.status,
-      outcome.imported,
-      outcome.updated,
-      outcome.unchanged,
-      outcome.deactivated,
-      outcome.duplicatesMerged,
-      outcome.skippedInvalid,
-      outcome.httpRequests,
-      outcome.error,
-      runId
+       WHERE id = ?`,
+      [
+        outcome.status,
+        outcome.imported,
+        outcome.updated,
+        outcome.unchanged,
+        outcome.deactivated,
+        outcome.duplicatesMerged,
+        outcome.skippedInvalid,
+        outcome.httpRequests,
+        outcome.error,
+        runId,
+      ]
     );
   },
 
-  recent(providerKey?: string, limit = 20): SyncRunRow[] {
+  async recent(providerKey?: string, limit = 20): Promise<SyncRunRow[]> {
     if (providerKey) {
-      return db
-        .prepare(
-          'SELECT * FROM charging_sync_runs WHERE provider_key = ? ORDER BY id DESC LIMIT ?'
-        )
-        .all(providerKey, limit) as unknown as SyncRunRow[];
+      return sql.all<SyncRunRow>(
+        'SELECT * FROM charging_sync_runs WHERE provider_key = ? ORDER BY id DESC LIMIT ?',
+        [providerKey, limit]
+      );
     }
-    return db
-      .prepare('SELECT * FROM charging_sync_runs ORDER BY id DESC LIMIT ?')
-      .all(limit) as unknown as SyncRunRow[];
+    return sql.all<SyncRunRow>('SELECT * FROM charging_sync_runs ORDER BY id DESC LIMIT ?', [
+      limit,
+    ]);
   },
 
-  lastSuccess(providerKey: string): SyncRunRow | null {
-    return (
-      (db
-        .prepare(
-          `SELECT * FROM charging_sync_runs
-           WHERE provider_key = ? AND status IN ('success','partial')
-           ORDER BY id DESC LIMIT 1`
-        )
-        .get(providerKey) as SyncRunRow | undefined) ?? null
+  async lastSuccess(providerKey: string): Promise<SyncRunRow | null> {
+    const row = await sql.get<SyncRunRow>(
+      `SELECT * FROM charging_sync_runs
+       WHERE provider_key = ? AND status IN ('success','partial')
+       ORDER BY id DESC LIMIT 1`,
+      [providerKey]
     );
+    return row ?? null;
   },
 
-  lastFailure(providerKey: string): SyncRunRow | null {
-    return (
-      (db
-        .prepare(
-          `SELECT * FROM charging_sync_runs
-           WHERE provider_key = ? AND status = 'failed'
-           ORDER BY id DESC LIMIT 1`
-        )
-        .get(providerKey) as SyncRunRow | undefined) ?? null
+  async lastFailure(providerKey: string): Promise<SyncRunRow | null> {
+    const row = await sql.get<SyncRunRow>(
+      `SELECT * FROM charging_sync_runs
+       WHERE provider_key = ? AND status = 'failed'
+       ORDER BY id DESC LIMIT 1`,
+      [providerKey]
     );
+    return row ?? null;
   },
 };
 
 /** Runs a unit of work in a transaction so a mid-sync crash cannot half-apply. */
-export function withChargingTransaction<T>(fn: () => T): T {
-  db.exec('BEGIN');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+export async function withChargingTransaction<T>(fn: () => Promise<T>): Promise<T> {
+  return sql.tx(fn);
 }

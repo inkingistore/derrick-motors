@@ -28,6 +28,12 @@ export const SESSION_DIR = process.env.SESSION_DIR
 
 export function ensureDirs(): void {
   for (const dir of [DATA_DIR, UPLOAD_DIR, HERO_UPLOAD_DIR, SESSION_DIR]) {
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    try {
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    } catch (err) {
+      // Read-only filesystems (e.g. a serverless function bundle) must not
+      // take the whole app down; features degrade individually instead.
+      console.warn(`[paths] cannot create directory ${dir}: ${(err as Error).message}`);
+    }
   }
 }

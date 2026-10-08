@@ -35,9 +35,9 @@ const EMPTY_OUTCOME = {
 };
 
 /** Registers every adapter so the admin view can list configured providers. */
-export function registerProviders(): void {
+export async function registerProviders(): Promise<void> {
   for (const provider of CHARGING_PROVIDERS) {
-    chargingDataSources.upsert({
+    await chargingDataSources.upsert({
       providerKey: provider.key,
       displayName: provider.displayName,
       kind: provider.kind,
@@ -105,7 +105,7 @@ export async function syncProvider(
   }
 
   if (!options.force && !provider.isConfigured()) {
-    chargingDataSources.markResult(providerKey, 'awaiting_credentials', null);
+    await chargingDataSources.markResult(providerKey, 'awaiting_credentials', null);
     return outcome(providerKey, startedAt, { status: 'skipped' });
   }
 
@@ -117,9 +117,9 @@ export async function syncProvider(
   }
 
   inFlight.add(providerKey);
-  chargingDataSources.markAttempt(providerKey);
+  await chargingDataSources.markAttempt(providerKey);
 
-  const runId = chargingSyncRuns.start(providerKey, options.triggeredBy ?? 'manual');
+  const runId = await chargingSyncRuns.start(providerKey, options.triggeredBy ?? 'manual');
   const maxAttempts = Math.max(1, config.charging.maxRetries);
   let lastError: Error | null = null;
   let snapshot: Awaited<ReturnType<ChargingProviderAdapter['fetchSnapshot']>> | null =
@@ -140,8 +140,8 @@ export async function syncProvider(
 
   if (!snapshot) {
     const message = lastError?.message ?? 'Unknown provider failure';
-    chargingSyncRuns.finish(runId, { status: 'failed', ...EMPTY_OUTCOME, error: message });
-    chargingDataSources.markResult(providerKey, 'error', message);
+    await chargingSyncRuns.finish(runId, { status: 'failed', ...EMPTY_OUTCOME, error: message });
+    await chargingDataSources.markResult(providerKey, 'error', message);
     inFlight.delete(providerKey);
     return outcome(providerKey, startedAt, { error: message });
   }
@@ -149,7 +149,7 @@ export async function syncProvider(
   const now = new Date().toISOString();
 
   try {
-    const applied = withChargingTransaction(() => {
+    const applied = await withChargingTransaction(async () => {
       const seenPublicIds = new Set<string>();
       let imported = 0;
       let updated = 0;
@@ -166,17 +166,17 @@ export async function syncProvider(
           continue;
         }
 
-        const result = chargingStations.upsert(station, now);
+        const result = await chargingStations.upsert(station, now);
         if (result.outcome === 'inserted') imported += 1;
         else if (result.outcome === 'updated') updated += 1;
         else merged += 1;
 
-        const row = chargingStations.get(result.id);
+        const row = await chargingStations.get(result.id);
         if (row) seenPublicIds.add(row.public_id);
       }
 
       // Only prune rows this same provider owns that the run did not see.
-      const deactivated = chargingStations.deactivateMissing(
+      const deactivated = await chargingStations.deactivateMissing(
         providerKey,
         seenPublicIds,
         now
@@ -192,7 +192,7 @@ export async function syncProvider(
       ? `${applied.skippedInvalid} record(s) skipped as unusable`
       : null;
 
-    chargingSyncRuns.finish(runId, {
+    await chargingSyncRuns.finish(runId, {
       status,
       imported: applied.imported,
       updated: applied.updated,
@@ -203,7 +203,7 @@ export async function syncProvider(
       httpRequests: snapshot.httpRequests,
       error: skipNote,
     });
-    chargingDataSources.markResult(providerKey, 'connected', null);
+    await chargingDataSources.markResult(providerKey, 'connected', null);
     cursors.set(providerKey, now);
     inFlight.delete(providerKey);
 
@@ -219,14 +219,14 @@ export async function syncProvider(
     });
   } catch (err) {
     const message = (err as Error).message;
-    chargingSyncRuns.finish(runId, {
+    await chargingSyncRuns.finish(runId, {
       status: 'failed',
       ...EMPTY_OUTCOME,
       skippedInvalid: snapshot.skipped.length,
       httpRequests: snapshot.httpRequests,
       error: message,
     });
-    chargingDataSources.markResult(providerKey, 'error', message);
+    await chargingDataSources.markResult(providerKey, 'error', message);
     inFlight.delete(providerKey);
     return outcome(providerKey, startedAt, {
       error: message,
@@ -261,16 +261,17 @@ export interface ProviderHealth {
   accessNote: string;
 }
 
-export function providerHealth(): ProviderHealth[] {
-  registerProviders();
-  return CHARGING_PROVIDERS.map((provider) => {
-    const row = chargingDataSources.get(provider.key);
-    const failure = chargingSyncRuns.lastFailure(provider.key);
-    const owned = chargingStations
-      .list({ limit: 2000 })
-      .filter((station) => station.provider_key === provider.key && station.active).length;
+export async function providerHealth(): Promise<ProviderHealth[]> {
+  await registerProviders();
+  const result: ProviderHealth[] = [];
+  for (const provider of CHARGING_PROVIDERS) {
+    const row = await chargingDataSources.get(provider.key);
+    const failure = await chargingSyncRuns.lastFailure(provider.key);
+    const owned = (await chargingStations.list({ limit: 2000 })).filter(
+      (station) => station.provider_key === provider.key && station.active
+    ).length;
 
-    return {
+    result.push({
       providerKey: provider.key,
       displayName: provider.displayName,
       kind: provider.kind,
@@ -283,8 +284,9 @@ export function providerHealth(): ProviderHealth[] {
       lastFailureError: failure?.error ?? null,
       stationsImported: owned,
       accessNote: provider.accessNote,
-    };
-  });
+    });
+  }
+  return result;
 }
 
 /** Test seam: clears in-flight guards and cursors between test cases. */
