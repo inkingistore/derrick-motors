@@ -553,6 +553,9 @@ function renderGalleryThumbs() {
     });
 }
 
+/** Gallery photos are downscaled automatically to this width (fit, no crop). */
+const GALLERY_IMAGE_WIDTH = 1600;
+
 async function uploadGalleryFiles(files) {
     for (const file of files) {
         if (file.size > 5 * 1024 * 1024) {
@@ -561,6 +564,7 @@ async function uploadGalleryFiles(files) {
         }
         const formData = new FormData();
         formData.append('image', file);
+        formData.append('resize', String(GALLERY_IMAGE_WIDTH));
         try {
             const data = await api('/api/admin/upload', { method: 'POST', body: formData });
             tempGallery.push(data.path);

@@ -1,8 +1,10 @@
 import { Router } from 'express';
+import path from 'path';
 import crypto from 'crypto';
 import { config } from '../config';
 import { requireAdmin } from '../middleware/require-admin';
 import { upload } from '../lib/upload';
+import { resizeToWidth } from '../lib/resize';
 import { storeUpload, type UploadPurpose } from '../lib/storage';
 import { consumeRateLimit, clientIp } from '../lib/rate-limit';
 
@@ -52,14 +54,32 @@ adminAuthRouter.get('/me', (req, res) => {
 
 // Upload an image (admin only). purpose=car -> /images/cars/, purpose=hero -> /images/hero/
 // On Vercel the image goes to Supabase Storage and `path` is an absolute URL.
+// A numeric `resize` field (max width in px, e.g. 1600 for gallery photos)
+// downscales the image server-side first; the main car photo and hero are
+// uploaded without it and always keep their original full quality.
 adminAuthRouter.post('/upload', requireAdmin, upload.single('image'), async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'No image uploaded' });
   }
   const purpose: UploadPurpose = req.body && req.body.purpose === 'hero' ? 'hero' : 'car';
+  const requestedWidth =
+    req.body && typeof req.body.resize === 'string' ? Number.parseInt(req.body.resize, 10) : NaN;
+
+  let buffer = req.file.buffer;
+  let mimetype = req.file.mimetype;
+  let ext = path.extname(req.file.originalname).toLowerCase();
+  if (Number.isInteger(requestedWidth) && requestedWidth > 0 && requestedWidth <= 4096) {
+    const resized = await resizeToWidth(buffer, requestedWidth);
+    if (resized) {
+      buffer = resized.buffer;
+      mimetype = resized.mimetype;
+      ext = `.${resized.ext}`;
+    }
+  }
+
   try {
-    const path = await storeUpload(req.file, purpose);
-    res.status(201).json({ path });
+    const storedPath = await storeUpload({ originalname: `upload${ext}`, buffer, mimetype }, purpose);
+    res.status(201).json({ path: storedPath });
   } catch (err) {
     console.error('[upload] failed to store image:', (err as Error).message);
     res.status(500).json({ error: 'Failed to store image' });
