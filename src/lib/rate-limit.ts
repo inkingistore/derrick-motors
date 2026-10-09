@@ -24,11 +24,19 @@ export async function consumeRateLimit(
 ): Promise<RateLimitResult> {
   const windowStart = Math.floor(Date.now() / windowMs).toString();
 
+  // Target-table columns are qualified (`rate_limits.*`) on purpose: Postgres
+  // rejects bare `window_start` here with "column reference is ambiguous"
+  // (it can mean the row being updated or the column being SET), while SQLite
+  // accepts both forms. Qualifying keeps one statement valid on both engines —
+  // otherwise rate limiting silently stops working the moment the app runs
+  // against Supabase.
   await sql.run(
     `INSERT INTO rate_limits (key, count, window_start) VALUES (?, 1, ?)
      ON CONFLICT (key) DO UPDATE SET
-       count = CASE WHEN window_start = excluded.window_start THEN count + 1 ELSE 1 END,
-       window_start = CASE WHEN window_start = excluded.window_start THEN window_start ELSE excluded.window_start END`,
+       count = CASE WHEN rate_limits.window_start = excluded.window_start
+                    THEN rate_limits.count + 1 ELSE 1 END,
+       window_start = CASE WHEN rate_limits.window_start = excluded.window_start
+                           THEN rate_limits.window_start ELSE excluded.window_start END`,
     [key, windowStart]
   );
 
