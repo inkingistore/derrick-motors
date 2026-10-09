@@ -195,7 +195,7 @@
                 '<span class="car-cat">' + DM.escapeHtml(DM.catLabel(c.category)) + '</span>' +
                 photoChip +
                 '<span class="car-zoom-hint" aria-hidden="true"><i class="fas fa-expand"></i></span>' +
-                '<img src="' + DM.escapeHtml(img) + '" alt="' + DM.escapeHtml(c.name || '') + '" loading="lazy" onerror="this.onerror=null;this.src=\'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=800&q=80\'">' +
+                '<img src="' + DM.escapeHtml(img) + '" alt="' + DM.escapeHtml(c.name || '') + '" loading="lazy" onerror="this.onerror=null;this.src=DM.NO_IMAGE">' +
             '</div>' +
             '<div class="car-body">' +
                 '<h3 class="car-name">' + DM.escapeHtml(c.name || '') + '</h3>' +

@@ -24,6 +24,7 @@ const cron_1 = require("./routes/cron");
 const settings_1 = require("./routes/settings");
 const health_1 = require("./routes/health");
 const admin_page_1 = require("./routes/admin-page");
+const pages_1 = require("./routes/pages");
 const db_1 = require("./db");
 function createApp() {
     (0, paths_1.ensureDirs)();
@@ -124,6 +125,8 @@ function createApp() {
     app.use('/api/health', health_1.healthRouter);
     // Admin panel page
     app.use('/admin', admin_page_1.adminPageRouter);
+    // Dedicated public pages (clean URLs) served from the static directory.
+    app.use('/', pages_1.pagesRouter);
     // 404 handler for API routes
     app.use('/api/*', (_req, res) => {
         res.status(404).json({

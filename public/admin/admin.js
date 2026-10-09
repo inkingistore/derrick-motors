@@ -6,6 +6,9 @@ const $ = (sel) => document.querySelector(sel);
 
 let cars = [];
 
+// Neutral placeholder for records that have no vehicle image (never an actual car).
+const NO_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E';
+
 /* ===== Helpers ===== */
 async function api(url, options = {}) {
     const res = await fetch(url, {
@@ -949,7 +952,7 @@ function initAiTools() {
                 : '';
             row.innerHTML = `
                 <input type="checkbox" data-sidx="${idx}" ${selectedScrapeIds.has(idx) ? 'checked' : ''} style="accent-color:var(--color-primary)">
-                <img src="${c.image || 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=100&q=80'}" alt="" style="width:64px;height:44px;object-fit:cover;border-radius:6px" onerror="this.style.display='none'">
+                <img src="${c.image || NO_IMAGE}" alt="" style="width:64px;height:44px;object-fit:cover;border-radius:6px" onerror="this.style.display='none'">
                 <div style="flex:1;min-width:0">
                     <div style="font-weight:600;font-size:13px">${c.name || '(no title)'}</div>
                     <div style="font-size:12px;color:var(--text-muted)">${c.year || '?'} · ${c.fuel || c.body || 'car'} · ${c.mileage ? c.mileage + ' km' : ''}</div>

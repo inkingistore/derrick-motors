@@ -6,6 +6,7 @@ const db_1 = require("../db");
 const require_admin_1 = require("../middleware/require-admin");
 const inventory_1 = require("../services/inventory");
 const storage_1 = require("../lib/storage");
+const financing_1 = require("../services/financing");
 exports.carsRouter = (0, express_1.Router)();
 const VALID_STATUS = new Set(['available', 'reserved', 'sold']);
 function optStr(v) {
@@ -55,7 +56,8 @@ function textFields(body) {
     return out;
 }
 exports.carsRouter.get('/', async (_req, res) => {
-    res.json({ cars: await db_1.db.cars.all() });
+    const cars = await db_1.db.cars.all();
+    res.json({ cars: cars.map(financing_1.withFinancingSummary) });
 });
 exports.carsRouter.post('/', require_admin_1.requireAdmin, async (req, res) => {
     const body = req.body || {};
@@ -70,31 +72,18 @@ exports.carsRouter.post('/', require_admin_1.requireAdmin, async (req, res) => {
     const galleryArr = Array.isArray(body.gallery)
         ? body.gallery.filter((p) => typeof p === 'string' && p.trim())
         : [];
-    // Parse financing
+    // Parse + validate financing (server is the source of truth for money).
     let financing = undefined;
     if (body.financing && typeof body.financing === 'object') {
-        const f = body.financing;
-        const fFin = {
-            cash: f.cash === true || f.cash === 'true' || f.cash === 1 || f.cash === '1',
-            tungaTaxi: f.tungaTaxi === true || f.tungaTaxi === 'true' || f.tungaTaxi === 1 || f.tungaTaxi === '1',
-            tungaIyawe: f.tungaIyawe === true || f.tungaIyawe === 'true' || f.tungaIyawe === 1 || f.tungaIyawe === '1',
-            withoutBank: f.withoutBank === true || f.withoutBank === 'true' || f.withoutBank === 1 || f.withoutBank === '1',
-        };
-        if (fFin.withoutBank) {
-            fFin.withoutBankUpfront = (f.withoutBankUpfront !== undefined && f.withoutBankUpfront !== null && f.withoutBankUpfront !== '') ? Number(f.withoutBankUpfront) : null;
-            fFin.withoutBankPeriodMonths = (f.withoutBankPeriodMonths !== undefined && f.withoutBankPeriodMonths !== null && f.withoutBankPeriodMonths !== '') ? Number(f.withoutBankPeriodMonths) : null;
-            fFin.withoutBankMonthlyPayment = (f.withoutBankMonthlyPayment !== undefined && f.withoutBankMonthlyPayment !== null && f.withoutBankMonthlyPayment !== '') ? Number(f.withoutBankMonthlyPayment) : null;
-            fFin.withoutBankRemaining = (f.withoutBankRemaining !== undefined && f.withoutBankRemaining !== null && f.withoutBankRemaining !== '') ? Number(f.withoutBankRemaining) : null;
-            if (f.withoutBankNotes)
-                fFin.withoutBankNotes = String(f.withoutBankNotes).trim();
-            if (fFin.withoutBankUpfront !== null && fFin.withoutBankUpfront < 0) {
-                return res.status(400).json({ error: 'Invalid Without Bank upfront amount' });
-            }
-            if (fFin.withoutBankPeriodMonths !== null && fFin.withoutBankPeriodMonths < 0) {
-                return res.status(400).json({ error: 'Invalid Without Bank period' });
-            }
+        try {
+            financing = (0, financing_1.normalizeFinancing)(body.financing);
         }
-        financing = fFin;
+        catch (err) {
+            if (err instanceof financing_1.FinancingValidationError) {
+                return res.status(400).json({ error: err.message });
+            }
+            throw err;
+        }
     }
     const car = {
         id: await db_1.db.cars.nextId(),
@@ -106,7 +95,7 @@ exports.carsRouter.post('/', require_admin_1.requireAdmin, async (req, res) => {
         range: optStr(body.range),
         battery: optStr(body.battery),
         badge: optStr(body.badge),
-        image: optStr(body.image),
+        image: optStr(body.image) || galleryArr[0] || '',
         gallery: galleryArr,
         ...(status ? { status } : {}),
         ...(body.featured !== undefined ? { featured: optBool(body.featured) } : {}),
@@ -157,28 +146,15 @@ exports.carsRouter.put('/:id', require_admin_1.requireAdmin, async (req, res) =>
     }
     if (body.financing !== undefined) {
         if (body.financing && typeof body.financing === 'object') {
-            const f = body.financing;
-            const financing = {
-                cash: f.cash === true || f.cash === 'true' || f.cash === 1 || f.cash === '1',
-                tungaTaxi: f.tungaTaxi === true || f.tungaTaxi === 'true' || f.tungaTaxi === 1 || f.tungaTaxi === '1',
-                tungaIyawe: f.tungaIyawe === true || f.tungaIyawe === 'true' || f.tungaIyawe === 1 || f.tungaIyawe === '1',
-                withoutBank: f.withoutBank === true || f.withoutBank === 'true' || f.withoutBank === 1 || f.withoutBank === '1',
-            };
-            if (financing.withoutBank) {
-                financing.withoutBankUpfront = (f.withoutBankUpfront !== undefined && f.withoutBankUpfront !== null && f.withoutBankUpfront !== '') ? Number(f.withoutBankUpfront) : null;
-                financing.withoutBankPeriodMonths = (f.withoutBankPeriodMonths !== undefined && f.withoutBankPeriodMonths !== null && f.withoutBankPeriodMonths !== '') ? Number(f.withoutBankPeriodMonths) : null;
-                financing.withoutBankMonthlyPayment = (f.withoutBankMonthlyPayment !== undefined && f.withoutBankMonthlyPayment !== null && f.withoutBankMonthlyPayment !== '') ? Number(f.withoutBankMonthlyPayment) : null;
-                financing.withoutBankRemaining = (f.withoutBankRemaining !== undefined && f.withoutBankRemaining !== null && f.withoutBankRemaining !== '') ? Number(f.withoutBankRemaining) : null;
-                if (f.withoutBankNotes)
-                    financing.withoutBankNotes = String(f.withoutBankNotes).trim();
-                if (financing.withoutBankUpfront !== null && financing.withoutBankUpfront < 0) {
-                    return res.status(400).json({ error: 'Invalid Without Bank upfront amount' });
-                }
-                if (financing.withoutBankPeriodMonths !== null && financing.withoutBankPeriodMonths < 0) {
-                    return res.status(400).json({ error: 'Invalid Without Bank period' });
-                }
+            try {
+                updated.financing = (0, financing_1.normalizeFinancing)(body.financing);
             }
-            updated.financing = financing;
+            catch (err) {
+                if (err instanceof financing_1.FinancingValidationError) {
+                    return res.status(400).json({ error: err.message });
+                }
+                throw err;
+            }
         }
         else {
             updated.financing = undefined;
@@ -189,6 +165,12 @@ exports.carsRouter.put('/:id', require_admin_1.requireAdmin, async (req, res) =>
         updated.gallery = body.gallery.filter((p) => typeof p === 'string');
         const newSet = new Set(updated.gallery);
         await (0, storage_1.removeStoredImages)(oldGallery.filter((p) => (0, storage_1.isOwnedImage)(p) && !newSet.has(p)));
+    }
+    // A listing should always have a main photo: fall back to the first gallery
+    // image when none is set (for example, when a photo upload had not finished
+    // before the car was saved).
+    if (!updated.image && Array.isArray(updated.gallery) && updated.gallery.length) {
+        updated.image = updated.gallery[0];
     }
     const saved = await db_1.db.cars.update(id, updated);
     (0, inventory_1.invalidateCarCache)();

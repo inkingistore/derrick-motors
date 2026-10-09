@@ -3,7 +3,10 @@
 #ca-widget *{box-sizing:border-box;margin:0;padding:0;font-family:'Manrope',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
 
 #ca-launcher{
-  position:fixed;bottom:20px;right:20px;z-index:999999;
+  position:fixed;
+  bottom:calc(20px + env(safe-area-inset-bottom));
+  right:calc(20px + env(safe-area-inset-right));
+  z-index:999999;
   width:60px;height:60px;border-radius:50%;border:none;cursor:pointer;
   background:linear-gradient(120deg,#ff7a18,#ff3d2e 55%,#ff2d6e);color:#fff;font-size:25px;line-height:1;
   box-shadow:0 16px 42px -12px rgba(255,60,60,.75);
@@ -14,7 +17,10 @@
 #ca-launcher.ca-hidden{display:none}
 
 #ca-box{
-  position:fixed;bottom:90px;right:20px;z-index:999999;
+  position:fixed;
+  bottom:calc(90px + env(safe-area-inset-bottom));
+  right:calc(20px + env(safe-area-inset-right));
+  z-index:999999;
   width:384px;max-width:calc(100vw - 32px);height:600px;max-height:calc(100vh - 120px);
   background:#101014;border:1px solid rgba(255,255,255,.10);border-radius:20px;overflow:hidden;
   box-shadow:0 26px 70px -18px rgba(0,0,0,.65);
@@ -118,9 +124,10 @@
 
 /* Mobile: dock to the bottom like a sheet */
 @media (max-width:520px){
-  #ca-launcher{bottom:16px;right:16px;width:56px;height:56px;font-size:23px}
+  #ca-launcher{bottom:calc(16px + env(safe-area-inset-bottom));right:calc(16px + env(safe-area-inset-right));width:56px;height:56px;font-size:23px}
   #ca-box{
     bottom:0;right:0;left:0;width:100%;max-width:100%;height:88vh;max-height:88vh;
+    padding-bottom:env(safe-area-inset-bottom);
     border-radius:20px 20px 0 0;border-bottom:none;
   }
   #ca-header{border-radius:20px 20px 0 0;padding-top:16px}

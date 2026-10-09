@@ -11,7 +11,7 @@
   var SWIPE_PX = 55;
   var DOUBLE_TAP_MS = 320;
   var DRAG_THRESHOLD = 8;
-  var FALLBACK_IMG = 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=1600&q=80';
+  var FALLBACK_IMG = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E';
 
   var st = {
     built: false,

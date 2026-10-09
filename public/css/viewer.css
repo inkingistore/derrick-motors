@@ -235,6 +235,8 @@ html.vw-scroll-lock #ca-launcher {
   position: absolute;
   top: 14px;
   right: 14px;
+  left: auto;
+  transform: none;
   z-index: 3;
   width: 38px;
   height: 38px;
@@ -251,7 +253,7 @@ html.vw-scroll-lock #ca-launcher {
   transition: opacity .2s ease, background .2s ease, color .2s ease;
 }
 .car-card-img:hover .car-zoom-hint,
-.car-card-img:focus-within .car-zoom-hint { opacity: 1; }
+.car-card-img:focus-within .car-zoom-hint { opacity: 1; transform: none; }
 .car-zoom-hint:hover { background: var(--accent); color: #0a0a0a; }
 
 /* ---------- Small screens ---------- */
