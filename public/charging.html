@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="rw">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>EV Charging — DERRICK Motors</title>
+    <meta name="description" content="Ahantu ho kucharger imodoka z'amashanyarazi hafi yawe. Charging stations from connected networks — DERRICK Motors, Kigali.">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#08080a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="/favicon.svg">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+    <div data-site="header"></div>
+
+    <section class="section page-hero">
+        <div class="container">
+            <span class="tag">EV Charging</span>
+            <h1>Charging <span class="serif">Hafi Yawe</span></h1>
+            <p class="section-sub" id="chargingCoverage" role="status"></p>
+        </div>
+    </section>
+
+    <!-- Every value here is rendered from /api/charging. No station is hard-coded. -->
+    <section class="section" style="padding-top:0">
+        <div class="container">
+            <div class="charging-map-wrap">
+                <div id="chargingMap" class="charging-map" aria-label="Ikarita y'ahantu ho kucharger"></div>
+                <p class="charging-map-note" id="chargingMapNote" style="display:none"></p>
+            </div>
+
+            <form class="charging-filters" id="chargingFilters">
+                <label>
+                    <span>Umujyi</span>
+                    <input type="text" id="chargingCity" placeholder="urugero: Kigali" autocomplete="off">
+                </label>
+                <label>
+                    <span>Connector</span>
+                    <select id="chargingConnector">
+                        <option value="">Byose</option>
+                        <option value="CCS2">CCS2</option>
+                        <option value="TYPE2">Type 2</option>
+                        <option value="CHADEMO">CHAdeMO</option>
+                        <option value="TYPE1">Type 1</option>
+                        <option value="GB_T_DC">GB/T DC</option>
+                        <option value="NACS">NACS</option>
+                    </select>
+                </label>
+                <label>
+                    <span>Ingufu</span>
+                    <select id="chargingPower">
+                        <option value="">Byose</option>
+                        <option value="AC">AC</option>
+                        <option value="DC">DC fast</option>
+                    </select>
+                </label>
+                <label>
+                    <span>Byibuze kW</span>
+                    <select id="chargingMinPower">
+                        <option value="">Byose</option>
+                        <option value="7">7 kW+</option>
+                        <option value="22">22 kW+</option>
+                        <option value="50">50 kW+</option>
+                        <option value="100">100 kW+</option>
+                    </select>
+                </label>
+                <button type="submit" class="btn btn-outline-light">Shakisha</button>
+            </form>
+
+            <div class="cars-grid" id="chargingGrid"></div>
+            <div class="empty-state" id="chargingEmpty" style="display:none">
+                <i class="fas fa-bolt" aria-hidden="true"></i>
+                <p>Nta station ihuye n'ibyo washyizeho. Gerageza ibindi.</p>
+            </div>
+        </div>
+    </section>
+
+    <div data-site="footer"></div>
+
+    <script src="/js/site.js"></script>
+    <script src="/js/charging.js"></script>
+    <script src="/js/charging-map.js"></script>
+
+    <script src="/js/car-agent-config.js"></script>
+    <link rel="stylesheet" href="/widget.css">
+    <script src="/widget.js"></script>
+</body>
+</html>

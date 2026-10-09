@@ -19,6 +19,7 @@ import { cronRouter } from './routes/cron';
 import { settingsRouter, categoriesRouter } from './routes/settings';
 import { healthRouter } from './routes/health';
 import { adminPageRouter } from './routes/admin-page';
+import { pagesRouter } from './routes/pages';
 import { dbReady } from './db';
 
 export function createApp(): Express {
@@ -147,6 +148,9 @@ export function createApp(): Express {
 
   // Admin panel page
   app.use('/admin', adminPageRouter);
+
+  // Dedicated public pages (clean URLs) served from the static directory.
+  app.use('/', pagesRouter);
 
   // 404 handler for API routes
   app.use('/api/*', (_req, res) => {

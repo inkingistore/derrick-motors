@@ -11,13 +11,21 @@
 // rejects the whole install if any URL 404s, which is what previously left the
 // site serving a stale, long-lived cache.
 
-const CACHE_NAME = 'derrick-motors-v3';
+const CACHE_NAME = 'derrick-motors-v4';
 const PRECACHE = [
   '/',
   '/index.html',
+  '/car.html',
+  '/charging.html',
+  '/contact.html',
+  '/financing.html',
+  '/amabwiriza.html',
   '/css/style.css',
   '/css/viewer.css',
+  '/js/site.js',
   '/js/main.js',
+  '/js/car.js',
+  '/js/contact.js',
   '/js/viewer.js',
   '/manifest.json',
   '/favicon.svg'
@@ -54,16 +62,18 @@ self.addEventListener('fetch', (event) => {
   // Dynamic responses are never cached.
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin')) return;
 
-  // Network-first for page navigations so fresh HTML always wins.
+  // Network-first for page navigations so fresh HTML always wins. Each page is
+  // cached under its own URL, so an offline visit to /charging returns the
+  // charging page rather than the homepage.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy)).catch(() => {});
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
           return response;
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match(request).then((hit) => hit || caches.match('/index.html')))
     );
     return;
   }

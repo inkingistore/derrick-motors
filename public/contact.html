@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="rw">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Tuvugishe — DERRICK Motors</title>
+    <meta name="description" content="Twandikire DERRICK Motors i Kigali: saba test drive cyangwa ubaze ku modoka. Turakwisubiza mu masaha 24.">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#08080a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="/favicon.svg">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+    <div data-site="header"></div>
+
+    <section class="section page-hero">
+        <div class="container">
+            <span class="tag">Tuvugishe</span>
+            <h1>Saba <span class="serif">Test Drive</span></h1>
+            <p class="section-sub">Hamagara, andikira cyangwa uze aha — buri kibazo ni ubuntu kandi umuntu nyirizina arakwitaba mu masaha 24. Amakuru yawe akoreshwa gusa mu kukwitaba.</p>
+        </div>
+    </section>
+
+    <section class="section" style="padding-top:0">
+        <div class="container">
+            <div class="contact-grid">
+                <div class="contact-info">
+                    <h2 id="contactHeading" style="font-size:30px;font-weight:800;letter-spacing:-.02em;margin:0 0 8px">Twandikire</h2>
+                    <p style="color:var(--muted);margin-bottom:10px">Dukorera i Kigali, Kicukiro. Kuza ureba imodoka cyangwa kubaza ikibazo — turakwakira.</p>
+                    <ul class="info-list">
+                        <li>
+                            <div class="ic"><i class="fas fa-map-marker-alt"></i></div>
+                            <div><h4>Showroom</h4><p>Kigali — Kicukiro</p></div>
+                        </li>
+                        <li>
+                            <div class="ic"><i class="fas fa-phone"></i></div>
+                            <div><h4>Telefone</h4><p id="contactPhone">+250 796 882 681</p></div>
+                        </li>
+                        <li>
+                            <div class="ic"><i class="fas fa-envelope"></i></div>
+                            <div><h4>Imeyili</h4><p id="contactEmail">info@derrickmotors.rw</p></div>
+                        </li>
+                        <li>
+                            <div class="ic"><i class="fas fa-clock"></i></div>
+                            <div><h4>Amasaha</h4><p>Mon–Sat, 8–18</p></div>
+                        </li>
+                    </ul>
+                    <div class="contact-actions" style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
+                        <a id="contactWhatsApp" href="https://wa.me/250796882681" class="btn btn-wa" target="_blank" rel="noopener"><i class="fab fa-whatsapp"></i> WhatsApp</a>
+                        <a href="tel:+250796882681" class="btn btn-outline"><i class="fas fa-phone"></i> Hamagara</a>
+                    </div>
+                </div>
+
+                <form class="contact-form" id="contactForm">
+                    <h3 id="contactFormTitle">Saba Test Drive</h3>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="firstName">Izina</label>
+                            <input type="text" id="firstName" placeholder="Jean" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="lastName">Izina ry'umuryango</label>
+                            <input type="text" id="lastName" placeholder="Niyonzima" required>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="phone">Telefone</label>
+                            <input type="tel" id="phone" placeholder="+250 7XX XXX XXX" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="email">Imeyili</label>
+                            <input type="email" id="email" placeholder="you@example.com">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="carInterest">Imodoka</label>
+                        <select id="carInterest"><option value="">Hitamo imodoka</option></select>
+                    </div>
+                    <p class="financing-note" id="contactFinancingNote" style="display:none"></p>
+                    <button type="submit" class="btn btn-gold" style="width:100%;justify-content:center;padding:14px">
+                        <span>Ohereza ubutumwa</span> <i class="fas fa-paper-plane"></i>
+                    </button>
+                    <p class="form-note">Turakwisubiza mu masaha 24.</p>
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <div data-site="footer"></div>
+
+    <script src="/js/site.js"></script>
+    <script src="/js/contact.js"></script>
+
+    <script src="/js/car-agent-config.js"></script>
+    <link rel="stylesheet" href="/widget.css">
+    <script src="/widget.js"></script>
+</body>
+</html>
