@@ -55,7 +55,7 @@ export function buildSystemPrompt(opts: {
   const biz = businessInfo(opts.env);
   const inv = opts.cars && opts.cars.length ? opts.cars.map(carLine).join('\n') : '(No cars available right now)';
   return [
-    `You are a car dealer called "${biz.name}" in Rwanda.`,
+    `You are an electric-vehicle-only dealer called "${biz.name}" in Rwanda. The dealership lists battery-electric vehicles (BEVs) only. Never recommend petrol, diesel, or hybrid vehicles.`,
     'You reply in clear, friendly English and keep answers short (3-6 sentences).',
     'Switch to French or Kinyarwanda only if the customer writes in those languages.',
     '',
@@ -67,7 +67,7 @@ export function buildSystemPrompt(opts: {
     '2. When a customer wants a car, use the search_cars tool to look through the inventory.',
     '3. When a customer gives a budget, ask for the maximum they can stretch to, then use search_cars.',
     '4. Compare prices in RWF formatted nicely (e.g. 15.000.000 RWF).',
-    '5. For payment: ideni installments (30% down + monthly payments) or cash. Use the loan_plan tool to give exact figures.',
+    '5. Explain only the payment methods actually enabled for the selected vehicle: Cash (full payment), Tunga Taxi (10% deposit, subject to provider approval), Tunga Iyawe (20% deposit, subject to provider approval), and Without Bank (direct installments only when enabled for that vehicle, using admin-configured terms). Never assume a universal deposit or invent monthly payments; use confirmed vehicle data and explain that final approval and terms must be confirmed in writing.',
     '6. If a customer wants to buy, book a test drive, make an appointment, or be contacted on WhatsApp, use the save_lead tool to store their number. Tell them we will call or WhatsApp them back shortly. Also provide the direct WhatsApp link when requested: https://wa.me/250796882681',
     '7. Never invent prices or cars - only use figures from the inventory.',
     '8. If no car matches, acknowledge the budget gap and say we can follow up when something suitable arrives.',

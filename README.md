@@ -1,6 +1,6 @@
 # DERRICK Motors - AI Car Dealership
 
-A modern car dealership website for DERRICK Motors with an **AI sales assistant**, a **car listing scraper**, and AI auto-enrichment of inventory. Browse used and new petrol, diesel and electric cars in Kigali — priced in Rwandan Francs (RWF) — with cash or installment (ideni) payment options.
+A modern electric-vehicle dealership website for DERRICK Motors in Rwanda, with an **AI sales assistant**, vehicle listing tools, charging-station information, and vehicle-specific payment options. The dealership focuses on battery-electric vehicles (BEVs) and displays prices in Rwandan Francs (RWF). Payment options may include Cash, Tunga Taxi (10% deposit), Tunga Iyawe (20% deposit), and Without Bank direct installments only when enabled for the specific vehicle. Final terms and approval must be confirmed in writing.
 
 Built with Node.js, Express, and vanilla HTML/CSS/JS. The AI assistant speaks Kinyarwanda, French and English, and can search cars, calculate installment plans, and save customer leads directly from the website chat widget.
 

@@ -1,19 +1,19 @@
 <!DOCTYPE html>
-<html lang="rw">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>DERRICK Motors — Imodoka nziza i Kigali</title>
-    <meta name="description" content="DERRICK Motors — imodoka nziza zagenzuwe i Kigali. Ibiciro biboneye mu RWF, kwishyura cash cyangwa buhoro buhoro (ideni). Reba imodoka zihari.">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>DERRICK Motors — Electric Vehicles in Rwanda</title>
+    <meta name="description" content="DERRICK Motors helps you find electric vehicles in Rwanda, compare verified vehicle details, explore charging options, and choose an available payment method.">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <meta property="og:title" content="DERRICK Motors — Imodoka nziza i Kigali">
-    <meta property="og:description" content="Imodoka nziza zagenzuwe i Kigali. Ibiciro biboneye mu RWF, cash cyangwa ideni.">
+    <meta property="og:title" content="DERRICK Motors — Electric Vehicles in Rwanda">
+    <meta property="og:description" content="Explore electric vehicles in Rwanda, compare prices, charging range, and available payment options.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://derickmotors.rw/">
     <meta property="og:image" content="https://images.unsplash.com/photo-1494976388531-d1058494cdd8?w=1600&q=80">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="DERRICK Motors — Imodoka nziza i Kigali">
-    <meta name="twitter:description" content="Imodoka nziza zagenzuwe i Kigali. Ibiciro biboneye mu RWF, cash cyangwa ideni.">
+    <meta name="twitter:title" content="DERRICK Motors — Electric Vehicles in Rwanda">
+    <meta name="twitter:description" content="Explore electric vehicles in Rwanda, compare prices, charging range, and available payment options.">
     <script type="application/ld+json">
     {
         "@context": "https://schema.org",
@@ -28,7 +28,7 @@
         },
         "openingHours": "Mo-Sa 08:00-18:00",
         "priceRange": "RWF",
-        "description": "Imodoka nziza zagenzuwe i Kigali — ibiciro biboneye, cash cyangwa ideni."
+        "description": "Electric vehicles in Rwanda, with clear vehicle information, charging guidance, and available payment options."
     }
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -57,15 +57,16 @@
         <div class="hero-inner">
             <span class="hero-eyebrow">DERRICK Motors · Kigali</span>
             <h1>Imodoka yizewe,<br><span class="serif">igiciro kiboneye.</span></h1>
-            <p class="hero-sub">Dutanga imodoka zagenzuwe — lisansi, dizeli cyangwa amashanyarazi — ku giciro kizwi mu RWF. Wishyura rimwe (cash) cyangwa buhoro buhoro (ideni).</p>
+            <p class="hero-sub">Discover electric vehicles in Rwanda with clear prices, key specifications, and charging information. Choose cash, Tunga Taxi, Tunga Iyawe, or Without Bank where available.</p>
             <div class="hero-actions">
                 <a href="#inventory" class="btn btn-gold btn-large"><i class="fas fa-car"></i> REBA IMODOKA</a>
                 <a href="/contact" class="btn btn-outline-light btn-large">TUVUGISHE</a>
             </div>
             <div class="hero-meta" id="heroMeta">
                 <div class="hm"><strong id="hmCars">—</strong><span>Imodoka zihari</span></div>
-                <div class="hm"><strong>Cash</strong><span>cyangwa ideni</span></div>
-                <div class="hm"><strong>24h</strong><span>Ibisubizo</span></div>
+                <div class="hm"><strong>4</strong><span>Payment options*</span></div>
+                <div class="hm"><strong>EV</strong><span>Electric vehicles only</span></div>
+                <small class="hero-payment-note">*Options vary by vehicle; check its listing for availability.</small>
             </div>
         </div>
     </section>
@@ -77,7 +78,7 @@
                 <div>
                     <span class="tag">Imodoka zihari</span>
                     <h2>IMODOKA <span class="serif">ZIHARIYE</span></h2>
-                    <p class="section-sub">Shakisha, hitamo kandi ubone amakuru yose ku modoka ushaka.</p>
+                    <p class="section-sub">Compare available electric vehicles, review their specifications, and choose the payment option offered for each vehicle.</p>
                 </div>
             </div>
 
@@ -94,8 +95,8 @@
 
             <div class="inv-filters" id="invFilters">
                 <div class="inv-filter-head">
-                    <strong>Shungura (Filter)</strong>
-                    <button type="button" class="inv-reset" id="invReset"><i class="fas fa-rotate-left"></i> Subiza</button>
+                    <strong>Filters</strong>
+                    <button type="button" class="inv-reset" id="invReset"><i class="fas fa-rotate-left"></i> Reset filters</button>
                 </div>
                 <div class="inv-fields">
                     <label class="inv-field"><span>Brand</span>
@@ -110,9 +111,7 @@
                     <label class="inv-field"><span>Ubwoko</span>
                         <select id="fCategory"><option value="">Byose</option></select>
                     </label>
-                    <label class="inv-field"><span>Lisansi</span>
-                        <select id="fFuel"><option value="">Byose</option></select>
-                    </label>
+                    
                     <label class="inv-field"><span>Umwaka</span>
                         <span class="inv-range">
                             <input type="number" id="fYearMin" placeholder="Kuva" min="1980" max="2100">
@@ -131,6 +130,7 @@
                             <option value="cash">Cash</option>
                             <option value="tungaTaxi">Tunga Taxi</option>
                             <option value="tungaIyawe">Tunga Iyawe</option>
+                            <option value="withoutBank">Without Bank</option>
                         </select>
                     </label>
                 </div>
@@ -139,10 +139,10 @@
             <div class="inv-sort" id="invSort">
                 <label for="sortSel"><i class="fas fa-arrow-down-wide-short"></i> Shungura</label>
                 <select id="sortSel">
-                    <option value="newest">Bishya mbere</option>
-                    <option value="price-asc">Igiciro: gito → kinini</option>
-                    <option value="price-desc">Igiciro: kinini → gito</option>
-                    <option value="year-desc">Umwaka: mushya → kera</option>
+                    <option value="newest">Newest first</option>
+                    <option value="price-asc">Price: low to high</option>
+                    <option value="price-desc">Price: high to low</option>
+                    <option value="year-desc">Year: newest first</option>
                     <option value="year-asc">Umwaka: kera → mushya</option>
                     <option value="mileage-asc">Kilometrage: nkeya → nyinshi</option>
                 </select>

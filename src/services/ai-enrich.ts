@@ -32,14 +32,14 @@ interface EnrichOpts {
 
 export async function enrichCar(car: Car, { provider, model }: EnrichOpts = {}): Promise<Record<string, unknown> | null> {
   const systemPrompt =
-    'You enrich used/electric car listings for a Rwanda dealership. ' +
+    'You enrich battery-electric vehicle (BEV) listings only for a Rwanda dealership. This dealership sells electric vehicles only. ' +
     'Respond with ONLY valid JSON, no markdown, no code fences, with these keys: ' +
     `"${OUTPUT_KEYS.join('","')}". ` +
     'description: 2-3 sentence honest sales pitch in Kinyarwanda (or English if the name is English). ' +
     'notes: 1 short bullet-worthy note (e.g. maintenance, tyres, features). ' +
     'keywords: comma-separated search keywords. ' +
     'categoryGuess: one of city, sedan, suv, pickup, hatchback, mpv. ' +
-    'fuelGuess: petrol, diesel, electric or hybrid. ' +
+    'fuelGuess: electric only. Never guess petrol, diesel, or hybrid. If the supplied record is not clearly a battery-electric vehicle, state that in notes and do not invent specifications. ' +
     'transmissionGuess: auto or manual.';
 
   const userPrompt = `Car data: ${JSON.stringify(car)}`;

@@ -690,7 +690,18 @@ function openModal(car = null) {
     $('#carStatus').value = car ? (car.status || 'available') : 'available';
     $('#carCondition').value = car ? (car.condition || '') : '';
     $('#carTransmission').value = car ? (car.transmission || '') : '';
-    $('#carFuel').value = car ? (car.fuel || '') : '';
+    // The fuel <select> now offers only EV options; preserve any legacy value
+    // (e.g. a petrol listing) so editing an old record never silently clears it.
+    var fuelSel = $('#carFuel');
+    var fuelVal = car ? (car.fuel || '') : '';
+    fuelSel.value = fuelVal;
+    if (fuelVal && fuelSel.value !== fuelVal) {
+        var legacyFuel = document.createElement('option');
+        legacyFuel.value = fuelVal;
+        legacyFuel.textContent = fuelVal + ' (existing)';
+        fuelSel.appendChild(legacyFuel);
+        fuelSel.value = fuelVal;
+    }
     $('#carMileage').value = car ? (car.mileage || '') : '';
     $('#carColor').value = car ? (car.color || '') : '';
     $('#carBrand').value = car ? (car.brand || '') : '';

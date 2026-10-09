@@ -12,7 +12,7 @@ beforeAll(async () => {
 describe('dedicated public pages (clean URLs)', () => {
   const pages: Array<[string, string]> = [
     ['/charging', 'chargingGrid'],
-    ['/financing', 'UBURYO'],
+    ['/financing', 'CHOOSE HOW'],
     ['/contact', 'contactForm'],
     ['/amabwiriza', 'privacy'],
     ['/car/13', 'pdMainImg'],

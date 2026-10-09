@@ -3,4 +3,4 @@ Allow: /
 Disallow: /admin
 Disallow: /api/
 
-Sitemap: https://derickmotors.rw/sitemap.xml
+Sitemap: https://derrickmotors.rw/sitemap.xml

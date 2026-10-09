@@ -348,7 +348,7 @@ section[id] { scroll-margin-top: 84px; }
 .btn-view:hover { border-color: transparent; background: var(--grad); color: #0a0a0a; }
 
 /* ===== Payment plans ===== */
-.plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.plans { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
 .plan {
   background: linear-gradient(180deg, var(--surface-2), var(--surface));
   border: 1px solid var(--line); border-radius: var(--radius);
@@ -936,6 +936,9 @@ section[id] { scroll-margin-top: 84px; }
   .pd-actions .btn { width: 100%; }
   .page-hero { padding: 56px 0 18px; }
 }
+
+/* Clarifies that payment options are vehicle-specific. */
+.hero-payment-note { display:block; margin-top:10px; font-size:0.72rem; line-height:1.4; opacity:0.78; max-width:36rem; }
 
 
 /* ===== Responsive vehicle-card consistency (mobile polish) =====
