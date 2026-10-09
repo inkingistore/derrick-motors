@@ -555,7 +555,7 @@ function renderGalleryThumbs() {
     }
     wrap.innerHTML = tempGallery.map((src, i) => `
         <div class="gallery-thumb">
-            <img src="${escapeHtml(src)}" alt="Gallery photo ${i + 1}">
+            <img src="${escapeHtml(src)}" alt="Gallery photo ${i + 1}" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Crect width=%2296%22 height=%2296%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2212%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENo image%3C/text%3E%3C/svg%3E'">
             <button type="button" class="gallery-remove" data-index="${i}" aria-label="Remove photo"><i class="fas fa-times"></i></button>
         </div>
     `).join('');
