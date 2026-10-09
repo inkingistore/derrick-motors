@@ -238,47 +238,102 @@
     if (calcMonths) calcMonths.addEventListener('input', updateCalc);
 
     // ===== Financing options =====
+    // The server sends a computed `financingSummary` (enabled methods only,
+    // with validated figures). `financingFallback` keeps older cached cars
+    // working until their next save.
+    function financingFallback(c) {
+        const price = Number(c.price) || 0;
+        const fin = c.financing || {};
+        const opts = [];
+        if (fin.cash !== false) {
+            opts.push({ method: 'cash', name: 'Cash', upfront: price, remaining: 0, documents: [], verified: false, draft: true, draftNotice: null, disclaimer: '' });
+        }
+        if (fin.tungaTaxi) {
+            const up = Math.round(price * 0.10);
+            opts.push({ method: 'tungaTaxi', name: 'Tunga Taxi', depositPercent: 10, upfront: up, remaining: Math.max(0, price - up), documents: [], verified: false, draft: true, disclaimer: '' });
+        }
+        if (fin.tungaIyawe) {
+            const up = Math.round(price * 0.20);
+            opts.push({ method: 'tungaIyawe', name: 'Tunga Iyawe', depositPercent: 20, upfront: up, remaining: Math.max(0, price - up), documents: [], verified: false, draft: true, disclaimer: '' });
+        }
+        if (fin.withoutBank) {
+            const up = fin.withoutBankUpfront != null ? Number(fin.withoutBankUpfront) : null;
+            const rem = fin.withoutBankRemaining != null ? Number(fin.withoutBankRemaining) : (up != null ? Math.max(0, price - up) : null);
+            opts.push({ method: 'withoutBank', name: 'Without Bank / Direct Installment', upfront: up, remaining: rem, repaymentMonths: fin.withoutBankPeriodMonths ?? null, monthlyPayment: fin.withoutBankMonthlyPayment ?? null, documents: [], conditions: fin.withoutBankNotes || '', verified: false, draft: true, disclaimer: '' });
+        }
+        return opts;
+    }
+
     function renderFinancing(c) {
         const el = document.getElementById('modalFinancing');
         if (!el) return;
-        const fin = c.financing || {};
-        const price = Number(c.price) || 0;
-        const options = [];
-        if (fin.cash !== false) {
-            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Cash</strong></div>
-                <div class="fin-option-body">Full price: <strong>${fmtPrice(price)} RWF</strong></div></div>`);
-        }
-        if (fin.tungaTaxi) {
-            const deposit = Math.round(price * 0.10);
-            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Tunga Taxi</strong></div>
-                <div class="fin-option-body">Tanga <strong>${fmtPrice(deposit)} RWF</strong> mbere (10%). Asigaye: ${fmtPrice(price - deposit)} RWF.</div></div>`);
-        }
-        if (fin.tungaIyawe) {
-            const deposit = Math.round(price * 0.20);
-            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Tunga Iyawe</strong></div>
-                <div class="fin-option-body">Tanga <strong>${fmtPrice(deposit)} RWF</strong> mbere (20%). Asigaye: ${fmtPrice(price - deposit)} RWF.</div></div>`);
-        }
-        if (fin.withoutBank) {
-            const upfront = fin.withoutBankUpfront != null ? Number(fin.withoutBankUpfront) : null;
-            const remaining = fin.withoutBankRemaining != null
-                ? Number(fin.withoutBankRemaining)
-                : (upfront != null ? price - upfront : null);
-            let body = '';
-            if (upfront != null) body += `Tanga <strong>${fmtPrice(upfront)} RWF</strong> mbere.`;
-            if (remaining != null) body += ` Asigaye: ${fmtPrice(remaining)} RWF.`;
-            if (fin.withoutBankMonthlyPayment != null) body += ` Buri kwezi: ${fmtPrice(fin.withoutBankMonthlyPayment)} RWF.`;
-            if (fin.withoutBankPeriodMonths != null) body += ` Mu gihe cy'amezi ${fin.withoutBankPeriodMonths}.`;
-            if (fin.withoutBankNotes) body += ` ${escapeHtml(fin.withoutBankNotes)}`;
-            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Without Bank</strong></div>
-                <div class="fin-option-body">${body || 'Contact us for terms.'}</div></div>`);
-        }
-        // Ensure at least one option is shown; fall back to cash if none configured.
-        if (!options.length) {
-            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Cash</strong></div>
-                <div class="fin-option-body">Full price: <strong>${fmtPrice(price)} RWF</strong></div></div>`);
-        }
-        el.innerHTML = '<h4 class="car-financing-title">Uburyo wayiguramo</h4>' + options.join('');
+        const options = Array.isArray(c.financingSummary) && c.financingSummary.length
+            ? c.financingSummary
+            : financingFallback(c);
+        if (!options.length) { el.style.display = 'none'; return; }
+
+        const cards = options.map((o) => {
+            const figures = [];
+            if (o.upfront != null) {
+                const pct = o.depositPercent != null ? ` (${o.depositPercent}%)` : '';
+                figures.push(`<div class="fin-figure"><span>Upfront payment${pct}</span><strong>${fmtPrice(o.upfront)} RWF</strong></div>`);
+            }
+            if (o.remaining != null) {
+                figures.push(`<div class="fin-figure"><span>Remaining balance</span><strong>${fmtPrice(o.remaining)} RWF</strong></div>`);
+            }
+            if (o.repaymentMonths != null) {
+                figures.push(`<div class="fin-figure"><span>Repayment period</span><strong>${o.repaymentMonths} months</strong></div>`);
+            }
+            if (o.monthlyPayment != null) {
+                figures.push(`<div class="fin-figure"><span>Monthly payment</span><strong>${fmtPrice(o.monthlyPayment)} RWF</strong></div>`);
+            }
+            const docs = Array.isArray(o.documents) && o.documents.length
+                ? `<div class="fin-block"><h5>Required documents</h5><ul>${o.documents.map((d) => `<li>${escapeHtml(d)}</li>`).join('')}</ul></div>`
+                : '';
+            const elig = o.eligibility ? `<div class="fin-block"><h5>Eligibility</h5><p>${escapeHtml(o.eligibility)}</p></div>` : '';
+            const cond = o.conditions ? `<div class="fin-block"><h5>Important conditions</h5><p>${escapeHtml(o.conditions)}</p></div>` : '';
+            const charges = o.extraCharges ? `<div class="fin-block"><h5>Other charges</h5><p>${escapeHtml(o.extraCharges)}</p></div>` : '';
+            const instr = o.instructions ? `<p class="fin-instr">${escapeHtml(o.instructions)}</p>` : '';
+            const verified = o.verified && o.verifiedAt
+                ? `<p class="fin-verified"><i class="fas fa-circle-check"></i> Requirements verified ${escapeHtml(o.verifiedAt)}</p>` : '';
+            const draft = o.draft && o.draftNotice
+                ? `<p class="fin-draft"><i class="fas fa-triangle-exclamation"></i> ${escapeHtml(o.draftNotice)}</p>` : '';
+            const disc = o.disclaimer ? `<p class="fin-disclaimer">${escapeHtml(o.disclaimer)}</p>` : '';
+            return `<div class="fin-option">
+                <div class="fin-option-head"><strong>${escapeHtml(o.name)}</strong></div>
+                <div class="fin-option-body">
+                    <div class="fin-figures">${figures.join('')}</div>
+                    ${docs}${elig}${cond}${charges}${instr}${verified}${draft}${disc}
+                    <button type="button" class="btn btn-view fin-cta" data-financing="${o.method}"><i class="fas fa-hand-holding-dollar"></i> Request assistance</button>
+                </div>
+            </div>`;
+        }).join('');
+
+        el.innerHTML = '<h4 class="car-financing-title">Purchasing &amp; financing options</h4>' + cards;
         el.style.display = '';
+        el.querySelectorAll('.fin-cta').forEach((btn) => {
+            btn.addEventListener('click', () => requestFinancing(c, btn.dataset.financing));
+        });
+    }
+
+    const FINANCING_LABELS = {
+        cash: 'Cash',
+        tungaTaxi: 'Tunga Taxi',
+        tungaIyawe: 'Tunga Iyawe',
+        withoutBank: 'Without Bank / Direct Installment',
+    };
+
+    function requestFinancing(c, method) {
+        closeModal();
+        if (carInterest && c && c.id != null) carInterest.value = String(c.id);
+        const note = document.getElementById('contactFinancingNote');
+        if (note) {
+            note.textContent = `I'd like help applying for: ${FINANCING_LABELS[method] || 'financing'}.`;
+            note.style.display = '';
+        }
+        const contact = document.getElementById('contact');
+        if (contact) contact.scrollIntoView({ behavior: 'smooth' });
+        showToast('Tell us how we can help — a real person replies within 24 hours.');
     }
 
     // ===== Modal =====

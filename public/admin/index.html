@@ -387,53 +387,11 @@
                     </label>
                 </div>
 
-                <!-- Financing Options -->
+                <!-- Financing Options & Requirements -->
                 <div class="form-group">
-                    <label>Financing Options</label>
-                    <div style="display: grid; gap: 12px; padding: 16px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="finCash">
-                            <span><strong>Cash</strong></span>
-                        </label>
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="finTungaTaxi">
-                            <span><strong>Tunga Taxi</strong> (10% deposit)</span>
-                        </label>
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="finTungaIyawe">
-                            <span><strong>Tunga Iyawe</strong> (20% deposit)</span>
-                        </label>
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="finWithoutBank">
-                            <span><strong>Without Bank / Direct Installment</strong></span>
-                        </label>
-                        <div id="withoutBankFields" style="display: none; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
-                            <div class="form-row">
-                                <div class="form-group">
-                                    <label for="finWithoutBankUpfront">Upfront Payment (RWF)</label>
-                                    <input type="number" id="finWithoutBankUpfront" placeholder="e.g. 5700000" min="0">
-                                </div>
-                                <div class="form-group">
-                                    <label for="finWithoutBankPeriodMonths">Period (Months)</label>
-                                    <input type="number" id="finWithoutBankPeriodMonths" placeholder="e.g. 12" min="0">
-                                </div>
-                            </div>
-                            <div class="form-row">
-                                <div class="form-group">
-                                    <label for="finWithoutBankMonthlyPayment">Monthly Payment (RWF)</label>
-                                    <input type="number" id="finWithoutBankMonthlyPayment" placeholder="Optional" min="0">
-                                </div>
-                                <div class="form-group">
-                                    <label for="finWithoutBankRemaining">Remaining Balance (RWF)</label>
-                                    <input type="number" id="finWithoutBankRemaining" placeholder="Optional" min="0">
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label for="finWithoutBankNotes">Notes</label>
-                                <textarea id="finWithoutBankNotes" rows="2" placeholder="Special conditions or notes"></textarea>
-                            </div>
-                        </div>
-                    </div>
+                    <label>Financing Options &amp; Requirements</label>
+                    <p class="gallery-note" style="margin:0 0 10px">Enable each method and set its terms. Draft content stays marked unverified on the site until you tick <strong>Requirements verified</strong>.</p>
+                    <div id="financingEditor" class="financing-editor"></div>
                 </div>
 
                 <div class="form-group">

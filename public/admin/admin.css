@@ -1196,3 +1196,11 @@ textarea {
     resize: vertical;
 }
 \n@media (max-width: 640px){.login-screen{padding:16px;align-items:flex-start;padding-top:40px;}.login-card{padding:24px;width:100%;max-width:100%;border-radius:16px;}.admin-header{padding:14px 16px;}.admin-header-inner{flex-direction:column;gap:10px;align-items:flex-start;}.admin-actions{width:100%;justify-content:space-between;flex-wrap:wrap;gap:8px;}.table-info{flex-direction:column;align-items:flex-start;gap:12px;}}\n\n@media (max-width: 480px){.modal-overlay{padding:8px;align-items:stretch;}.modal{max-height:100vh;height:100vh;border-radius:12px;padding:16px;}.modal-header h3{font-size:1.1rem;}.admin-main{padding:16px 12px 20px;}.cars-table{min-width:660px;}}\n@media (max-width: 480px){.modal{border-radius:0!important;max-height:100vh!important;height:100dvh!important;padding:16px 14px!important;overflow-y:auto!important;-webkit-overflow-scrolling:touch!important;}.modal-overlay{padding:0!important;align-items:stretch!important;}.form-group input,.form-group select,.form-group textarea{font-size:16px!important;padding:14px 16px!important;min-height:48px!important;}.btn-primary,.btn-ghost,.row-action{min-height:48px!important;}.admin-header{position:sticky;top:0;z-index:10;}.admin-main{padding-bottom:env(safe-area-inset-bottom,20px);}}
+/* Financing requirements editor */
+.financing-editor{display:grid;gap:12px;}
+.fin-editor-card{border:1px solid var(--border,#e2e8f0);border-radius:10px;padding:12px;background:var(--bg,#f8fafc);}
+.fin-editor-toggle{font-size:14px;}
+.fin-editor-fields{display:grid;gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border,#e2e8f0);}
+.fin-editor-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));}
+.fin-editor-verify{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding-top:8px;border-top:1px dashed var(--border,#e2e8f0);}
+.fin-editor-verify .form-group{flex:1 1 160px;}

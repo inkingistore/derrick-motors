@@ -491,6 +491,187 @@ function endUpload() {
 /** Filled in automatically for new cars so the listing always starts with a sentence. */
 const DEFAULT_DESCRIPTION = 'This car is available now at DERRICK Motors in Kigali — contact us for a test drive and more details.';
 
+/* ===== Financing requirements editor ===== */
+const FINANCING_METHODS = ['cash', 'tungaTaxi', 'tungaIyawe', 'withoutBank'];
+const FINANCING_METHOD_LABELS = {
+    cash: 'Cash',
+    tungaTaxi: 'Tunga Taxi',
+    tungaIyawe: 'Tunga Iyawe',
+    withoutBank: 'Without Bank / Direct Installment',
+};
+const FINANCING_DEFAULT_PERCENT = { tungaTaxi: 10, tungaIyawe: 20 };
+const FINANCING_DRAFT_DOCS = {
+    cash: [],
+    tungaTaxi: ['Valid national ID', 'Driving licence', 'Proof of income'],
+    tungaIyawe: ['Valid national ID', 'Proof of income', 'Bank or mobile-money statements'],
+    withoutBank: ['Valid national ID', 'Proof of address', 'Guarantor or referee details'],
+};
+
+function financingDefaults() {
+    const methods = {};
+    FINANCING_METHODS.forEach((m) => {
+        methods[m] = {
+            enabled: m === 'cash',
+            depositPercent: FINANCING_DEFAULT_PERCENT[m] || null,
+            upfrontAmount: null,
+            remaining: null,
+            repaymentMonths: null,
+            monthlyPayment: null,
+            extraCharges: '',
+            documents: FINANCING_DRAFT_DOCS[m].slice(),
+            eligibility: '',
+            conditions: '',
+            instructions: '',
+            verified: false,
+            verifiedAt: null,
+        };
+    });
+    return methods;
+}
+
+/** Merge a stored financing object (new or legacy shape) over the defaults. */
+function financingConfigFor(fin) {
+    const methods = financingDefaults();
+    const f = fin || {};
+    FINANCING_METHODS.forEach((m) => {
+        const stored = f.methods && f.methods[m] ? f.methods[m] : null;
+        if (stored) {
+            methods[m] = Object.assign(methods[m], stored, {
+                documents: Array.isArray(stored.documents) ? stored.documents : methods[m].documents,
+            });
+        } else {
+            methods[m].enabled = m === 'cash' ? f.cash !== false : !!f[m];
+            if (m === 'withoutBank') {
+                methods[m].upfrontAmount = f.withoutBankUpfront ?? null;
+                methods[m].repaymentMonths = f.withoutBankPeriodMonths ?? null;
+                methods[m].monthlyPayment = f.withoutBankMonthlyPayment ?? null;
+                methods[m].remaining = f.withoutBankRemaining ?? null;
+                methods[m].conditions = f.withoutBankNotes || '';
+            }
+        }
+    });
+    return methods;
+}
+
+function renderFinancingEditor(fin) {
+    const wrap = $('#financingEditor');
+    if (!wrap) return;
+    const methods = financingConfigFor(fin);
+
+    wrap.innerHTML = FINANCING_METHODS.map((m) => {
+        const c = methods[m];
+        const isCash = m === 'cash';
+        const isTunga = m === 'tungaTaxi' || m === 'tungaIyawe';
+
+        const figures = isCash ? '' : `
+            <div class="fin-editor-grid">
+                ${isTunga ? `
+                <div class="form-group">
+                    <label>Deposit % of price</label>
+                    <input type="number" min="0" max="100" step="0.1" data-method="${m}" data-field="depositPercent" value="${c.depositPercent ?? ''}" placeholder="e.g. ${FINANCING_DEFAULT_PERCENT[m] || ''}">
+                </div>` : ''}
+                <div class="form-group">
+                    <label>Fixed upfront (RWF)${isTunga ? ' — overrides %' : ''}</label>
+                    <input type="number" min="0" data-method="${m}" data-field="upfrontAmount" value="${c.upfrontAmount ?? ''}" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                    <label>Remaining balance (RWF)</label>
+                    <input type="number" min="0" data-method="${m}" data-field="remaining" value="${c.remaining ?? ''}" placeholder="Auto from price">
+                </div>
+                <div class="form-group">
+                    <label>Repayment period (months)</label>
+                    <input type="number" min="0" data-method="${m}" data-field="repaymentMonths" value="${c.repaymentMonths ?? ''}" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                    <label>Monthly payment (RWF)</label>
+                    <input type="number" min="0" data-method="${m}" data-field="monthlyPayment" value="${c.monthlyPayment ?? ''}" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                    <label>Additional charges</label>
+                    <input type="text" data-method="${m}" data-field="extraCharges" value="${escapeHtml(c.extraCharges || '')}" placeholder="Optional">
+                </div>
+            </div>`;
+
+        return `
+        <div class="fin-editor-card">
+            <label class="checkbox-label fin-editor-toggle">
+                <input type="checkbox" data-method="${m}" data-field="enabled" ${c.enabled ? 'checked' : ''}>
+                <span><strong>${FINANCING_METHOD_LABELS[m]}</strong></span>
+            </label>
+            <div class="fin-editor-fields" data-method-fields="${m}" style="display:${c.enabled ? 'grid' : 'none'}">
+                ${figures}
+                <div class="form-group">
+                    <label>Required documents (one per line)</label>
+                    <textarea rows="3" data-method="${m}" data-field="documents" placeholder="One document per line">${escapeHtml((c.documents || []).join('\n'))}</textarea>
+                </div>
+                <div class="fin-editor-grid">
+                    <div class="form-group">
+                        <label>Eligibility conditions</label>
+                        <textarea rows="2" data-method="${m}" data-field="eligibility" placeholder="Who qualifies">${escapeHtml(c.eligibility || '')}</textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>Important conditions</label>
+                        <textarea rows="2" data-method="${m}" data-field="conditions" placeholder="Conditions the customer must read">${escapeHtml(c.conditions || '')}</textarea>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Customer-facing instructions</label>
+                    <textarea rows="2" data-method="${m}" data-field="instructions" placeholder="How to proceed">${escapeHtml(c.instructions || '')}</textarea>
+                </div>
+                <div class="fin-editor-verify">
+                    <label class="checkbox-label">
+                        <input type="checkbox" data-method="${m}" data-field="verified" ${c.verified ? 'checked' : ''}>
+                        <span>Requirements verified by admin</span>
+                    </label>
+                    <div class="form-group">
+                        <label>Last verified</label>
+                        <input type="date" data-method="${m}" data-field="verifiedAt" value="${c.verifiedAt || ''}">
+                    </div>
+                </div>
+            </div>
+        </div>`;
+    }).join('');
+
+    wrap.querySelectorAll('input[data-field="enabled"]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+            const fields = wrap.querySelector(`[data-method-fields="${cb.dataset.method}"]`);
+            if (fields) fields.style.display = cb.checked ? 'grid' : 'none';
+        });
+    });
+}
+
+function collectFinancing() {
+    const wrap = $('#financingEditor');
+    const methods = {};
+    FINANCING_METHODS.forEach((m) => {
+        const q = (f) => wrap.querySelector(`[data-method="${m}"][data-field="${f}"]`);
+        const num = (f) => {
+            const el = q(f);
+            if (!el || el.value === '') return null;
+            const n = Number(el.value);
+            return Number.isFinite(n) ? n : null;
+        };
+        methods[m] = {
+            enabled: q('enabled') ? q('enabled').checked : false,
+            depositPercent: num('depositPercent'),
+            upfrontAmount: num('upfrontAmount'),
+            remaining: num('remaining'),
+            repaymentMonths: num('repaymentMonths'),
+            monthlyPayment: num('monthlyPayment'),
+            extraCharges: q('extraCharges') ? q('extraCharges').value.trim() : '',
+            documents: q('documents')
+                ? q('documents').value.split('\n').map((s) => s.trim()).filter(Boolean)
+                : [],
+            eligibility: q('eligibility') ? q('eligibility').value.trim() : '',
+            conditions: q('conditions') ? q('conditions').value.trim() : '',
+            instructions: q('instructions') ? q('instructions').value.trim() : '',
+            verified: q('verified') ? q('verified').checked : false,
+            verifiedAt: q('verifiedAt') && q('verifiedAt').value ? q('verifiedAt').value : null,
+        };
+    });
+    return methods;
+}
+
 function openModal(car = null) {
     $('#modalTitle').textContent = car ? 'Edit Car' : 'Add Car';
     $('#carId').value = car ? car.id : '';
@@ -516,20 +697,7 @@ function openModal(car = null) {
     $('#carKeywords').value = car ? (car.keywords || '') : '';
     $('#carFeatured').checked = !!(car && car.featured);
     // Financing
-    const fin = car?.financing || {};
-    $('#finCash').checked = !!(car ? (fin.cash !== false) : true); // default cash true
-    if (!car) $('#finCash').checked = true;
-    else $('#finCash').checked = fin.cash !== false;
-    $('#finTungaTaxi').checked = !!fin.tungaTaxi;
-    $('#finTungaIyawe').checked = !!fin.tungaIyawe;
-    $('#finWithoutBank').checked = !!fin.withoutBank;
-    $('#finWithoutBankUpfront').value = fin.withoutBankUpfront || '';
-    $('#finWithoutBankPeriodMonths').value = fin.withoutBankPeriodMonths || '';
-    $('#finWithoutBankMonthlyPayment').value = fin.withoutBankMonthlyPayment || '';
-    $('#finWithoutBankRemaining').value = fin.withoutBankRemaining || '';
-    $('#finWithoutBankNotes').value = fin.withoutBankNotes || '';
-    const wbFields = $('#withoutBankFields');
-    if (wbFields) wbFields.style.display = $('#finWithoutBank').checked ? 'grid' : 'none';
+    renderFinancingEditor(car ? car.financing : null);
     tempGallery = Array.isArray(car?.gallery) ? [...car.gallery] : [];
     $('#formError').textContent = '';
     updateUploadUI(car ? car.image : '');
@@ -657,15 +825,6 @@ function initModal() {
         $('#galleryImageFiles').value = '';
     });
 
-    // Financing: toggle Without Bank detail fields
-    const finWithoutBank = $('#finWithoutBank');
-    if (finWithoutBank) {
-        finWithoutBank.addEventListener('change', () => {
-            const wb = $('#withoutBankFields');
-            if (wb) wb.style.display = finWithoutBank.checked ? 'grid' : 'none';
-        });
-    }
-
     $('#carForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         $('#formError').textContent = '';
@@ -699,17 +858,7 @@ function initModal() {
             featured: $('#carFeatured').checked,
             image: $('#carImage').value || tempGallery[0] || '',
             gallery: tempGallery,
-            financing: {
-                cash: $('#finCash').checked,
-                tungaTaxi: $('#finTungaTaxi').checked,
-                tungaIyawe: $('#finTungaIyawe').checked,
-                withoutBank: $('#finWithoutBank').checked,
-                withoutBankUpfront: $('#finWithoutBankUpfront').value !== '' ? Number($('#finWithoutBankUpfront').value) : null,
-                withoutBankPeriodMonths: $('#finWithoutBankPeriodMonths').value !== '' ? Number($('#finWithoutBankPeriodMonths').value) : null,
-                withoutBankMonthlyPayment: $('#finWithoutBankMonthlyPayment').value !== '' ? Number($('#finWithoutBankMonthlyPayment').value) : null,
-                withoutBankRemaining: $('#finWithoutBankRemaining').value !== '' ? Number($('#finWithoutBankRemaining').value) : null,
-                withoutBankNotes: $('#finWithoutBankNotes').value.trim()
-            }
+            financing: { methods: collectFinancing() },
         };
 
         if (!payload.name || !payload.category || !payload.price || !payload.year || !payload.location) {
