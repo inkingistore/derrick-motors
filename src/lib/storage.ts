@@ -87,11 +87,11 @@ export async function storeUpload(
   const name = `${purpose}-${Date.now()}-${Math.round(Math.random() * 1e9)}${ext || '.jpg'}`;
 
   if (storageConfigured()) {
-    try {
-      return await remote().upload(name, file.buffer, file.mimetype || 'image/jpeg');
-    } catch (err) {
-      console.error('[storage] remote upload failed, falling back to local:', (err as Error).message);
-    }
+    // Durable storage is the source of truth in production. If it fails we must
+    // NOT quietly fall back to the ephemeral serverless /tmp: that would hand
+    // back a URL that 404s on the next cold start. Surfacing the error lets the
+    // admin see (and fix) a missing bucket or bad credential immediately.
+    return remote().upload(name, file.buffer, file.mimetype || 'image/jpeg');
   }
 
   const dir = purpose === 'hero' ? HERO_UPLOAD_DIR : UPLOAD_DIR;
