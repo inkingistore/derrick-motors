@@ -3,13 +3,15 @@
 // Strategy:
 //   - Navigations and same-origin API/admin requests: network only (never
 //     cached), so a deploy or a newly added car shows up on the next load.
-//   - Static assets: cache-first with a background refresh.
+//   - Static assets: network-first, falling back to the cache when offline.
+//     This makes a deploy's new JS/CSS show up on the very next load instead of
+//     one load later. The cache still backs the offline/PWA experience.
 //
 // The cache list must only contain files that actually exist. `cache.addAll`
 // rejects the whole install if any URL 404s, which is what previously left the
 // site serving a stale, long-lived cache.
 
-const CACHE_NAME = 'derrick-motors-v2';
+const CACHE_NAME = 'derrick-motors-v3';
 const PRECACHE = [
   '/',
   '/index.html',
@@ -66,19 +68,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static assets, refreshed in the background.
+  // Network-first for static assets, with a cache fallback for offline.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const network = fetch(request)
-        .then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
+    fetch(request)
+      .then((response) => {
+        if (response && response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+        }
+        return response;
+      })
+      .catch(() => caches.match(request))
   );
 });
