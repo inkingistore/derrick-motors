@@ -444,6 +444,12 @@
     document.querySelectorAll('.section-head, .plan, .feature, .promise, .calc-box, .contact-info, .contact-form')
         .forEach((el) => { el.classList.add('reveal'); observeReveal(el); });
 
+    // Refresh the inventory when the tab becomes visible again so a car added
+    // in the admin panel shows up without a manual hard refresh.
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') loadCars();
+    });
+
     // Init
     loadCars();
 })();

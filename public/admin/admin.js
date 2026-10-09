@@ -474,6 +474,20 @@ async function deleteCar(id) {
 /* ===== Modal ===== */
 let tempGallery = [];
 
+// Track in-flight photo uploads so the form can't be saved before the main
+// photo has finished uploading (which left listings with no main image).
+let uploadsInFlight = 0;
+function beginUpload() {
+    uploadsInFlight += 1;
+    const btn = $('#saveCarBtn');
+    if (btn) btn.disabled = true;
+}
+function endUpload() {
+    uploadsInFlight = Math.max(0, uploadsInFlight - 1);
+    const btn = $('#saveCarBtn');
+    if (btn && uploadsInFlight === 0) btn.disabled = false;
+}
+
 /** Filled in automatically for new cars so the listing always starts with a sentence. */
 const DEFAULT_DESCRIPTION = 'This car is available now at DERRICK Motors in Kigali — contact us for a test drive and more details.';
 
@@ -580,11 +594,14 @@ async function uploadGalleryFiles(files) {
         const formData = new FormData();
         formData.append('image', file);
         formData.append('resize', String(GALLERY_IMAGE_WIDTH));
+        beginUpload();
         try {
             const data = await api('/api/admin/upload', { method: 'POST', body: formData });
             tempGallery.push(data.path);
         } catch (err) {
             showToast('Upload failed: ' + err.message, 'error');
+        } finally {
+            endUpload();
         }
     }
     renderGalleryThumbs();
@@ -614,12 +631,15 @@ function initModal() {
         // Upload immediately
         const formData = new FormData();
         formData.append('image', file);
+        beginUpload();
         try {
             const data = await api('/api/admin/upload', { method: 'POST', body: formData });
             $('#carImage').value = data.path;
         } catch (err) {
             showToast('Upload failed: ' + err.message, 'error');
             updateUploadUI($('#carImage').value);
+        } finally {
+            endUpload();
         }
     });
 
@@ -650,6 +670,11 @@ function initModal() {
         e.preventDefault();
         $('#formError').textContent = '';
 
+        if (uploadsInFlight > 0) {
+            $('#formError').textContent = 'Please wait for the photo upload to finish…';
+            return;
+        }
+
         const id = $('#carId').value;
         const payload = {
             name: $('#carName').value.trim(),
@@ -672,7 +697,7 @@ function initModal() {
             notes: $('#carNotes').value.trim(),
             keywords: $('#carKeywords').value.trim(),
             featured: $('#carFeatured').checked,
-            image: $('#carImage').value,
+            image: $('#carImage').value || tempGallery[0] || '',
             gallery: tempGallery,
             financing: {
                 cash: $('#finCash').checked,

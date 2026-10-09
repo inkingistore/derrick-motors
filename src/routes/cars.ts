@@ -111,7 +111,7 @@ carsRouter.post('/', requireAdmin, async (req, res) => {
     range: optStr(body.range),
     battery: optStr(body.battery),
     badge: optStr(body.badge),
-    image: optStr(body.image),
+    image: optStr(body.image) || galleryArr[0] || '',
     gallery: galleryArr,
     ...(status ? { status } : {}),
     ...(body.featured !== undefined ? { featured: optBool(body.featured) } : {}),
@@ -190,6 +190,13 @@ carsRouter.put('/:id', requireAdmin, async (req, res) => {
     updated.gallery = body.gallery.filter((p: unknown) => typeof p === 'string');
     const newSet = new Set(updated.gallery);
     await removeStoredImages(oldGallery.filter((p) => isOwnedImage(p) && !newSet.has(p)));
+  }
+
+  // A listing should always have a main photo: fall back to the first gallery
+  // image when none is set (for example, when a photo upload had not finished
+  // before the car was saved).
+  if (!updated.image && Array.isArray(updated.gallery) && updated.gallery.length) {
+    updated.image = updated.gallery[0];
   }
 
   const saved = await db.cars.update(id, updated);
