@@ -22,10 +22,10 @@ exports.DATA_DIR = process.env.DATA_DIR
 /** Uploaded photos are configurable so they can live on the same volume. */
 exports.UPLOAD_DIR = process.env.UPLOAD_DIR
     ? path_1.default.resolve(process.env.UPLOAD_DIR)
-    : path_1.default.join(exports.PUBLIC_DIR, 'images', 'cars');
+    : (isServerless ? path_1.default.join('/tmp', 'derrick-motors', 'uploads-cars') : path_1.default.join(exports.PUBLIC_DIR, 'images', 'cars'));
 exports.HERO_UPLOAD_DIR = process.env.HERO_UPLOAD_DIR
     ? path_1.default.resolve(process.env.HERO_UPLOAD_DIR)
-    : path_1.default.join(exports.PUBLIC_DIR, 'images', 'hero');
+    : (isServerless ? path_1.default.join('/tmp', 'derrick-motors', 'uploads-hero') : path_1.default.join(exports.PUBLIC_DIR, 'images', 'hero'));
 exports.SESSION_DIR = process.env.SESSION_DIR
     ? path_1.default.resolve(process.env.SESSION_DIR)
     : path_1.default.join(exports.DATA_DIR, 'sessions');

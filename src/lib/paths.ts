@@ -19,11 +19,11 @@ export let DATA_DIR = process.env.DATA_DIR
 /** Uploaded photos are configurable so they can live on the same volume. */
 export let UPLOAD_DIR = process.env.UPLOAD_DIR
   ? path.resolve(process.env.UPLOAD_DIR)
-  : path.join(PUBLIC_DIR, 'images', 'cars');
+  : (isServerless ? path.join('/tmp', 'derrick-motors', 'uploads-cars') : path.join(PUBLIC_DIR, 'images', 'cars'));
 
 export let HERO_UPLOAD_DIR = process.env.HERO_UPLOAD_DIR
   ? path.resolve(process.env.HERO_UPLOAD_DIR)
-  : path.join(PUBLIC_DIR, 'images', 'hero');
+  : (isServerless ? path.join('/tmp', 'derrick-motors', 'uploads-hero') : path.join(PUBLIC_DIR, 'images', 'hero'));
 
 export let SESSION_DIR = process.env.SESSION_DIR
   ? path.resolve(process.env.SESSION_DIR)
