@@ -227,6 +227,7 @@
                             '<li><a href="/#inventory">Imodoka zihari</a></li>' +
                             '<li><a href="/charging">EV Charging</a></li>' +
                             '<li><a href="/contact">Test Drive</a></li>' +
+                            '<li><a href="/contact">Tuvugishe</a></li>' +
                         '</ul>' +
                     '</div>' +
                     '<div>' +
