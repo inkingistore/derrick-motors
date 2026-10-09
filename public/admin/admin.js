@@ -501,6 +501,21 @@ function openModal(car = null) {
     $('#carNotes').value = car ? (car.notes || '') : '';
     $('#carKeywords').value = car ? (car.keywords || '') : '';
     $('#carFeatured').checked = !!(car && car.featured);
+    // Financing
+    const fin = car?.financing || {};
+    $('#finCash').checked = !!(car ? (fin.cash !== false) : true); // default cash true
+    if (!car) $('#finCash').checked = true;
+    else $('#finCash').checked = fin.cash !== false;
+    $('#finTungaTaxi').checked = !!fin.tungaTaxi;
+    $('#finTungaIyawe').checked = !!fin.tungaIyawe;
+    $('#finWithoutBank').checked = !!fin.withoutBank;
+    $('#finWithoutBankUpfront').value = fin.withoutBankUpfront || '';
+    $('#finWithoutBankPeriodMonths').value = fin.withoutBankPeriodMonths || '';
+    $('#finWithoutBankMonthlyPayment').value = fin.withoutBankMonthlyPayment || '';
+    $('#finWithoutBankRemaining').value = fin.withoutBankRemaining || '';
+    $('#finWithoutBankNotes').value = fin.withoutBankNotes || '';
+    const wbFields = $('#withoutBankFields');
+    if (wbFields) wbFields.style.display = $('#finWithoutBank').checked ? 'grid' : 'none';
     tempGallery = Array.isArray(car?.gallery) ? [...car.gallery] : [];
     $('#formError').textContent = '';
     updateUploadUI(car ? car.image : '');
@@ -622,6 +637,15 @@ function initModal() {
         $('#galleryImageFiles').value = '';
     });
 
+    // Financing: toggle Without Bank detail fields
+    const finWithoutBank = $('#finWithoutBank');
+    if (finWithoutBank) {
+        finWithoutBank.addEventListener('change', () => {
+            const wb = $('#withoutBankFields');
+            if (wb) wb.style.display = finWithoutBank.checked ? 'grid' : 'none';
+        });
+    }
+
     $('#carForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         $('#formError').textContent = '';
@@ -649,7 +673,18 @@ function initModal() {
             keywords: $('#carKeywords').value.trim(),
             featured: $('#carFeatured').checked,
             image: $('#carImage').value,
-            gallery: tempGallery
+            gallery: tempGallery,
+            financing: {
+                cash: $('#finCash').checked,
+                tungaTaxi: $('#finTungaTaxi').checked,
+                tungaIyawe: $('#finTungaIyawe').checked,
+                withoutBank: $('#finWithoutBank').checked,
+                withoutBankUpfront: $('#finWithoutBankUpfront').value !== '' ? Number($('#finWithoutBankUpfront').value) : null,
+                withoutBankPeriodMonths: $('#finWithoutBankPeriodMonths').value !== '' ? Number($('#finWithoutBankPeriodMonths').value) : null,
+                withoutBankMonthlyPayment: $('#finWithoutBankMonthlyPayment').value !== '' ? Number($('#finWithoutBankMonthlyPayment').value) : null,
+                withoutBankRemaining: $('#finWithoutBankRemaining').value !== '' ? Number($('#finWithoutBankRemaining').value) : null,
+                withoutBankNotes: $('#finWithoutBankNotes').value.trim()
+            }
         };
 
         if (!payload.name || !payload.category || !payload.price || !payload.year || !payload.location) {

@@ -75,6 +75,32 @@ carsRouter.post('/', requireAdmin, async (req, res) => {
     ? body.gallery.filter((p: unknown) => typeof p === 'string' && p.trim())
     : [];
 
+  // Parse financing
+  let financing = undefined;
+  if (body.financing && typeof body.financing === 'object') {
+    const f: any = body.financing;
+    const fFin: any = {
+      cash: f.cash === true || f.cash === 'true' || f.cash === 1 || f.cash === '1',
+      tungaTaxi: f.tungaTaxi === true || f.tungaTaxi === 'true' || f.tungaTaxi === 1 || f.tungaTaxi === '1',
+      tungaIyawe: f.tungaIyawe === true || f.tungaIyawe === 'true' || f.tungaIyawe === 1 || f.tungaIyawe === '1',
+      withoutBank: f.withoutBank === true || f.withoutBank === 'true' || f.withoutBank === 1 || f.withoutBank === '1',
+    };
+    if (fFin.withoutBank) {
+      fFin.withoutBankUpfront = (f.withoutBankUpfront !== undefined && f.withoutBankUpfront !== null && f.withoutBankUpfront !== '') ? Number(f.withoutBankUpfront) : null;
+      fFin.withoutBankPeriodMonths = (f.withoutBankPeriodMonths !== undefined && f.withoutBankPeriodMonths !== null && f.withoutBankPeriodMonths !== '') ? Number(f.withoutBankPeriodMonths) : null;
+      fFin.withoutBankMonthlyPayment = (f.withoutBankMonthlyPayment !== undefined && f.withoutBankMonthlyPayment !== null && f.withoutBankMonthlyPayment !== '') ? Number(f.withoutBankMonthlyPayment) : null;
+      fFin.withoutBankRemaining = (f.withoutBankRemaining !== undefined && f.withoutBankRemaining !== null && f.withoutBankRemaining !== '') ? Number(f.withoutBankRemaining) : null;
+      if (f.withoutBankNotes) fFin.withoutBankNotes = String(f.withoutBankNotes).trim();
+      if (fFin.withoutBankUpfront !== null && fFin.withoutBankUpfront < 0) {
+        return res.status(400).json({ error: 'Invalid Without Bank upfront amount' });
+      }
+      if (fFin.withoutBankPeriodMonths !== null && fFin.withoutBankPeriodMonths < 0) {
+        return res.status(400).json({ error: 'Invalid Without Bank period' });
+      }
+    }
+    financing = fFin;
+  }
+
   const car = {
     id: await db.cars.nextId(),
     name: String(name).trim(),
@@ -90,6 +116,7 @@ carsRouter.post('/', requireAdmin, async (req, res) => {
     ...(status ? { status } : {}),
     ...(body.featured !== undefined ? { featured: optBool(body.featured) } : {}),
     ...textFields(body),
+    ...(financing ? { financing } : {}),
   };
 
   await db.cars.insert(car);
@@ -128,6 +155,34 @@ carsRouter.put('/:id', requireAdmin, async (req, res) => {
 
   for (const [key, value] of Object.entries(textFields(body))) {
     updated[key as (typeof TEXT_FIELDS)[number]] = value;
+  }
+
+  if (body.financing !== undefined) {
+    if (body.financing && typeof body.financing === 'object') {
+      const f: any = body.financing;
+      const financing: any = {
+        cash: f.cash === true || f.cash === 'true' || f.cash === 1 || f.cash === '1',
+        tungaTaxi: f.tungaTaxi === true || f.tungaTaxi === 'true' || f.tungaTaxi === 1 || f.tungaTaxi === '1',
+        tungaIyawe: f.tungaIyawe === true || f.tungaIyawe === 'true' || f.tungaIyawe === 1 || f.tungaIyawe === '1',
+        withoutBank: f.withoutBank === true || f.withoutBank === 'true' || f.withoutBank === 1 || f.withoutBank === '1',
+      };
+      if (financing.withoutBank) {
+        financing.withoutBankUpfront = (f.withoutBankUpfront !== undefined && f.withoutBankUpfront !== null && f.withoutBankUpfront !== '') ? Number(f.withoutBankUpfront) : null;
+        financing.withoutBankPeriodMonths = (f.withoutBankPeriodMonths !== undefined && f.withoutBankPeriodMonths !== null && f.withoutBankPeriodMonths !== '') ? Number(f.withoutBankPeriodMonths) : null;
+        financing.withoutBankMonthlyPayment = (f.withoutBankMonthlyPayment !== undefined && f.withoutBankMonthlyPayment !== null && f.withoutBankMonthlyPayment !== '') ? Number(f.withoutBankMonthlyPayment) : null;
+        financing.withoutBankRemaining = (f.withoutBankRemaining !== undefined && f.withoutBankRemaining !== null && f.withoutBankRemaining !== '') ? Number(f.withoutBankRemaining) : null;
+        if (f.withoutBankNotes) financing.withoutBankNotes = String(f.withoutBankNotes).trim();
+        if (financing.withoutBankUpfront !== null && financing.withoutBankUpfront < 0) {
+          return res.status(400).json({ error: 'Invalid Without Bank upfront amount' });
+        }
+        if (financing.withoutBankPeriodMonths !== null && financing.withoutBankPeriodMonths < 0) {
+          return res.status(400).json({ error: 'Invalid Without Bank period' });
+        }
+      }
+      updated.financing = financing;
+    } else {
+      updated.financing = undefined;
+    }
   }
 
   if (Array.isArray(body.gallery)) {

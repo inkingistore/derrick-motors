@@ -237,6 +237,50 @@
     if (calcCar) calcCar.addEventListener('change', updateCalc);
     if (calcMonths) calcMonths.addEventListener('input', updateCalc);
 
+    // ===== Financing options =====
+    function renderFinancing(c) {
+        const el = document.getElementById('modalFinancing');
+        if (!el) return;
+        const fin = c.financing || {};
+        const price = Number(c.price) || 0;
+        const options = [];
+        if (fin.cash !== false) {
+            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Cash</strong></div>
+                <div class="fin-option-body">Full price: <strong>${fmtPrice(price)} RWF</strong></div></div>`);
+        }
+        if (fin.tungaTaxi) {
+            const deposit = Math.round(price * 0.10);
+            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Tunga Taxi</strong></div>
+                <div class="fin-option-body">Tanga <strong>${fmtPrice(deposit)} RWF</strong> mbere (10%). Asigaye: ${fmtPrice(price - deposit)} RWF.</div></div>`);
+        }
+        if (fin.tungaIyawe) {
+            const deposit = Math.round(price * 0.20);
+            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Tunga Iyawe</strong></div>
+                <div class="fin-option-body">Tanga <strong>${fmtPrice(deposit)} RWF</strong> mbere (20%). Asigaye: ${fmtPrice(price - deposit)} RWF.</div></div>`);
+        }
+        if (fin.withoutBank) {
+            const upfront = fin.withoutBankUpfront != null ? Number(fin.withoutBankUpfront) : null;
+            const remaining = fin.withoutBankRemaining != null
+                ? Number(fin.withoutBankRemaining)
+                : (upfront != null ? price - upfront : null);
+            let body = '';
+            if (upfront != null) body += `Tanga <strong>${fmtPrice(upfront)} RWF</strong> mbere.`;
+            if (remaining != null) body += ` Asigaye: ${fmtPrice(remaining)} RWF.`;
+            if (fin.withoutBankMonthlyPayment != null) body += ` Buri kwezi: ${fmtPrice(fin.withoutBankMonthlyPayment)} RWF.`;
+            if (fin.withoutBankPeriodMonths != null) body += ` Mu gihe cy'amezi ${fin.withoutBankPeriodMonths}.`;
+            if (fin.withoutBankNotes) body += ` ${escapeHtml(fin.withoutBankNotes)}`;
+            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Without Bank</strong></div>
+                <div class="fin-option-body">${body || 'Contact us for terms.'}</div></div>`);
+        }
+        // Ensure at least one option is shown; fall back to cash if none configured.
+        if (!options.length) {
+            options.push(`<div class="fin-option"><div class="fin-option-head"><strong>Cash</strong></div>
+                <div class="fin-option-body">Full price: <strong>${fmtPrice(price)} RWF</strong></div></div>`);
+        }
+        el.innerHTML = '<h4 class="car-financing-title">Uburyo wayiguramo</h4>' + options.join('');
+        el.style.display = '';
+    }
+
     // ===== Modal =====
     let modalIndex = 0;
     function openModal(c) {
@@ -266,12 +310,9 @@
         document.getElementById('modalPrice').innerHTML = fmtPrice(c.price) + ' RWF <small>· ' + catLabel(c.category) + '</small>';
         const mt = document.getElementById('modalTrust');
         if (mt) {
-            const price = Number(c.price) || 0;
-            const down = Math.round((price * DOWN_PCT) / 100);
-            mt.innerHTML = '<span><i class="fas fa-receipt"></i> Price includes taxes</span>' +
-                '<span><i class="fas fa-circle-check"></i> Ideni available · ' + fmtPrice(down) + ' RWF down</span>' +
-                '<span><i class="fas fa-lock"></i> No hidden fees</span>';
+            mt.innerHTML = '<span><i class="fas fa-lock"></i> No hidden fees</span>';
         }
+        renderFinancing(c);
         document.getElementById('modalNotes').textContent = c.notes || '';
 
         thumbs.innerHTML = '';

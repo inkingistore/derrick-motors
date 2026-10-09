@@ -1,3 +1,16 @@
+export interface CarFinancing {
+  cash?: boolean;
+  tungaTaxi?: boolean;
+  tungaIyawe?: boolean;
+  withoutBank?: boolean;
+  // Without Bank specific configuration
+  withoutBankUpfront?: number | null; // upfront amount in RWF
+  withoutBankPeriodMonths?: number | null;
+  withoutBankMonthlyPayment?: number | null;
+  withoutBankRemaining?: number | null;
+  withoutBankNotes?: string;
+}
+
 export interface Car {
   id: number;
   name: string;
@@ -25,6 +38,7 @@ export interface Car {
   keywords?: string;
   source_url?: string;
   tempId?: string;
+  financing?: CarFinancing;
 }
 
 export interface Lead {

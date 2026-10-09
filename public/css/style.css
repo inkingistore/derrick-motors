@@ -708,3 +708,11 @@ section[id] { scroll-margin-top: 84px; }
   .reveal { opacity: 1; transform: none; }
 }
 \n@media (max-width: 480px){.hero{min-height:70vh;}.hero-actions{flex-direction:column;}.car-card-img img{height:190px;}.car-modal-media img{min-height:220px;}.container,.header-inner,.trust-ribbon-inner,.footer-grid,.hero-inner{padding-left:14px;padding-right:14px;}}\n
+/* ---- Vehicle financing ---- */
+.car-financing{margin:18px 0;border:1px solid var(--line);border-radius:14px;padding:16px;background:rgba(255,255,255,.02);}
+.car-financing-title{font-family:var(--font-display);font-size:15px;font-weight:800;letter-spacing:.02em;margin:0 0 12px;text-transform:uppercase;}
+.fin-option{padding:11px 0;border-top:1px solid var(--line);}
+.fin-option:first-of-type{border-top:none;padding-top:0;}
+.fin-option-head strong{font-size:14px;}
+.fin-option-body{margin-top:3px;font-size:13.5px;color:var(--muted);line-height:1.5;}
+.fin-option-body strong{color:var(--text);}

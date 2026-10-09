@@ -140,6 +140,48 @@ describe('leads API', () => {
   });
 });
 
+describe('per-vehicle financing (admin)', () => {
+  it('stores and returns financing options for a car', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/admin/login').send({ password: process.env.ADMIN_PASSWORD || 'testpass' });
+
+    const created = await agent.post('/api/cars').send({
+      name: 'Financing Test Car',
+      category: 'suv',
+      price: 57000000,
+      year: 2024,
+      location: 'Kigali',
+      financing: {
+        cash: true,
+        tungaTaxi: true,
+        tungaIyawe: false,
+        withoutBank: true,
+        withoutBankUpfront: 5700000,
+        withoutBankPeriodMonths: 12,
+      },
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.car.id;
+    expect(created.body.car.financing.tungaTaxi).toBe(true);
+    expect(created.body.car.financing.tungaIyawe).toBe(false);
+    expect(created.body.car.financing.withoutBankUpfront).toBe(5700000);
+
+    const updated = await agent.put(`/api/cars/${id}`).send({
+      financing: { cash: true, tungaTaxi: false, tungaIyawe: true, withoutBank: false },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.car.financing.tungaTaxi).toBe(false);
+    expect(updated.body.car.financing.tungaIyawe).toBe(true);
+
+    const rejected = await agent.put(`/api/cars/${id}`).send({
+      financing: { withoutBank: true, withoutBankUpfront: -5 },
+    });
+    expect(rejected.status).toBe(400);
+
+    await agent.delete(`/api/cars/${id}`);
+  });
+});
+
 describe('settings API', () => {
   it('public visitor settings are readable', async () => {
     const res = await request(app).get('/api/settings');
