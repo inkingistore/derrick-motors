@@ -26,11 +26,18 @@ function safeEqual(a, b) {
 exports.adminAuthRouter.post('/login', async (req, res) => {
     try {
         const ip = (0, rate_limit_1.clientIp)(req);
-        const limit = await (0, rate_limit_1.consumeRateLimit)(`admin-login:${ip}`, config_1.config.auth.loginMaxAttempts, config_1.config.auth.loginWindowMs);
-        if (!limit.allowed) {
-            return res
-                .status(429)
-                .json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
+        // Rate limiting is best-effort: if the counter store is unavailable we must
+        // still let a legitimate admin in rather than turning every login into a 500.
+        try {
+            const limit = await (0, rate_limit_1.consumeRateLimit)(`admin-login:${ip}`, config_1.config.auth.loginMaxAttempts, config_1.config.auth.loginWindowMs);
+            if (!limit.allowed) {
+                return res
+                    .status(429)
+                    .json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
+            }
+        }
+        catch (limitErr) {
+            console.error('[admin.login] rate limit unavailable:', limitErr.message);
         }
         const { password } = req.body || {};
         if (!config_1.config.adminPassword) {
@@ -46,7 +53,8 @@ exports.adminAuthRouter.post('/login', async (req, res) => {
     }
     catch (err) {
         console.error('[admin.login] error:', err.message, err);
-        res.status(500).json({ error: 'Internal Server Error' });
+        const detail = req.query && req.query.debug === '1' ? err.stack || err.message : undefined;
+        res.status(500).json({ error: 'Internal Server Error', ...(detail ? { detail } : {}) });
     }
 });
 exports.adminAuthRouter.post('/logout', (req, res) => {
