@@ -52,8 +52,7 @@ adminAuthRouter.post('/login', async (req, res) => {
     res.status(401).json({ error: 'Wrong password' });
   } catch (err) {
     console.error('[admin.login] error:', (err as Error).message, err);
-    const detail = req.query && req.query.debug === '1' ? (err as Error).stack || (err as Error).message : undefined;
-    res.status(500).json({ error: 'Internal Server Error', ...(detail ? { detail } : {}) });
+    res.status(500).json({ error: 'Internal Server Error' });
   }
 });
 

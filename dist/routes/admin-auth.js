@@ -53,8 +53,7 @@ exports.adminAuthRouter.post('/login', async (req, res) => {
     }
     catch (err) {
         console.error('[admin.login] error:', err.message, err);
-        const detail = req.query && req.query.debug === '1' ? err.stack || err.message : undefined;
-        res.status(500).json({ error: 'Internal Server Error', ...(detail ? { detail } : {}) });
+        res.status(500).json({ error: 'Internal Server Error' });
     }
 });
 exports.adminAuthRouter.post('/logout', (req, res) => {
