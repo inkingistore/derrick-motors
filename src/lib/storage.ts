@@ -87,13 +87,32 @@ export async function storeUpload(
   const name = `${purpose}-${Date.now()}-${Math.round(Math.random() * 1e9)}${ext || '.jpg'}`;
 
   if (storageConfigured()) {
-    return remote().upload(name, file.buffer, file.mimetype || 'image/jpeg');
+    try {
+      return await remote().upload(name, file.buffer, file.mimetype || 'image/jpeg');
+    } catch (err) {
+      console.error('[storage] remote upload failed, falling back to local:', (err as Error).message);
+    }
   }
 
   const dir = purpose === 'hero' ? HERO_UPLOAD_DIR : UPLOAD_DIR;
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, name), file.buffer);
-  return `/images/${purpose === 'hero' ? 'hero' : 'cars'}/${name}`;
+  try {
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, name), file.buffer);
+    return `/images/${purpose === 'hero' ? 'hero' : 'cars'}/${name}`;
+  } catch (err) {
+    console.error('[storage] local write failed:', (err as Error).message);
+    // Fallback to /tmp
+    const tmpDir = '/tmp/derrick-motors';
+    try {
+      if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+      const subdir = purpose === 'hero' ? path.join(tmpDir, 'uploads-hero') : path.join(tmpDir, 'uploads-cars');
+      if (!fs.existsSync(subdir)) fs.mkdirSync(subdir, { recursive: true });
+      fs.writeFileSync(path.join(subdir, name), file.buffer);
+      return `/images/${purpose === 'hero' ? 'hero' : 'cars'}/${name}`;
+    } catch (e2) {
+      throw new Error(`Failed to store image: ${(e2 as Error).message}`);
+    }
+  }
 }
 
 /** Deletes one image wherever it lives; never throws on a missing file. */
