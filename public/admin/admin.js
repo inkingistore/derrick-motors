@@ -476,19 +476,42 @@ async function deleteCar(id) {
 
 /* ===== Modal ===== */
 let tempGallery = [];
+// Gallery files still uploading (labels only) — rendered as spinner placeholders
+// so the user immediately sees each photo being added instead of waiting.
+let pendingGallery = [];
 
-// Track in-flight photo uploads so the form can't be saved before the main
-// photo has finished uploading (which left listings with no main image).
+// Track in-flight photo uploads so the form can't be saved before every photo
+// has finished uploading (which left listings with no main image). The UI
+// reflects the state too: main-photo box shows "Uploading…" and the Save button
+// is relabelled, so on a phone it is obvious why the button is waiting.
 let uploadsInFlight = 0;
+
+function setPhotoUploading(uploading) {
+    const status = $('#uploadStatus');
+    if (status) status.style.display = uploading ? 'flex' : 'none';
+}
+
+function setSaveButtonState() {
+    const btn = $('#saveCarBtn');
+    if (!btn) return;
+    if (uploadsInFlight > 0) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>Uploading photo…</span><i class="fas fa-spinner fa-spin"></i>';
+    } else {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Save Car</span><i class="fas fa-check"></i>';
+    }
+}
+
 function beginUpload() {
     uploadsInFlight += 1;
-    const btn = $('#saveCarBtn');
-    if (btn) btn.disabled = true;
+    setPhotoUploading(true);
+    setSaveButtonState();
 }
 function endUpload() {
     uploadsInFlight = Math.max(0, uploadsInFlight - 1);
-    const btn = $('#saveCarBtn');
-    if (btn && uploadsInFlight === 0) btn.disabled = false;
+    if (uploadsInFlight === 0) setPhotoUploading(false);
+    setSaveButtonState();
 }
 
 /** Filled in automatically for new cars so the listing always starts with a sentence. */
@@ -675,6 +698,36 @@ function collectFinancing() {
     return methods;
 }
 
+/**
+ * Sets the powertrain <select>. Any value that exists as an option is picked;
+ * a legacy value (e.g. "petrol") is preserved as an extra "(existing)" option
+ * so editing an old listing never clears it; an empty value selects the first
+ * (EV) option so the required field is always valid.
+ */
+function setFuelSelect(value) {
+    var fuelSel = $('#carFuel');
+    if (!fuelSel || !fuelSel.options.length) return;
+    // Drop any option a previous edit added for a legacy value, so repeatedly
+    // editing an old listing never stacks duplicate choices.
+    fuelSel.querySelectorAll('option[data-legacy="1"]').forEach(function (o) { o.remove(); });
+    var val = String(value || '').trim().toLowerCase();
+    if (val) {
+        var match = Array.prototype.find.call(fuelSel.options, function (o) { return String(o.value).toLowerCase() === val; });
+        if (match) {
+            fuelSel.value = match.value;
+            return;
+        }
+        var legacyFuel = document.createElement('option');
+        legacyFuel.value = value;
+        legacyFuel.textContent = value + ' (existing)';
+        legacyFuel.dataset.legacy = '1';
+        fuelSel.appendChild(legacyFuel);
+        legacyFuel.selected = true;
+        return;
+    }
+    fuelSel.selectedIndex = 0;
+}
+
 function openModal(car = null) {
     $('#modalTitle').textContent = car ? 'Edit Car' : 'Add Car';
     $('#carId').value = car ? car.id : '';
@@ -692,16 +745,10 @@ function openModal(car = null) {
     $('#carTransmission').value = car ? (car.transmission || '') : '';
     // The fuel <select> now offers only EV options; preserve any legacy value
     // (e.g. a petrol listing) so editing an old record never silently clears it.
-    var fuelSel = $('#carFuel');
-    var fuelVal = car ? (car.fuel || '') : '';
-    fuelSel.value = fuelVal;
-    if (fuelVal && fuelSel.value !== fuelVal) {
-        var legacyFuel = document.createElement('option');
-        legacyFuel.value = fuelVal;
-        legacyFuel.textContent = fuelVal + ' (existing)';
-        fuelSel.appendChild(legacyFuel);
-        fuelSel.value = fuelVal;
-    }
+    // New cars default to the first option: with no selection the required
+    // <select> is invalid, so the browser silently blocks the form submit on
+    // mobile and "Save Car" appears to do nothing.
+    setFuelSelect(car ? (car.fuel || '') : '');
     $('#carMileage').value = car ? (car.mileage || '') : '';
     $('#carColor').value = car ? (car.color || '') : '';
     $('#carBrand').value = car ? (car.brand || '') : '';
@@ -722,6 +769,10 @@ function openModal(car = null) {
 }
 
 function closeModal() {
+    uploadsInFlight = 0;
+    pendingGallery = [];
+    setPhotoUploading(false);
+    setSaveButtonState();
     $('#carModal').style.display = 'none';
     $('#carForm').reset();
     $('#carImageFile').value = '';
@@ -745,16 +796,23 @@ function updateUploadUI(image) {
 function renderGalleryThumbs() {
     const wrap = $('#galleryThumbs');
     if (!wrap) return;
-    if (!tempGallery.length) {
+    if (!tempGallery.length && !pendingGallery.length) {
         wrap.innerHTML = '';
         return;
     }
-    wrap.innerHTML = tempGallery.map((src, i) => `
+    const done = tempGallery.map((src, i) => `
         <div class="gallery-thumb">
             <img src="${escapeHtml(src)}" alt="Gallery photo ${i + 1}" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Crect width=%2296%22 height=%2296%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2212%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENo image%3C/text%3E%3C/svg%3E'">
             <button type="button" class="gallery-remove" data-index="${i}" aria-label="Remove photo"><i class="fas fa-times"></i></button>
         </div>
     `).join('');
+    const pending = pendingGallery.map((name) => `
+        <div class="gallery-thumb gallery-thumb-pending" title="${escapeHtml(name)}">
+            <span class="gallery-upload-spin"><i class="fas fa-spinner fa-spin"></i></span>
+            <span class="gallery-upload-name">${escapeHtml(name)}</span>
+        </div>
+    `).join('');
+    wrap.innerHTML = done + pending;
 
     wrap.querySelectorAll('.gallery-remove').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -773,6 +831,10 @@ async function uploadGalleryFiles(files) {
             showToast('One or more files are over 5MB — skipped.', 'error');
             continue;
         }
+        const label = file.name || 'Photo';
+        pendingGallery.push(label);
+        renderGalleryThumbs();
+
         const formData = new FormData();
         formData.append('image', file);
         formData.append('resize', String(GALLERY_IMAGE_WIDTH));
@@ -783,6 +845,7 @@ async function uploadGalleryFiles(files) {
         } catch (err) {
             showToast('Upload failed: ' + err.message, 'error');
         } finally {
+            pendingGallery.shift(); // uploads run sequentially, so FIFO is correct
             endUpload();
         }
     }
@@ -844,7 +907,7 @@ function initModal() {
         $('#formError').textContent = '';
 
         if (uploadsInFlight > 0) {
-            $('#formError').textContent = 'Please wait for the photo upload to finish…';
+            $('#formError').textContent = `Photos are still uploading (${uploadsInFlight} left) — they appear automatically. Wait a moment, then tap Save Car again.`;
             return;
         }
 

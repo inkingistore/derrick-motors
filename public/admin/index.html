@@ -409,7 +409,11 @@
                             <p>Click to upload a photo</p>
                             <span>JPG, PNG or WEBP - max 5MB</span>
                         </div>
-                    </div>
+                        <div class="upload-status" id="uploadStatus" style="display:none" role="status" aria-live="polite">
+                            <i class="fas fa-spinner fa-spin"></i>
+                            <span>Uploading…</span>
+                        </div>
+                        </div>
                     <span class="gallery-note">This is the main photo — kept at full quality, exactly as uploaded.</span>
                     <input type="hidden" id="carImage" value="">
                     <input type="hidden" id="carGallery" value="">

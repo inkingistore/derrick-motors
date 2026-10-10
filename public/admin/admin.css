@@ -890,6 +890,30 @@ input, select {
     display: block;
 }
 
+.gallery-thumb-pending {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: var(--bg);
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.25;
+    text-align: center;
+    padding: 8px;
+}
+.gallery-thumb-pending .gallery-upload-spin {
+    color: var(--color-primary-light);
+    font-size: 17px;
+}
+.gallery-thumb-pending .gallery-upload-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .gallery-remove {
     position: absolute;
     top: 4px;
@@ -913,11 +937,33 @@ input, select {
 
 /* ===== Upload box ===== */
 .upload-box {
+    position: relative;
     border: 1.5px dashed rgba(255, 90, 31, 0.45);
     border-radius: var(--radius-sm);
     overflow: hidden;
     cursor: pointer;
     transition: var(--transition);
+}
+
+.upload-status {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: rgba(8, 8, 10, 0.74);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    backdrop-filter: blur(2px);
+    pointer-events: none;
+}
+.upload-status i {
+    color: var(--color-primary-light);
+    font-size: 1.1rem;
 }
 
 .upload-box:hover {
