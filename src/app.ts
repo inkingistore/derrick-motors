@@ -160,6 +160,15 @@ export function createApp(): Express {
     });
   });
 
+  // Any other unmatched path is a broken link, not an API call: serve the
+  // branded 404 page instead of Express's bare default so a mistyped URL still
+  // looks like the site.
+  app.use((_req: Request, res: Response) => {
+    res.status(404);
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.sendFile(path.join(PUBLIC_DIR, '404.html'));
+  });
+
   // Error handling middleware
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {

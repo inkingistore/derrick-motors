@@ -9,6 +9,7 @@ const helmet_1 = __importDefault(require("helmet"));
 const compression_1 = __importDefault(require("compression"));
 const cors_1 = __importDefault(require("cors"));
 const morgan_1 = __importDefault(require("morgan"));
+const path_1 = __importDefault(require("path"));
 const config_1 = require("./config");
 const stateless_session_1 = require("./middleware/stateless-session");
 const paths_1 = require("./lib/paths");
@@ -133,6 +134,14 @@ function createApp() {
             error: 'Not Found',
             message: 'API endpoint does not exist',
         });
+    });
+    // Any other unmatched path is a broken link, not an API call: serve the
+    // branded 404 page instead of Express's bare default so a mistyped URL still
+    // looks like the site.
+    app.use((_req, res) => {
+        res.status(404);
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.sendFile(path_1.default.join(paths_1.PUBLIC_DIR, '404.html'));
     });
     // Error handling middleware
     // eslint-disable-next-line @typescript-eslint/no-unused-vars

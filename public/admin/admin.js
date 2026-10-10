@@ -1274,3 +1274,13 @@ document.addEventListener('DOMContentLoaded', () => {
     initCharging();
     checkAuth();
 });
+
+/* ===== Service worker (admin PWA) =====
+   Registered here rather than from an inline <script> in index.html so the
+   site's Content-Security-Policy (script-src 'self', no unsafe-inline) allows
+   it — an inline registration was being blocked and never ran. */
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+}
