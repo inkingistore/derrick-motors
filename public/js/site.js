@@ -41,6 +41,14 @@
         return CAT_LABELS[key] || String(cat || 'Imodoka').toUpperCase();
     }
 
+    // The dealership is electric-vehicle-only: a listing only belongs in the
+    // public inventory when it is a battery-electric vehicle. This keeps older
+    // or legacy records (e.g. petrol) editable in the admin while never showing
+    // them to customers as buyable inventory.
+    function isEligibleEV(c) {
+        return /electric/i.test(String((c && c.fuel) || ''));
+    }
+
     // Neutral placeholder for a missing/broken vehicle photo. Intentional:
     // never substitute an unrelated car image when a record has no art.
     var NO_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E';
@@ -299,6 +307,7 @@
         escapeHtml: escapeHtml,
         fmtPrice: fmtPrice,
         catLabel: catLabel,
+        isEligibleEV: isEligibleEV,
         primaryImage: primaryImage,
         NO_IMAGE: NO_IMAGE,
         showToast: showToast,

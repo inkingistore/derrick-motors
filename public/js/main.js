@@ -65,8 +65,8 @@
             .then(function (res) { return res.json(); })
             .then(function (data) {
                 var all = Array.isArray(data.cars) ? data.cars : [];
-                // Only published, still-available vehicles belong in the collection.
-                cars = all.filter(function (c) { return c.status !== 'sold'; });
+                // Only published, still-available EVs belong in the collection.
+                cars = all.filter(function (c) { return c.status !== 'sold' && DM.isEligibleEV(c); });
                 buildFilterOptions();
                 state.page = 0;
                 render();

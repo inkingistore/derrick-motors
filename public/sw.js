@@ -11,7 +11,7 @@
 // rejects the whole install if any URL 404s, which is what previously left the
 // site serving a stale, long-lived cache.
 
-const CACHE_NAME = 'derrick-motors-v4';
+const CACHE_NAME = 'derrick-motors-v5';
 const PRECACHE = [
   '/',
   '/index.html',

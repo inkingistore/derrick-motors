@@ -30,7 +30,7 @@
     fetch('/api/cars')
         .then(function (res) { return res.json(); })
         .then(function (data) {
-            var cars = (Array.isArray(data.cars) ? data.cars : []).filter(function (c) { return c.status !== 'sold'; });
+            var cars = (Array.isArray(data.cars) ? data.cars : []).filter(function (c) { return c.status !== 'sold' && DM.isEligibleEV(c); });
             carInterest.innerHTML = '<option value="">Hitamo imodoka</option>';
             cars.forEach(function (c) {
                 var o = document.createElement('option');

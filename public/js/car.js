@@ -18,7 +18,7 @@
 
     var SPEC_LABELS = {
         year: 'Umwaka',
-        fuel: 'Lisansi',
+        fuel: 'Ingufu',
         transmission: 'Transmission',
         mileage: 'Kilometrage',
         range: 'Range',
@@ -137,7 +137,8 @@
             var id = carId();
             var cars = Array.isArray(data.cars) ? data.cars : [];
             var car = cars.find(function (c) { return String(c.id) === String(id); });
-            if (!car) { showMissing(); return; }
+            // Non-electric records are not publicly buyable inventory.
+            if (!car || !DM.isEligibleEV(car)) { showMissing(); return; }
             render(car);
         })
         .catch(function (err) {
