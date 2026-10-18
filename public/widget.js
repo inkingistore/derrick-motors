@@ -32,7 +32,7 @@
       '<div id="ca-messages" role="log" aria-live="polite"></div>' +
       '<div id="ca-chips"></div>' +
       '<div id="ca-input-row">' +
-        '<input id="ca-input" type="text" autocomplete="off" aria-label="Message" placeholder="Ask about cars, prices, ideni…" />' +
+        '<input id="ca-input" type="text" autocomplete="off" aria-label="Message" placeholder="Ask about cars, prices, payment plans…" />' +
         '<button id="ca-send" aria-label="Send message">➤</button>' +
       "</div>" +
       '<div id="ca-foot">' +
@@ -59,6 +59,60 @@
   var sendBtn = $("ca-send");
   $("ca-title").textContent = cfg.title || BIZ + " Concierge";
   if (cfg.subtitle) $("ca-sub").textContent = cfg.subtitle;
+
+  // The launcher floats in the bottom-right corner of the viewport. On the
+  // homepage it can land on top of the hero payment cards, so hide it while
+  // the card block reaches into that corner and show it again once it clears.
+  var heroPay = null;
+  var chatOpen = false;
+  var payZone = null;
+  var payZoneW = -1;
+  var payZoneH = -1;
+
+  function launcherZone() {
+    if (!payZone || payZoneW !== window.innerWidth || payZoneH !== window.innerHeight) {
+      // Zone geometry mirrors #ca-launcher in widget.css (size + offset).
+      var cs = window.getComputedStyle(launcher);
+      var w = parseFloat(cs.width) || 60;
+      var h = parseFloat(cs.height) || 60;
+      var r = parseFloat(cs.right) || 20;
+      var b = parseFloat(cs.bottom) || 20;
+      var left = window.innerWidth - r - w;
+      var top = window.innerHeight - b - h;
+      payZone = { left: left, top: top, right: left + w, bottom: top + h };
+      payZoneW = window.innerWidth;
+      payZoneH = window.innerHeight;
+    }
+    return payZone;
+  }
+
+  function syncLauncher() {
+    if (chatOpen) return;
+    if (!heroPay) {
+      launcher.classList.remove("ca-hidden");
+      return;
+    }
+    var z = launcherZone();
+    var r = heroPay.getBoundingClientRect();
+    var hits =
+      r.right > z.left && r.left < z.right && r.bottom > z.top && r.top < z.bottom;
+    if (hits) launcher.classList.add("ca-hidden");
+    else launcher.classList.remove("ca-hidden");
+  }
+
+  function initPayGuard() {
+    heroPay = document.querySelector(".hero-pay");
+    if (!heroPay) return;
+    window.addEventListener("scroll", syncLauncher, { passive: true });
+    window.addEventListener("resize", syncLauncher);
+    window.addEventListener("load", syncLauncher);
+    syncLauncher();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initPayGuard);
+  } else {
+    initPayGuard();
+  }
 
   var history = [];
   var carFacts = {};
@@ -245,11 +299,12 @@
   }
 
   function openChat() {
+    chatOpen = true;
     box.classList.remove("ca-hidden");
     launcher.classList.add("ca-hidden");
     if (!history.length) {
       addMsg(
-        "Hello! I am the " + BIZ + " concierge. I can show you our cars and prices, work out your ideni monthly payments, or arrange a test drive. What are you looking for?",
+        "Hello! I am the " + BIZ + " concierge. I can show you our cars and prices, work out your ideal monthly payments, or arrange a test drive. What are you looking for?",
         "bot"
       );
       addChips();
@@ -258,8 +313,9 @@
   }
 
   function closeChat() {
+    chatOpen = false;
     box.classList.add("ca-hidden");
-    launcher.classList.remove("ca-hidden");
+    syncLauncher();
   }
 
   launcher.addEventListener("click", openChat);
