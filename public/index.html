@@ -56,47 +56,11 @@
         <div class="hero-overlay"></div>
         <div class="hero-inner">
             <span class="hero-eyebrow">DERRICK Motors · Kigali</span>
-            <h1>Nawe Watunga Imodoka Kuri Macye Macye!</h1>
+            <h1>Nawe Watunga Imodoka <span class="accent-line"><span class="accent">Kuri Macye Macye!</span></span></h1>
             <p class="hero-sub">Hitamo electric car yawe, urebe igiciro n'uburyo bwo kuyigura.</p>
             <div class="hero-actions">
                 <a href="/financing" class="btn btn-gold btn-large hero-cta-primary"><i class="fas fa-clipboard-list" aria-hidden="true"></i> Menya Ibisabwa Muri Gahunda ya Macye Macye</a>
                 <a href="/contact" class="btn btn-outline-light btn-large">Tuvugishe</a>
-            </div>
-
-            <!-- Payment options, directly below the hero CTAs -->
-            <div class="hero-pay" id="payment" aria-labelledby="paymentTitle">
-                <h2 id="paymentTitle" class="visually-hidden">Uburyo bwo kwishyura</h2>
-                <div class="payment-cards hero-pay-cards">
-                    <article class="payment-card">
-                        <a class="payment-card-name" href="/financing#cash">
-                            <i class="fas fa-money-bill-wave" aria-hidden="true"></i>
-                            <h3>Cash</h3>
-                        </a>
-                        <a class="btn btn-outline" href="/financing#cash">Menya Ibisabwa <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-                    </article>
-                    <article class="payment-card">
-                        <a class="payment-card-name" href="/financing#tunga-taxi">
-                            <i class="fas fa-taxi" aria-hidden="true"></i>
-                            <h3>Tunga Taxi</h3>
-                        </a>
-                        <a class="btn btn-outline" href="/financing#tunga-taxi">Menya Ibisabwa <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-                    </article>
-                    <article class="payment-card">
-                        <a class="payment-card-name" href="/financing#tunga-iyawe">
-                            <i class="fas fa-hand-holding-dollar" aria-hidden="true"></i>
-                            <h3>Tunga Iyawe</h3>
-                        </a>
-                        <a class="btn btn-outline" href="/financing#tunga-iyawe">Menya Ibisabwa <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-                    </article>
-                    <article class="payment-card">
-                        <a class="payment-card-name" href="/financing#without-bank">
-                            <i class="fas fa-handshake" aria-hidden="true"></i>
-                            <h3>Without Bank</h3>
-                        </a>
-                        <a class="btn btn-outline" href="/financing#without-bank">Menya Ibisabwa <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-                    </article>
-                </div>
-                <p class="hero-payment-note">Ibisabwa bishobora gutandukana ku modoka — reba ibisabwa bya buri modoka mbere yo kwemeza uburyo bwo kwishyura.</p>
             </div>
         </div>
     </section>
@@ -104,22 +68,14 @@
     <!-- Inventory -->
     <section class="section" id="inventory">
         <div class="container">
-            <div class="section-head">
-                <div>
-                    <span class="tag">Imodoka zihari</span>
-                    <h2>IMODOKA <span class="serif">ZIHARI</span></h2>
-                    <p class="section-sub">Compare available electric vehicles, review their specifications, and choose the payment option offered for each vehicle.</p>
-                </div>
-            </div>
-
             <div class="inv-toolbar">
                 <div class="inv-search">
                     <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
                     <input type="search" id="invSearch" placeholder="Shaka brand cyangwa model..." autocomplete="off" aria-label="Shakisha imodoka">
                 </div>
                 <div class="inv-mobile-actions">
-                    <button type="button" class="btn btn-outline" id="openFilters"><i class="fas fa-sliders"></i> FILTER</button>
-                    <button type="button" class="btn btn-outline" id="openSort"><i class="fas fa-arrow-down-wide-short"></i> SORT BY</button>
+                    <button type="button" class="btn btn-outline" id="openFilters" aria-expanded="false" aria-controls="invFilters"><i class="fas fa-sliders" aria-hidden="true"></i> FILTER</button>
+                    <button type="button" class="btn btn-outline" id="openSort" aria-expanded="false" aria-controls="invSort"><i class="fas fa-arrow-down-wide-short" aria-hidden="true"></i> SORT BY</button>
                 </div>
             </div>
 

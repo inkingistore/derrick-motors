@@ -9,29 +9,25 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="manifest" href="/manifest-admin.json">
-    <meta name="theme-color" content="#d6a02b">
+    <meta name="theme-color" content="#0f1219">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <link rel="apple-touch-icon" href="/favicon.svg">
     <link rel="stylesheet" href="/admin/admin.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 </head>
 <body>
-    <!-- Login Screen -->
+
+    <!-- ===== Login ===== -->
     <div class="login-screen" id="loginScreen">
         <div class="login-card">
-            <div class="login-logo">
-                <span class="logo-icon"><i class="fas fa-gem"></i></span>
-                <span>DERRICK <span>Motors</span></span>
-            </div>
-            <h1>Admin Panel</h1>
-            <p class="login-sub">Sign in to manage your cars</p>
+            <div class="login-logo"><i class="fas fa-gem"></i></div>
+            <h1>DERRICK <span>Motors</span></h1>
+            <p class="login-sub">Admin Dashboard</p>
             <form id="loginForm">
-                <label for="password">Password</label>
                 <div class="password-field">
-                    <input type="password" id="password" placeholder="Enter admin password" required>
+                    <input type="password" id="password" placeholder="Enter admin password" aria-label="Admin password" required>
                     <button type="button" class="toggle-password" id="togglePassword" aria-label="Show password">
                         <i class="fas fa-eye"></i>
                     </button>
@@ -45,223 +41,658 @@
         </div>
     </div>
 
-    <!-- Dashboard -->
-    <div class="dashboard" id="dashboard" style="display:none">
-        <header class="admin-header">
-            <div class="admin-nav">
-                <a href="/" class="admin-logo">
-                    <span class="logo-icon"><i class="fas fa-gem"></i></span>
-                    <span>DERRICK <span>Motors</span>&nbsp;· Admin</span>
-                </a>
-                <div class="admin-nav-actions">
-                    <a href="https://wa.me/250796882681" target="_blank" rel="noopener" class="btn-wa"><i class="fab fa-whatsapp"></i> WhatsApp</a>
-                    <a href="/" target="_blank" class="btn-ghost"><i class="fas fa-external-link-alt"></i> View Site</a>
-                    <button id="logoutBtn" class="btn-ghost"><i class="fas fa-sign-out-alt"></i> Logout</button>
-                </div>
-            </div>
-        </header>
+    <!-- ===== Application shell ===== -->
+    <div class="app" id="dashboard" style="display:none">
 
-        <main class="admin-main">
-            <div class="admin-toolbar">
-                <div>
-                    <h2>Your Cars</h2>
-                    <p id="carCount">Loading...</p>
-                </div>
-                <button class="btn-primary" id="addCarBtn">
-                    <i class="fas fa-plus"></i>
-                    Add Car
+        <aside class="app-sidebar" id="appSidebar">
+            <div class="brand">
+                <span class="brand-mark"><i class="fas fa-gem"></i></span>
+                <span class="brand-text">DERRICK <b>Motors</b></span>
+            </div>
+            <nav class="nav" aria-label="Admin sections">
+                <a class="nav-item" href="#/dashboard" data-view="dashboard"><i class="fas fa-gauge-high"></i><span>Dashboard</span></a>
+                <a class="nav-item" href="#/inventory" data-view="inventory"><i class="fas fa-car-side"></i><span>Vehicle Inventory</span></a>
+                <a class="nav-item" href="#/leads" data-view="leads"><i class="fas fa-users"></i><span>Customers &amp; Leads</span></a>
+                <a class="nav-item" href="#/testdrives" data-view="testdrives"><i class="fas fa-calendar-check"></i><span>Test Drives</span></a>
+                <a class="nav-item" href="#/charging" data-view="charging"><i class="fas fa-bolt"></i><span>EV Charging</span></a>
+                <a class="nav-item" href="#/catalogue" data-view="catalogue"><i class="fas fa-globe"></i><span>EV Catalogue &amp; Imports</span></a>
+                <a class="nav-item" href="#/ai" data-view="ai"><i class="fas fa-robot"></i><span>AI Tools</span></a>
+                <a class="nav-item" href="#/reports" data-view="reports"><i class="fas fa-chart-line"></i><span>Reports &amp; Analytics</span></a>
+                <a class="nav-item" href="#/settings" data-view="settings"><i class="fas fa-palette"></i><span>Website Settings</span></a>
+                <a class="nav-item" href="#/system" data-view="system"><i class="fas fa-gear"></i><span>System Settings</span></a>
+            </nav>
+            <div class="sidebar-foot">
+                <a class="nav-item" href="/" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i><span>View site</span></a>
+            </div>
+        </aside>
+
+        <div class="app-scrim" id="appScrim"></div>
+
+        <div class="app-content">
+            <header class="app-header">
+                <button type="button" class="icon-btn" id="sidebarToggle" aria-label="Toggle sidebar" aria-expanded="false">
+                    <i class="fas fa-bars"></i>
                 </button>
-            </div>
-
-            <div class="settings-card">
-                <div class="settings-header">
-                    <h3><i class="fas fa-palette"></i> Website Settings</h3>
-                    <p>Manage the look of your public site</p>
+                <div class="app-title">
+                    <h1 id="pageTitle">Dashboard</h1>
+                    <p id="pageSubtitle"></p>
                 </div>
-                <div class="settings-body">
-                    <div class="settings-field">
-                        <div class="settings-label">
-                            <strong>Car Categories</strong>
-                            <span>Add or remove category options for your cars</span>
+                <div class="app-header-actions">
+                    <a href="https://wa.me/250796882681" target="_blank" rel="noopener" class="btn-wa"><i class="fab fa-whatsapp"></i><span class="hide-sm">WhatsApp</span></a>
+                    <a href="/" target="_blank" class="btn-ghost"><i class="fas fa-external-link-alt"></i><span class="hide-sm">View site</span></a>
+                    <button id="logoutBtn" class="btn-ghost"><i class="fas fa-sign-out-alt"></i><span class="hide-sm">Logout</span></button>
+                </div>
+            </header>
+
+            <main class="app-main">
+
+                <!-- ===== Dashboard ===== -->
+                <section class="view" id="view-dashboard" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>Business overview</h2>
+                            <p class="muted">Live figures drawn from your inventory, leads and integrations.</p>
                         </div>
-                        <div class="category-manager">
-                            <div class="category-chips" id="categoryChips"></div>
-                            <div class="category-add">
-                                <input type="text" id="newCategoryName" placeholder="e.g. Truck, Van, Luxury" maxlength="20">
-                                <button type="button" class="btn-primary" id="addCategoryBtn">
-                                    <i class="fas fa-plus"></i> Add
-                                </button>
+                        <div class="view-actions">
+                            <button type="button" class="btn-ghost" id="dashLeadsBtn"><i class="fas fa-inbox"></i> Review leads</button>
+                            <button type="button" class="btn-primary" id="dashAddCarBtn"><i class="fas fa-plus"></i> Add vehicle</button>
+                        </div>
+                    </div>
+                    <div class="metric-grid" id="dashMetrics"></div>
+                    <div class="dash-cols">
+                        <div class="panel">
+                            <div class="panel-head">
+                                <h3>Recent inventory</h3>
+                                <a class="link-btn" href="#/inventory">View all</a>
                             </div>
-                            <p id="categoryStatus" class="settings-status"></p>
+                            <div id="dashRecentInventory" class="list-stack"></div>
+                        </div>
+                        <div class="panel">
+                            <div class="panel-head">
+                                <h3>Recent customer activity</h3>
+                                <a class="link-btn" href="#/leads">View all</a>
+                            </div>
+                            <div id="dashRecentLeads" class="list-stack"></div>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-head">
+                            <h3>Integration status</h3>
+                            <span class="muted small">Reported by the backend only</span>
+                        </div>
+                        <div id="dashIntegrations" class="list-stack"></div>
+                    </div>
+                </section>
+
+                <!-- ===== Vehicle Inventory ===== -->
+                <section class="view" id="view-inventory" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>Vehicle inventory</h2>
+                            <p class="muted" id="carCount">Loading…</p>
+                        </div>
+                        <div class="view-actions">
+                            <button class="btn-primary" id="addCarBtn">
+                                <i class="fas fa-plus"></i> Add vehicle
+                            </button>
                         </div>
                     </div>
 
-                    <div class="settings-field">
-                        <div class="settings-label">
-                            <strong>Hero Image</strong>
-                            <span>The big photo on the front page</span>
+                    <div class="panel">
+                        <div class="toolbar">
+                            <label class="search-field">
+                                <i class="fas fa-magnifying-glass"></i>
+                                <input type="search" id="invSearch" placeholder="Search make, model, location or VIN…" aria-label="Search inventory">
+                            </label>
+                            <select id="invStatusFilter" aria-label="Filter by status">
+                                <option value="">All statuses</option>
+                                <option value="available">Available</option>
+                                <option value="reserved">Reserved</option>
+                                <option value="sold">Sold</option>
+                                <option value="featured">Featured</option>
+                            </select>
+                            <select id="invCategoryFilter" aria-label="Filter by category">
+                                <option value="">All categories</option>
+                            </select>
+                            <select id="invSort" aria-label="Sort inventory">
+                                <option value="recent">Newest first</option>
+                                <option value="price-desc">Price: high to low</option>
+                                <option value="price-asc">Price: low to high</option>
+                                <option value="name">Name A–Z</option>
+                            </select>
+                            <button type="button" class="btn-ghost" id="invClearFilters"><i class="fas fa-rotate-left"></i> Reset</button>
                         </div>
-                        <div class="hero-settings">
-                            <div class="hero-preview" id="heroPreview">
-                                <img id="heroPreviewImg" alt="Current hero image" style="display:none">
-                                <div class="hero-preview-placeholder" id="heroPreviewPlaceholder">
-                                    <i class="fas fa-camera"></i>
-                                    <span>No custom hero set — using the default</span>
+
+                        <div class="table-wrap" id="carsTableWrap">
+                            <table class="cars-table">
+                                <thead>
+                                    <tr>
+                                        <th>Vehicle</th>
+                                        <th>Category</th>
+                                        <th>Price (RWF)</th>
+                                        <th>Range</th>
+                                        <th>Location</th>
+                                        <th>Status</th>
+                                        <th class="col-actions">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="carsTableBody"></tbody>
+                            </table>
+                            <div class="empty-state" id="emptyState" style="display:none">
+                                <i class="fas fa-car"></i>
+                                <p>No vehicles yet. Add your first vehicle.</p>
+                                <button type="button" class="btn-primary" id="emptyAddCarBtn"><i class="fas fa-plus"></i> Add vehicle</button>
+                            </div>
+                            <div class="empty-state" id="invNoResults" style="display:none">
+                                <i class="fas fa-magnifying-glass"></i>
+                                <p>No vehicles match these filters.</p>
+                                <button type="button" class="btn-ghost" id="invNoResultsReset"><i class="fas fa-rotate-left"></i> Clear filters</button>
+                            </div>
+                        </div>
+
+                        <div class="pager" id="invPager" style="display:none">
+                            <span class="muted small" id="invPageInfo"></span>
+                            <div class="pager-actions">
+                                <button type="button" class="btn-ghost" id="invPrev"><i class="fas fa-chevron-left"></i> Previous</button>
+                                <button type="button" class="btn-ghost" id="invNext">Next <i class="fas fa-chevron-right"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ===== Customers & Leads ===== -->
+                <section class="view" id="view-leads" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>Customers &amp; leads</h2>
+                            <p class="muted">Every customer the AI assistant saved, newest first.</p>
+                        </div>
+                        <div class="view-actions">
+                            <button class="btn-ghost" id="refreshLeadsBtn"><i class="fas fa-rotate"></i> Refresh</button>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-head">
+                            <h3>Saved leads</h3>
+                            <span class="muted small" id="leadsCount"></span>
+                        </div>
+                        <div class="list-stack" id="leadsList">
+                            <span class="settings-status">Loading…</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ===== Test Drives ===== -->
+                <section class="view" id="view-testdrives" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>Test drives</h2>
+                            <p class="muted">A filtered view of customer leads — not a booking system.</p>
+                        </div>
+                        <div class="view-actions">
+                            <button class="btn-ghost" id="testDriveRefresh"><i class="fas fa-rotate"></i> Refresh</button>
+                        </div>
+                    </div>
+                    <div class="notice">
+                        <i class="fas fa-circle-info"></i>
+                        <div>
+                            <strong>These are not confirmed appointments.</strong>
+                            This view lists leads whose recorded interest mentions a test drive. Nothing here is
+                            a booked slot; a test drive is only confirmed when the underlying data says so.
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-head">
+                            <h3>Leads mentioning a test drive</h3>
+                            <span class="muted small" id="testDriveCount"></span>
+                        </div>
+                        <div class="list-stack" id="testDriveList">
+                            <span class="settings-status">Loading…</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ===== EV Charging Stations ===== -->
+                <section class="view" id="view-charging" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>EV charging stations</h2>
+                            <p class="muted">Source connection status, sync health and history. Credentials stay on the server.</p>
+                        </div>
+                    </div>
+                    <div class="settings-card">
+                        <div class="settings-body">
+                            <div class="settings-field">
+                                <div class="settings-label">
+                                    <strong>Data sources</strong>
+                                    <span id="chargingSourcesHint">Loading...</span>
+                                </div>
+                                <div id="chargingSources" class="list-stack">
+                                    <span class="settings-status">Loading...</span>
+                                </div>
+                                <div class="inline-actions">
+                                    <button class="btn-primary" id="chargingSyncBtn">
+                                        <i class="fas fa-rotate"></i> Sync all sources
+                                    </button>
+                                    <button class="btn-ghost" id="chargingRefreshBtn">
+                                        <i class="fas fa-rotate"></i> Refresh status
+                                    </button>
+                                    <span id="chargingSyncStatus" class="settings-status"></span>
                                 </div>
                             </div>
-                            <div class="hero-actions">
-                                <input type="file" id="heroImageFile" accept=".jpg,.jpeg,.png,.webp" hidden>
-                                <button class="btn-primary" id="heroUploadBtn">
-                                    <i class="fas fa-cloud-upload-alt"></i>
-                                    Upload New
-                                </button>
-                                <button class="btn-ghost" id="heroResetBtn">
-                                    <i class="fas fa-undo"></i>
-                                    Reset to Default
-                                </button>
-                                <p id="heroStatus" class="settings-status"></p>
+
+                            <details class="advanced">
+                                <summary>Sync history</summary>
+                                <div class="settings-field">
+                                    <div class="settings-label">
+                                        <strong>Recent sync runs</strong>
+                                        <span>Newest first. A source with no credentials is skipped, not failed.</span>
+                                    </div>
+                                    <div id="chargingRuns" class="list-stack">
+                                        <span class="settings-status">Loading...</span>
+                                    </div>
+                                </div>
+                            </details>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ===== EV Catalogue & Imports ===== -->
+                <section class="view" id="view-catalogue" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>EV catalogue &amp; imports</h2>
+                            <p class="muted">Find battery-electric vehicles on configured sources and import them as drafts. Pricing, approval and publishing are always manual.</p>
+                        </div>
+                    </div>
+                    <div class="settings-card">
+                        <div class="settings-body">
+                            <div id="discHint" class="settings-status">Loading…</div>
+
+                            <div class="disc-tabs" role="tablist" id="discTabs">
+                                <button type="button" class="disc-tab active" data-disc-tab="overview" role="tab"><i class="fas fa-satellite-dish"></i> Discover</button>
+                                <button type="button" class="disc-tab" data-disc-tab="sources" role="tab"><i class="fas fa-plug"></i> Sources</button>
+                                <button type="button" class="disc-tab" data-disc-tab="drafts" role="tab"><i class="fas fa-car-side"></i> Drafts</button>
+                                <button type="button" class="disc-tab" data-disc-tab="search" role="tab"><i class="fas fa-magnifying-glass"></i> Search &amp; Import</button>
+                                <button type="button" class="disc-tab" data-disc-tab="duplicates" role="tab"><i class="fas fa-clone"></i> Duplicates</button>
+                                <button type="button" class="disc-tab" data-disc-tab="runs" role="tab"><i class="fas fa-clock-rotate-left"></i> Import History</button>
+                                <button type="button" class="disc-tab" data-disc-tab="errors" role="tab"><i class="fas fa-triangle-exclamation"></i> Errors</button>
+                                <button type="button" class="disc-tab" data-disc-tab="csv" role="tab"><i class="fas fa-file-csv"></i> CSV</button>
+                            </div>
+
+                            <!-- Discover -->
+                            <section class="disc-panel" id="disc-panel-overview">
+                                <div class="disc-stats" id="discStats"></div>
+                                <div class="disc-inline-form" style="margin-top:14px">
+                                    <button type="button" class="btn-primary" id="discRunAllBtn"><i class="fas fa-play"></i> Run all enabled sources</button>
+                                    <button type="button" class="btn-ghost" id="discRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button>
+                                    <span id="discRunStatus" class="settings-status"></span>
+                                </div>
+                                <div class="settings-field" style="border-top:1px solid var(--border);margin-top:16px;padding-top:16px">
+                                    <div class="settings-label">
+                                        <strong>Recent runs</strong>
+                                        <span>Newest first. A source with nothing to read is reported, not failed.</span>
+                                    </div>
+                                    <div id="discRecentRuns" class="list-stack">
+                                        <span class="settings-status">Loading…</span>
+                                    </div>
+                                </div>
+                                <div class="settings-field" style="border-top:1px solid var(--border);padding-top:16px">
+                                    <div class="settings-label">
+                                        <strong>Reference prices</strong>
+                                        <span>Advisory ranges used to sanity-check a source price. Never published, never a retail price.</span>
+                                    </div>
+                                    <button type="button" class="btn-ghost" id="discRefToggle"><i class="fas fa-sliders"></i> Edit reference prices</button>
+                                    <div class="disc-config" id="discRefPanel" hidden>
+                                        <div class="disc-field-grid">
+                                            <div class="form-group">
+                                                <label for="discRefMin">Min (RWF)</label>
+                                                <input type="number" id="discRefMin" min="0" placeholder="Optional" aria-label="Minimum reference price in RWF">
+                                            </div>
+                                            <div class="form-group">
+                                                <label for="discRefMax">Max (RWF)</label>
+                                                <input type="number" id="discRefMax" min="0" placeholder="Optional" aria-label="Max reference price in RWF">
+                                            </div>
+                                            <div class="form-group">
+                                                <label for="discRefLabel">Label</label>
+                                                <input type="text" id="discRefLabel" placeholder="e.g. Imported BEV range" aria-label="Reference price label">
+                                            </div>
+                                        </div>
+                                        <div class="disc-inline-form">
+                                            <button type="button" class="btn-primary" id="discRefSaveBtn"><i class="fas fa-floppy-disk"></i> Save reference prices</button>
+                                            <span id="discRefStatus" class="settings-status"></span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Sources -->
+                            <section class="disc-panel" id="disc-panel-sources" hidden>
+                                <p class="settings-status" style="margin-bottom:10px">
+                                    Each source is a catalogue the importer can read. Enable a source to include it in a run; a source without credentials on the server is skipped, not failed.
+                                </p>
+                                <div id="discSources" class="list-stack">
+                                    <span class="settings-status">Loading…</span>
+                                </div>
+                            </section>
+
+                            <!-- Drafts -->
+                            <section class="disc-panel" id="disc-panel-drafts" hidden>
+                                <div class="disc-inline-form">
+                                    <input type="search" id="discDraftSearch" aria-label="Search drafts by make or model" placeholder="Search make or model…">
+                                    <select id="discDraftStatusFilter" aria-label="Filter drafts by status">
+                                        <option value="">All statuses</option>
+                                        <option value="DISCOVERED">Discovered</option>
+                                        <option value="NEEDS_DATA">Needs data</option>
+                                        <option value="VERIFIED">Verified</option>
+                                        <option value="PRICED">Priced</option>
+                                        <option value="APPROVED">Approved</option>
+                                        <option value="PUBLISHED">Published</option>
+                                        <option value="POSSIBLE_DUPLICATE">Possible duplicate</option>
+                                        <option value="REJECTED">Rejected</option>
+                                    </select>
+                                    <button type="button" class="btn-ghost" id="discDraftRefresh"><i class="fas fa-rotate"></i> Refresh</button>
+                                    <span id="discDraftCount" class="settings-status"></span>
+                                </div>
+                                <div id="discDrafts" class="list-stack" style="margin-top:12px">
+                                    <span class="settings-status">Loading…</span>
+                                </div>
+                            </section>
+
+                            <!-- Search & Import -->
+                            <section class="disc-panel" id="disc-panel-search" hidden>
+                                <p class="settings-status" style="margin-bottom:10px">
+                                    Looks across the sources you have enabled. A source is searched <strong>live</strong> only when a real query has been verified for it; otherwise its configured pages are read and <strong>filtered</strong>, and the exact pages read are listed with the result. This is not a whole-site search. Nothing here sets a price or publishes — selected listings are imported as drafts.
+                                </p>
+                                <div class="disc-inline-form">
+                                    <input type="search" id="discSearchQuery" placeholder="Make, model or keyword…" aria-label="Search make, model or keyword" style="flex:1 1 260px">
+                                    <input type="text" id="discSearchMake" placeholder="Make" aria-label="Filter by make">
+                                    <input type="text" id="discSearchModel" placeholder="Model" aria-label="Filter by model">
+                                    <input type="number" id="discSearchYearFrom" placeholder="Year from" aria-label="Year from" min="1950" max="2100">
+                                    <input type="number" id="discSearchYearTo" placeholder="Year to" aria-label="Year to" min="1950" max="2100">
+                                    <button type="button" class="btn-primary" id="discSearchBtn"><i class="fas fa-magnifying-glass"></i> Search</button>
+                                    <button type="button" class="btn-ghost" id="discSearchReloadBtn"><i class="fas fa-rotate"></i> Reload sources</button>
+                                    <span id="discSearchStatus" class="settings-status"></span>
+                                </div>
+                                <div class="disc-inline-form" style="margin-top:8px">
+                                    <label class="check-inline">
+                                        <input type="checkbox" id="discSearchAllPowertrains"> <span>Show all powertrains (only BEVs can be imported)</span>
+                                    </label>
+                                    <label class="check-inline">
+                                        <input type="checkbox" id="discSearchSelectAll"> <span>Select all</span>
+                                    </label>
+                                    <button type="button" class="btn-primary" id="discSearchImportBtn" disabled><i class="fas fa-file-import"></i> Import selected as drafts</button>
+                                    <span id="discSearchImportStatus" class="settings-status"></span>
+                                </div>
+                                <div id="discSearchSources" style="margin-top:12px"></div>
+                                <div id="discSearchResults" class="list-stack" style="margin-top:12px"></div>
+                            </section>
+
+                            <!-- Duplicates -->
+                            <section class="disc-panel" id="disc-panel-duplicates" hidden>
+                                <p class="settings-status" style="margin-bottom:10px">
+                                    Vehicles that may be the same physical car as one already held. Confirm which it is — either choice still requires a manual price and publish.
+                                </p>
+                                <div id="discDuplicates" class="list-stack">
+                                    <span class="settings-status">Loading…</span>
+                                </div>
+                            </section>
+
+                            <!-- Import history -->
+                            <section class="disc-panel" id="disc-panel-runs" hidden>
+                                <div id="discRuns" class="list-stack">
+                                    <span class="settings-status">Loading…</span>
+                                </div>
+                            </section>
+
+                            <!-- Errors -->
+                            <section class="disc-panel" id="disc-panel-errors" hidden>
+                                <div class="disc-inline-form" style="margin-bottom:12px">
+                                    <button type="button" class="btn-ghost" id="discErrorsRefresh"><i class="fas fa-rotate"></i> Refresh</button>
+                                    <button type="button" class="btn-danger" id="discErrorsClear"><i class="fas fa-trash"></i> Clear log</button>
+                                    <span id="discErrorsStatus" class="settings-status"></span>
+                                </div>
+                                <div id="discErrors" class="list-stack">
+                                    <span class="settings-status">Loading…</span>
+                                </div>
+                            </section>
+
+                            <!-- CSV -->
+                            <section class="disc-panel" id="disc-panel-csv" hidden>
+                                <div class="settings-field">
+                                    <div class="settings-label">
+                                        <strong>Export drafts</strong>
+                                        <span>Source price, source currency and retail price are written to separate columns.</span>
+                                    </div>
+                                    <div class="disc-inline-form">
+                                        <select id="discExportStatusFilter" aria-label="Filter drafts to export by status">
+                                            <option value="">All statuses</option>
+                                            <option value="DISCOVERED">Discovered</option>
+                                            <option value="NEEDS_DATA">Needs data</option>
+                                            <option value="VERIFIED">Verified</option>
+                                            <option value="PRICED">Priced</option>
+                                            <option value="APPROVED">Approved</option>
+                                            <option value="PUBLISHED">Published</option>
+                                            <option value="REJECTED">Rejected</option>
+                                        </select>
+                                        <button type="button" class="btn-primary" id="discExportBtn"><i class="fas fa-download"></i> Download CSV</button>
+                                    </div>
+                                </div>
+                                <div class="settings-field" style="border-top:1px solid var(--border);padding-top:16px">
+                                    <div class="settings-label">
+                                        <strong>Import CSV</strong>
+                                        <span>Rows land as drafts. A retail price column is honoured because typing it is your decision, but no file can approve or publish.</span>
+                                    </div>
+                                    <input type="file" id="discCsvFile" accept=".csv,text/csv" hidden>
+                                    <div class="disc-inline-form">
+                                        <button type="button" class="btn-ghost" id="discCsvFileBtn"><i class="fas fa-folder-open"></i> Choose file…</button>
+                                        <span id="discCsvFileName" class="settings-status"></span>
+                                    </div>
+                                    <textarea id="discCsvText" aria-label="CSV text to import" rows="6" placeholder="…or paste CSV text here"></textarea>
+                                    <div class="disc-inline-form">
+                                        <button type="button" class="btn-primary" id="discCsvImportBtn"><i class="fas fa-upload"></i> Import</button>
+                                        <span id="discCsvStatus" class="settings-status"></span>
+                                    </div>
+                                    <details style="margin-top:10px">
+                                        <summary class="settings-status" style="cursor:pointer">Accepted columns</summary>
+                                        <div id="discCsvColumns" class="settings-status" style="margin-top:6px"></div>
+                                    </details>
+                                </div>
+                            </section>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ===== AI Tools ===== -->
+                <section class="view" id="view-ai" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>AI tools</h2>
+                            <p class="muted">Scrape listings from a website, or enrich your inventory with AI. Nothing is published or priced here.</p>
+                        </div>
+                    </div>
+                    <div class="settings-card">
+                        <div class="settings-body">
+                            <div class="settings-field">
+                                <div class="settings-label">
+                                    <strong>Car listing scraper</strong>
+                                    <span>Paste a car URL to pull it into stock. A single car page imports that one car with all its photos; a listing page imports every car on it.</span>
+                                </div>
+                                <div class="inline-actions" style="flex-wrap:nowrap">
+                                    <input type="url" id="scrapeUrl" placeholder="https://car-site.example/vehicles-for-sale" aria-label="Car listing URL" style="flex:1">
+                                    <button class="btn-primary" id="scrapeBtn"><i class="fas fa-search"></i> Scan</button>
+                                </div>
+                                <div id="scrapeStatus" class="settings-status"></div>
+                                <div id="aiEnrichBox" style="display:none;margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
+                                    <strong style="font-size:13px;display:block;margin-bottom:6px">After import: enrich with AI (descriptions + categories)?</strong>
+                                    <button class="btn-primary" id="enrichImportedBtn"><i class="fas fa-wand-magic-sparkles"></i> Enrich Imported with AI</button>
+                                </div>
+                                <div id="scrapeResults" style="margin-top:12px;display:none">
+                                    <div id="scrapePreview" class="list-stack" style="max-height:340px;overflow:auto;padding:4px"></div>
+                                    <div class="inline-actions" style="margin-top:12px">
+                                        <button class="btn-primary" id="scrapeImportBtn">
+                                            <i class="fas fa-cloud-arrow-down"></i> Import Selected
+                                        </button>
+                                        <span id="scrapeCount" class="settings-status"></span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="settings-field" style="border-top:1px solid var(--border);padding-top:18px">
+                                <div class="settings-label">
+                                    <strong>Enrich all cars (AI)</strong>
+                                    <span>Generates Kinyarwanda descriptions, keywords, fuel/transmission/category for every car in stock.</span>
+                                </div>
+                                <div class="inline-actions">
+                                    <button class="btn-primary" id="enrichAllBtn"><i class="fas fa-wand-magic-sparkles"></i> Enrich All Cars</button>
+                                    <span id="enrichAllStatus" class="settings-status"></span>
+                                </div>
+                                <div id="enrichProgress" style="display:none;margin-top:10px;background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:13px;max-height:200px;overflow:auto"></div>
                             </div>
                         </div>
                     </div>
-                </div>
-            </div>
+                </section>
 
-            <div class="cars-table-wrap" id="carsTableWrap">
-                <table class="cars-table">
-                    <thead>
-                        <tr>
-                            <th>Image</th>
-                            <th>Name</th>
-                            <th>Category</th>
-                            <th>Price (RWF)</th>
-                            <th>Range</th>
-                            <th>Location</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="carsTableBody"></tbody>
-                </table>
-                <div class="empty-state" id="emptyState" style="display:none">
-                    <i class="fas fa-car"></i>
-                    <p>No cars yet. Add your first car.</p>
-                </div>
-            </div>
-
-            <!-- ===== EV Charging Data ===== -->
-            <div class="settings-card" style="margin-top:28px">
-                <div class="settings-header">
-                    <h3><i class="fas fa-bolt"></i> EV Charging Data</h3>
-                    <p>Connected data sources, sync health and manual runs. Credentials stay on the server.</p>
-                </div>
-                <div class="settings-body">
-
-                    <div class="settings-field">
-                        <div class="settings-label">
-                            <strong>Data sources</strong>
-                            <span id="chargingSourcesHint">Loading...</span>
-                        </div>
-                        <div id="chargingSources" style="display:grid;gap:8px;width:100%">
-                            <span class="settings-status">Loading...</span>
-                        </div>
-                        <div style="display:flex;gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap">
-                            <button class="btn-primary" id="chargingSyncBtn">
-                                <i class="fas fa-rotate"></i> Sync all sources
-                            </button>
-                            <button class="btn-ghost" id="chargingRefreshBtn">
-                                <i class="fas fa-rotate"></i> Refresh status
-                            </button>
-                            <span id="chargingSyncStatus" class="settings-status"></span>
+                <!-- ===== Reports & Analytics ===== -->
+                <section class="view" id="view-reports" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>Reports &amp; analytics</h2>
+                            <p class="muted">Calculated from the records the backend actually holds. No estimates, no samples.</p>
                         </div>
                     </div>
-
-                    <div class="settings-field" style="border-top:1px solid var(--border);padding-top:18px">
-                        <div class="settings-label">
-                            <strong>Recent sync runs</strong>
-                            <span>Newest first. A source with no credentials is skipped, not failed.</span>
+                    <div class="metric-grid" id="reportMetrics"></div>
+                    <div class="dash-cols">
+                        <div class="panel">
+                            <div class="panel-head"><h3>Inventory by category</h3></div>
+                            <div id="reportCategories" class="list-stack"></div>
                         </div>
-                        <div id="chargingRuns" style="display:grid;gap:8px;width:100%">
-                            <span class="settings-status">Loading...</span>
+                        <div class="panel">
+                            <div class="panel-head"><h3>Inventory by brand</h3></div>
+                            <div id="reportBrands" class="list-stack"></div>
                         </div>
                     </div>
+                    <div class="panel">
+                        <div class="panel-head"><h3>Lead activity</h3></div>
+                        <div id="reportLeads" class="list-stack"></div>
+                    </div>
+                </section>
 
-                </div>
-            </div>
+                <!-- ===== Website Settings ===== -->
+                <section class="view" id="view-settings" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>Website settings</h2>
+                            <p class="muted">Manage the look of your public site.</p>
+                        </div>
+                    </div>
+                    <div class="settings-card">
+                        <div class="settings-header">
+                            <h3><i class="fas fa-palette"></i> Website Settings</h3>
+                            <p>Manage the look of your public site</p>
+                        </div>
+                        <div class="settings-body">
+                            <div class="settings-field">
+                                <div class="settings-label">
+                                    <strong>Car Categories</strong>
+                                    <span>Add or remove category options for your cars</span>
+                                </div>
+                                <div class="category-manager">
+                                    <div class="category-chips" id="categoryChips"></div>
+                                    <div class="category-add">
+                                        <input type="text" id="newCategoryName" placeholder="e.g. Truck, Van, Luxury" aria-label="New category name" maxlength="20">
+                                        <button type="button" class="btn-primary" id="addCategoryBtn">
+                                            <i class="fas fa-plus"></i> Add
+                                        </button>
+                                    </div>
+                                    <p id="categoryStatus" class="settings-status"></p>
+                                </div>
+                            </div>
 
-            <!-- ===== AI Tools ===== -->
-            <div class="settings-card" style="margin-top:28px">
-                <div class="settings-header">
-                    <h3><i class="fas fa-robot"></i> AI Tools</h3>
-                    <p>Scrape cars from a website or auto-enrich your inventory with AI</p>
-                </div>
-                <div class="settings-body">
-
-                    <div class="settings-field">
-                        <div class="settings-label">
-                            <strong>Car Listing Scraper</strong>
-                            <span>Paste a car URL to pull it into stock. A single car page imports that one car with all its photos; a listing page imports every car on it.</span>
-                        </div>
-                        <div style="display:flex;gap:8px;width:100%">
-                            <input type="url" id="scrapeUrl" placeholder="https://car-site.example/vehicles-for-sale" style="flex:1;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-soft);color:var(--text)">
-                            <button class="btn-primary" id="scrapeBtn"><i class="fas fa-search"></i> Scan</button>
-                        </div>
-                        <div id="scrapeStatus" class="settings-status"></div>
-                        <div id="aiEnrichBox" style="display:none;margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
-                            <strong style="font-size:13px;display:block;margin-bottom:6px">After import: enrich with AI (descriptions + categories)?</strong>
-                            <button class="btn-primary" id="enrichImportedBtn"><i class="fas fa-wand-magic-sparkles"></i> Enrich Imported with AI</button>
-                        </div>
-                        <div id="scrapeResults" style="margin-top:12px;display:none">
-                            <div id="scrapePreview" style="display:grid;gap:10px;max-height:340px;overflow:auto;padding:4px"></div>
-                            <div style="display:flex;gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap">
-                                <button class="btn-primary" id="scrapeImportBtn">
-                                    <i class="fas fa-cloud-arrow-down"></i> Import Selected
-                                </button>
-                                <span id="scrapeCount" class="settings-status"></span>
+                            <div class="settings-field">
+                                <div class="settings-label">
+                                    <strong>Hero Image</strong>
+                                    <span>The big photo on the front page</span>
+                                </div>
+                                <div class="hero-settings">
+                                    <div class="hero-preview" id="heroPreview">
+                                        <img id="heroPreviewImg" alt="Current hero image" style="display:none">
+                                        <div class="hero-preview-placeholder" id="heroPreviewPlaceholder">
+                                            <i class="fas fa-camera"></i>
+                                            <span>No custom hero set — using the default</span>
+                                        </div>
+                                    </div>
+                                    <div class="hero-actions">
+                                        <input type="file" id="heroImageFile" accept=".jpg,.jpeg,.png,.webp" hidden>
+                                        <button class="btn-primary" id="heroUploadBtn">
+                                            <i class="fas fa-cloud-upload-alt"></i>
+                                            Upload New
+                                        </button>
+                                        <button class="btn-ghost" id="heroResetBtn">
+                                            <i class="fas fa-undo"></i>
+                                            Reset to Default
+                                        </button>
+                                        <p id="heroStatus" class="settings-status"></p>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
+                </section>
 
-                    <div class="settings-field" style="border-top:1px solid var(--border);padding-top:18px">
-                        <div class="settings-label">
-                            <strong>Enrich All Cars (AI)</strong>
-                            <span>Generates Kinyarwanda descriptions, keywords, fuel/transmission/category for every car in stock.</span>
+                <!-- ===== System Settings ===== -->
+                <section class="view" id="view-system" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>System settings &amp; integrations</h2>
+                            <p class="muted">What the backend reports about each integration. Nothing is marked connected unless the server confirms it.</p>
                         </div>
-                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                            <button class="btn-primary" id="enrichAllBtn"><i class="fas fa-wand-magic-sparkles"></i> Enrich All Cars</button>
-                            <span id="enrichAllStatus" class="settings-status"></span>
+                        <div class="view-actions">
+                            <button class="btn-ghost" id="systemRefresh"><i class="fas fa-rotate"></i> Refresh</button>
                         </div>
-                        <div id="enrichProgress" style="display:none;margin-top:10px;background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:13px;max-height:200px;overflow:auto"></div>
                     </div>
-
-                    <div class="settings-field" style="border-top:1px solid var(--border);padding-top:18px">
-                        <div class="settings-label">
-                            <strong>Saved Leads</strong>
-                            <span>Customers the AI assistant captured (test drives / call-backs).</span>
+                    <div class="panel">
+                        <div class="panel-head"><h3>Service health</h3></div>
+                        <div id="systemStatus" class="list-stack">
+                            <span class="settings-status">Loading…</span>
                         </div>
-                        <div id="leadsList" style="display:grid;gap:8px;width:100%">
-                            <span class="settings-status">Loading...</span>
-                        </div>
-                        <button class="btn-ghost" id="refreshLeadsBtn" style="margin-top:8px"><i class="fas fa-rotate"></i> Refresh</button>
                     </div>
+                    <div class="panel">
+                        <div class="panel-head"><h3>Integrations</h3></div>
+                        <div id="systemIntegrations" class="list-stack">
+                            <span class="settings-status">Loading…</span>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-head"><h3>Advanced</h3><span class="muted small">For operators and integrators</span></div>
+                        <details class="advanced">
+                            <summary>Environment &amp; data source configuration</summary>
+                            <div id="systemAdvanced" class="list-stack" style="margin-top:10px">
+                                <span class="settings-status">Loading…</span>
+                            </div>
+                        </details>
+                    </div>
+                </section>
 
-                </div>
-            </div>
-        </main>
+            </main>
+        </div>
     </div>
 
-    <!-- Car Modal -->
+    <!-- ===== Car Modal ===== -->
     <div class="modal-overlay" id="carModal" style="display:none">
         <div class="modal">
             <div class="modal-header">
-                <h3 id="modalTitle">Add Car</h3>
+                <h3 id="modalTitle">Add Vehicle</h3>
                 <button class="modal-close" id="modalClose" aria-label="Close"><i class="fas fa-times"></i></button>
             </div>
             <form id="carForm">
-                <input type="hidden" id="carId">
+                <input type="hidden" id="carId" value="">
+                <div class="modal-body">
 
                 <div class="form-row">
                     <div class="form-group">
-                        <label for="carName">Car Name *</label>
-                        <input type="text" id="carName" placeholder="e.g. BYD Yuan Up" required>
+                        <label for="carName">Name *</label>
+                        <input type="text" id="carName" placeholder="e.g. BYD Tang L" required>
                     </div>
                     <div class="form-group">
                         <label for="carCategory">Category *</label>
@@ -349,14 +780,15 @@
                     </div>
                 </div>
 
-                <div class="form-group">
-                    <label for="carBrand">Make</label>
-                    <input type="text" id="carBrand" placeholder="e.g. BYD">
-                </div>
-
-                <div class="form-group">
-                    <label for="carVin">VIN</label>
-                    <input type="text" id="carVin" placeholder="Vehicle identification number (17 characters)" maxlength="17">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="carBrand">Make</label>
+                        <input type="text" id="carBrand" placeholder="e.g. BYD">
+                    </div>
+                    <div class="form-group">
+                        <label for="carVin">VIN</label>
+                        <input type="text" id="carVin" placeholder="Vehicle identification number (17 characters)" maxlength="17">
+                    </div>
                 </div>
 
                 <div class="form-group">
@@ -383,11 +815,11 @@
                 </div>
 
                 <!-- Financing Options & Requirements -->
-                <div class="form-group">
-                    <label>Financing Options &amp; Requirements</label>
-                    <p class="gallery-note" style="margin:0 0 10px">Enable each method and set its terms. Draft content stays marked unverified on the site until you tick <strong>Requirements verified</strong>.</p>
+                <details class="advanced" id="financingGroup">
+                    <summary>Financing options &amp; requirements</summary>
+                    <p class="gallery-note" style="margin:10px 0 0">Enable each method and set its terms. Draft content stays marked unverified on the site until you tick <strong>Requirements verified</strong>.</p>
                     <div id="financingEditor" class="financing-editor"></div>
-                </div>
+                </details>
 
                 <div class="form-group">
                     <label>Car Photo</label>
@@ -406,7 +838,7 @@
                             <i class="fas fa-spinner fa-spin"></i>
                             <span>Uploading…</span>
                         </div>
-                        </div>
+                    </div>
                     <span class="gallery-note">This is the main photo — kept at full quality, exactly as uploaded.</span>
                     <input type="hidden" id="carImage" value="">
                     <input type="hidden" id="carGallery" value="">
@@ -422,12 +854,13 @@
                     </div>
                 </div>
 
+                </div>
                 <p class="form-error" id="formError"></p>
 
                 <div class="modal-footer">
                     <button type="button" class="btn-ghost" id="modalCancel">Cancel</button>
                     <button type="submit" class="btn-primary" id="saveCarBtn">
-                        <span>Save Car</span>
+                        <span>Save Vehicle</span>
                         <i class="fas fa-check"></i>
                     </button>
                 </div>
@@ -435,17 +868,33 @@
         </div>
     </div>
 
+    <!-- Discovery Vehicle Modal -->
+    <div class="modal-overlay" id="discModal" style="display:none">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 id="discModalTitle">Discovered Vehicle</h3>
+                <button type="button" class="modal-close" id="discModalClose" aria-label="Close"><i class="fas fa-times"></i></button>
+            </div>
+            <div class="modal-body" id="discModalBody"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn-ghost" id="discModalCancel">Close</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Confirm Modal -->
     <div class="modal-overlay" id="confirmModal" style="display:none">
         <div class="modal modal-sm">
             <div class="modal-header">
-                <h3 id="confirmTitle"><i class="fas fa-trash"></i> Confirm</h3>
-                <button class="modal-close" id="confirmClose" aria-label="Close"><i class="fas fa-times"></i></button>
+                <h3 id="confirmTitle">Confirm</h3>
+                <button type="button" class="modal-close" id="confirmClose" aria-label="Close"><i class="fas fa-times"></i></button>
             </div>
-            <p class="confirm-text" id="confirmText">Are you sure?</p>
+            <div class="modal-body">
+                <p class="confirm-text" id="confirmText"></p>
+            </div>
             <div class="modal-footer">
-                <button class="btn-ghost" id="confirmCancel">Cancel</button>
-                <button class="btn-danger" id="confirmOkBtn"><i class="fas fa-trash"></i> Delete</button>
+                <button type="button" class="btn-ghost" id="confirmCancel">Cancel</button>
+                <button type="button" class="btn-danger" id="confirmOkBtn"><i class="fas fa-trash"></i> Delete</button>
             </div>
         </div>
     </div>

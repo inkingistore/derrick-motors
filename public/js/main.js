@@ -290,9 +290,27 @@
         state.sort = val('sortSel') || 'newest';
     }
 
+    // The filter/sort panels are collapsed by default, so the buttons carry
+    // an active state when something other than the default is chosen.
+    var FILTER_IDS = ['fBrand', 'fCategory', 'fFuel', 'fTransmission', 'fFinancing', 'fPriceMin', 'fPriceMax', 'fYearMin', 'fYearMax', 'fMileageMax'];
+    function syncControlState() {
+        var filtersBtn = document.getElementById('openFilters');
+        if (filtersBtn) {
+            var active = FILTER_IDS.some(function (id) {
+                var el = document.getElementById(id);
+                return el && el.value !== '';
+            });
+            filtersBtn.classList.toggle('is-active', active);
+        }
+        var sortBtn = document.getElementById('openSort');
+        var sortSel = document.getElementById('sortSel');
+        if (sortBtn && sortSel) sortBtn.classList.toggle('is-active', sortSel.value !== 'newest');
+    }
+
     function onFilterChange() {
         readFilters();
         state.page = 0;
+        syncControlState();
         render();
     }
 
@@ -320,19 +338,31 @@
         render();
     });
 
-    // Mobile filter/sort panels
+    // Filter/sort panels: collapsed behind their buttons at every width.
     var invFilters = document.getElementById('invFilters');
     var invSort = document.getElementById('invSort');
     var openFilters = document.getElementById('openFilters');
     var openSort = document.getElementById('openSort');
+    function setPanel(panel, button, expanded) {
+        if (panel) panel.classList.toggle('open', expanded);
+        if (button) button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    }
     if (openFilters && invFilters) openFilters.addEventListener('click', function () {
-        invFilters.classList.toggle('open');
-        if (invSort) invSort.classList.remove('open');
+        var expanded = !invFilters.classList.contains('open');
+        setPanel(invFilters, openFilters, expanded);
+        if (expanded) setPanel(invSort, openSort, false);
     });
     if (openSort && invSort) openSort.addEventListener('click', function () {
-        invSort.classList.toggle('open');
-        if (invFilters) invFilters.classList.remove('open');
+        var expanded = !invSort.classList.contains('open');
+        setPanel(invSort, openSort, expanded);
+        if (expanded) setPanel(invFilters, openFilters, false);
     });
+    document.addEventListener('keydown', function (evt) {
+        if (evt.key !== 'Escape') return;
+        setPanel(invFilters, openFilters, false);
+        setPanel(invSort, openSort, false);
+    });
+    syncControlState();
 
     // Refresh when the tab becomes visible again so a car added in the admin
     // panel shows up without a manual hard refresh.

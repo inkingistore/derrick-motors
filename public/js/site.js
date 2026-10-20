@@ -158,12 +158,14 @@
     }
 
     // ===== Chrome =====
+    // WhatsApp lives in the header actions only: the top-right button next to
+    // the phone number. It used to appear here in the nav as well, which read
+    // as a duplicate on pages with little content, such as EV Charging.
     var NAV = [
         { href: '/', label: 'Ahabanza' },
         { href: '/#inventory', label: 'Imodoka' },
         { href: '/contact', label: 'Test Drive' },
-        { href: '/charging', label: 'EV Charging' },
-        { href: waLink('Muraho DERRICK Motors! Ndashaka kumenya kuri imodoka.'), label: 'WhatsApp', wa: true }
+        { href: '/charging', label: 'EV Charging' }
     ];
 
     function currentPath() {
@@ -173,11 +175,9 @@
     function renderHeader(mount) {
         var path = currentPath();
         var links = NAV.map(function (n) {
-            var active = !n.wa && ((n.href === '/' && path === '/') || (n.href !== '/' && path.indexOf(n.href) === 0));
-            var cls = n.wa ? 'nav-wa' : (active ? 'active' : '');
-            var ext = n.wa ? ' target="_blank" rel="noopener"' : '';
-            var icon = n.wa ? '<i class="fab fa-whatsapp"></i> ' : '';
-            return '<a href="' + n.href + '" class="' + cls + '"' + ext + '>' + icon + escapeHtml(n.label) + '</a>';
+            var active = (n.href === '/' && path === '/') || (n.href !== '/' && path.indexOf(n.href) === 0);
+            var cls = active ? 'active' : '';
+            return '<a href="' + n.href + '" class="' + cls + '">' + escapeHtml(n.label) + '</a>';
         }).join('');
 
         mount.innerHTML =
@@ -225,7 +225,7 @@
                             '<span class="brand-mark">DM</span>' +
                             '<span class="brand-name">DERRICK <em>Motors</em></span>' +
                         '</a>' +
-                        '<p style="margin-top:14px;font-size:13px;color:var(--muted)">Imodoka nziza, ibiciro biboneye, ubufasha nyabwo — i Kigali.</p>' +
+                        '<p style="margin-top:14px;font-size:13px;color:var(--muted)">Dukurikire cyangwa utwandikire — urugendo rwo kubona imodoka yawe rutangirira hano.</p>' +
                         '<div class="footer-social">' +
                             '<a href="' + waLink() + '" class="wa" target="_blank" rel="noopener" aria-label="WhatsApp"><i class="fab fa-whatsapp"></i></a>' +
                             '<a href="' + waLink() + '" aria-label="Facebook"><i class="fab fa-facebook-f"></i></a>' +
