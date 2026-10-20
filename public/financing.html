@@ -6,11 +6,12 @@
     <title>Ubwishyu — DERRICK Motors</title>
     <meta name="description" content="Explore payment options for electric vehicles at DERRICK Motors: Cash, Tunga Taxi, Tunga Iyawe, and Without Bank when offered for a specific vehicle.">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
     <meta name="theme-color" content="#08080a">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <link rel="apple-touch-icon" href="/favicon.svg">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -47,12 +48,18 @@
                     <h4>Tunga Taxi</h4>
                     <p>Pay a 10% deposit for an eligible vehicle, then follow the provider's approved repayment plan. Required documents and approval conditions apply.</p>
                     <span class="plan-pct">10% deposit</span>
+                    <button type="button" class="btn btn-gold plan-req-btn" data-req="tunga-taxi" aria-haspopup="dialog">
+                        <i class="fas fa-list-check" aria-hidden="true"></i> Reba ibisabwa
+                    </button>
                 </article>
                 <article class="plan" id="tunga-iyawe">
                     <span class="plan-num">03</span>
                     <h4>Tunga Iyawe</h4>
                     <p>Pay a 20% deposit for an eligible vehicle and follow the provider's approved repayment plan. Approval and documentation are required.</p>
                     <span class="plan-pct">20% deposit</span>
+                    <button type="button" class="btn btn-outline plan-req-btn" data-req="tunga-iyawe" aria-haspopup="dialog">
+                        <i class="fas fa-list-check" aria-hidden="true"></i> Reba ibisabwa
+                    </button>
                 </article>
                 <article class="plan" id="without-bank">
                     <span class="plan-num">04</span>
@@ -82,7 +89,24 @@
 
     <div data-site="footer"></div>
 
+    <!-- Requirements dialog. One dialog serves both Tunga options; its content is
+         filled from REQ_DETAILS in financing.js, keyed by the trigger's data-req. -->
+    <div class="modal-overlay" id="reqModal">
+        <div class="fin-modal" role="dialog" aria-modal="true" aria-labelledby="reqTitle" tabindex="-1">
+            <button type="button" class="car-modal-close" id="reqClose" aria-label="Funga">
+                <i class="fas fa-times" aria-hidden="true"></i>
+            </button>
+            <div class="fin-modal-body">
+                <span class="car-modal-cat" id="reqCat"></span>
+                <h2 class="fin-modal-title" id="reqTitle"></h2>
+                <p class="fin-modal-sub" id="reqSub"></p>
+                <div id="reqContent"></div>
+            </div>
+        </div>
+    </div>
+
     <script src="/js/site.js"></script>
+    <script src="/js/financing.js"></script>
 
     <script src="/js/car-agent-config.js"></script>
     <link rel="stylesheet" href="/widget.css">

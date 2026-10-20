@@ -1059,6 +1059,9 @@ function initAiTools() {
     const scrapeCount = $('#scrapeCount');
     const aiEnrichBox = $('#aiEnrichBox');
     const enrichImportedBtn = $('#enrichImportedBtn');
+    const scrapedSitesList = $('#scrapedSitesList');
+    const scrapeBackfillBtn = $('#scrapeBackfillBtn');
+    const scrapeBackfillStatus = $('#scrapeBackfillStatus');
 
     let scrapedCars = [];
     let selectedScrapeIds = new Set();
@@ -1067,6 +1070,82 @@ function initAiTools() {
         el.textContent = text;
         el.style.color = isError ? 'var(--color-danger)' : 'var(--color-primary-light)';
     }
+
+    function relativeDay(iso) {
+        if (!iso) return '';
+        const then = new Date(iso);
+        if (isNaN(then.getTime())) return '';
+        const days = Math.floor((Date.now() - then.getTime()) / 86400000);
+        if (days <= 0) return 'today';
+        if (days === 1) return 'yesterday';
+        if (days < 30) return days + ' days ago';
+        const months = Math.floor(days / 30);
+        return months === 1 ? 'a month ago' : months + ' months ago';
+    }
+
+    /* Every website that has returned cars, newest activity first. */
+    async function loadScrapedSites() {
+        if (!scrapedSitesList) return;
+        try {
+            const data = await api('/api/scrape/sites');
+            const sites = data.sites || [];
+            if (!sites.length) {
+                scrapedSitesList.innerHTML = '<div class="settings-status">No sites yet. Scan a car URL and any site that returns cars will be listed here.</div>';
+                return;
+            }
+            scrapedSitesList.innerHTML = '';
+            sites.forEach((s) => {
+                const row = document.createElement('div');
+                row.style.cssText = 'display:flex;gap:10px;align-items:center;background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:8px 10px';
+                const parts = [];
+                if (s.found) parts.push(`${s.found} found on the page`);
+                parts.push(`${s.carCount} imported`);
+                if (s.scans) parts.push(`${s.scans} scan${s.scans === 1 ? '' : 's'}`);
+                const backfilled = s.origin === 'backfill'
+                    ? '<span title="Reconstructed from cars already in stock, not a logged scrape" style="font-size:11px;color:var(--text-muted);border:1px solid var(--border);border-radius:4px;padding:0 4px;margin-left:6px">from stock</span>'
+                    : '';
+                row.innerHTML = `
+                    <i class="fas fa-globe" style="color:var(--color-primary-light)"></i>
+                    <div style="flex:1;min-width:0">
+                        <div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(s.host)}${backfilled}</div>
+                        <div style="font-size:12px;color:var(--text-muted)">${escapeHtml(parts.join(' · '))} · last ${escapeHtml(relativeDay(s.lastSeenAt) || 'unknown')}</div>
+                    </div>
+                    <button class="btn-ghost" type="button" title="Use this site again"><i class="fas fa-rotate-right"></i> Reuse</button>`;
+                row.querySelector('button').addEventListener('click', () => {
+                    scrapeUrl.value = 'https://' + s.host;
+                    scrapeUrl.focus();
+                });
+                scrapedSitesList.appendChild(row);
+            });
+        } catch (err) {
+            scrapedSitesList.innerHTML = `<div class="settings-status">${escapeHtml(err.message)}</div>`;
+        }
+    }
+    window.__loadScrapedSites = loadScrapedSites;
+
+    /* Rebuilds the list from the cars already in stock. Additive: it never
+       overwrites a site a real scrape has already recorded. */
+    scrapeBackfillBtn?.addEventListener('click', async () => {
+        scrapeBackfillBtn.disabled = true;
+        scrapeBackfillBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Rebuilding...';
+        setStatus(scrapeBackfillStatus, '');
+        try {
+            const data = await api('/api/scrape/sites/backfill', { method: 'POST' });
+            const added = data.added || 0;
+            setStatus(
+                scrapeBackfillStatus,
+                added
+                    ? `Added ${added} site(s) found in your stock.`
+                    : 'No new sites found in your stock.'
+            );
+            loadScrapedSites();
+        } catch (err) {
+            setStatus(scrapeBackfillStatus, err.message, true);
+        } finally {
+            scrapeBackfillBtn.disabled = false;
+            scrapeBackfillBtn.innerHTML = '<i class="fas fa-clock-rotate-left"></i> Rebuild history from stock';
+        }
+    });
 
     scrapeBtn.addEventListener('click', async () => {
         const url = scrapeUrl.value.trim();
@@ -1147,6 +1226,7 @@ function initAiTools() {
             if (data.imported) aiEnrichBox.style.display = 'block';
             window.__lastImported = data.cars;
             loadCars();
+            loadScrapedSites();
             scrapeResults.style.display = 'none';
         } catch (err) {
             setStatus(scrapeStatus, err.message, true);
@@ -2500,7 +2580,8 @@ const VIEWS = {
     testdrives: { title: 'Test Drives', subtitle: 'Filtered view of customer leads', load: () => loadTestDrives() },
     charging: { title: 'EV Charging Stations', subtitle: 'Source status and sync health', load: () => { if (window.__loadCharging) window.__loadCharging(); } },
     catalogue: { title: 'EV Catalogue & Imports', subtitle: 'Discover and import EV drafts', load: () => { if (window.__loadDiscovery) window.__loadDiscovery(); } },
-    ai: { title: 'AI Tools', subtitle: 'Scrape and enrich inventory', load: () => {} },
+    crm: { title: 'CRM', subtitle: 'Dealers, models, vehicles and offers', load: () => { if (window.__loadCrm) window.__loadCrm(); } },
+    ai: { title: 'AI Tools', subtitle: 'Scrape and enrich inventory', load: () => { if (window.__loadScrapedSites) window.__loadScrapedSites(); } },
     reports: { title: 'Reports & Analytics', subtitle: 'Computed from live records', load: () => loadReports() },
     settings: { title: 'Website Settings', subtitle: 'Your public site', load: () => { loadSettings(); loadCategories(); } },
     system: { title: 'System Settings', subtitle: 'Integrations and health', load: () => loadSystem() },
@@ -2942,10 +3023,1461 @@ document.addEventListener('DOMContentLoaded', () => {
     initAiTools();
     initCharging();
     initDiscovery();
+    initCrm();
     initInventoryControls();
     initDashboardActions();
     checkAuth();
 });
+
+/* ========================================
+   CRM (internal dealers, models, vehicles, offers)
+   ======================================== */
+
+/**
+ * The internal CRM.
+ *
+ * Everything here talks to the real `/api/crm/*` routes through `api()`, which
+ * carries the admin session cookie and surfaces the server's own error text.
+ * There is no mock data on any path.
+ *
+ * Two rules shape the whole module:
+ *
+ *  - **Privacy.** A dealer name, contact, asking price or offer photo is never
+ *    rendered outside this authenticated view, and no screen builds a public
+ *    storage URL. Photos show a reference, not a link.
+ *  - **No implicit writes.** Nothing activates, publishes, merges or deletes on
+ *    its own. Every state change is a button the administrator pressed, and the
+ *    destructive-looking ones go through `askConfirm`.
+ *
+ * All values that reach the DOM pass through `escapeHtml`, because dealer names
+ * and notes are user-controlled text.
+ */
+
+const CRM_TABS = ['overview', 'dealers', 'models', 'vehicles', 'offers', 'duplicates', 'activity'];
+
+/** Cached lists so search filters without a round trip per keystroke. */
+const crmCache = { dealers: [], models: [], vehicles: [], offers: [], activity: [], listings: [], summary: null };
+
+let crmTab = 'overview';
+
+/** Whole RWF only (OD-7). Renders a number with thousands separators. */
+function crmMoney(v) {
+    if (v === null || v === undefined || v === '') return '—';
+    const n = Number(v);
+    if (!Number.isFinite(n)) return escapeHtml(String(v));
+    return `${n.toLocaleString('en-US')} RWF`;
+}
+
+/** A small pill for status-shaped values. */
+function crmPill(text, tone = '') {
+    const cls = tone ? `crm-pill crm-pill-${tone}` : 'crm-pill';
+    return `<span class="${cls}">${escapeHtml(String(text ?? '—'))}</span>`;
+}
+
+function crmToneForStatus(status) {
+    const s = String(status || '');
+    if (s === 'active' || s === 'available' || s === 'confirmed') return 'ok';
+    if (s === 'draft' || s === 'prospect' || s === 'unknown' || s === 'unconfirmed') return 'warn';
+    if (s === 'withdrawn' || s === 'inactive' || s === 'archived' || s === 'expired') return 'muted';
+    return '';
+}
+
+function crmTimestamp(v) {
+    if (!v) return '—';
+    return escapeHtml(String(v).replace('T', ' ').slice(0, 19));
+}
+
+/** An empty state, so a screen with no rows never looks broken. */
+function crmEmpty(message, actionHtml = '') {
+    return `<div class="crm-empty">
+        <i class="fas fa-inbox"></i>
+        <p>${escapeHtml(message)}</p>
+        ${actionHtml}
+    </div>`;
+}
+
+/** A labeled value row used across the read-only detail lists. */
+function crmField(label, value) {
+    return `<div class="crm-field"><span>${escapeHtml(label)}</span><strong>${value}</strong></div>`;
+}
+
+/**
+ * Renders the schema-missing state.
+ *
+ * While the CRM schema is unregistered (the PostgreSQL gate is still open), a
+ * running app has no CRM tables and `/api/crm/*` answers 500. That is a state to
+ * explain, not a blank screen — so the panel names the cause and the remedy.
+ */
+function crmShowGateNotice(on) {
+    const el = $('#crmGateNotice');
+    if (!el) return;
+    el.hidden = !on;
+    el.innerHTML = on
+        ? '<i class="fas fa-triangle-exclamation"></i> <strong>CRM schema not initialised.</strong> ' +
+          'The internal tables do not exist in this database yet, so these screens have nothing to read. ' +
+          'Dealer, offer and photo data stays private either way.'
+        : '';
+}
+
+/** `true` when a failed request looks like a missing-table error rather than a bug. */
+function crmLooksUninitialised(err) {
+    const m = String((err && err.message) || '').toLowerCase();
+    return m.includes('no such table') || m.includes('does not exist') || m.includes('relation');
+}
+
+/* ===== Tab switching ===== */
+
+function crmSwitchTab(name) {
+    if (!CRM_TABS.includes(name)) name = 'overview';
+    crmTab = name;
+
+    document.querySelectorAll('#crmTabs .disc-tab').forEach((b) => {
+        b.classList.toggle('active', b.dataset.crmTab === name);
+    });
+    CRM_TABS.forEach((t) => {
+        const p = $(`#crm-panel-${t}`);
+        if (p) p.hidden = t !== name;
+    });
+
+    if (name === 'overview') loadCrmOverview();
+    if (name === 'dealers') loadCrmDealers();
+    if (name === 'models') loadCrmModels();
+    if (name === 'vehicles') loadCrmVehicles();
+    if (name === 'offers') loadCrmOffers();
+    if (name === 'duplicates') loadCrmDuplicates();
+    if (name === 'activity') loadCrmActivity();
+}
+
+/* ===== Dashboard ===== */
+
+async function loadCrmOverview() {
+    const metrics = $('#crmMetrics');
+    const attention = $('#crmAttention');
+    if (!metrics) return;
+
+    metrics.innerHTML = metricSkeleton().repeat(5);
+    attention.innerHTML = '<span class="settings-status">Loading…</span>';
+
+    try {
+        const s = await api('/api/crm/summary');
+        crmCache.summary = s;
+        crmShowGateNotice(false);
+
+        metrics.innerHTML = [
+            metricCard({ label: 'Dealers', value: s.dealers, icon: 'fa-handshake', sub: 'All recorded dealers' }),
+            metricCard({ label: 'Vehicle models', value: s.models, icon: 'fa-layer-group', sub: 'Canonical models' }),
+            metricCard({ label: 'Physical vehicles', value: s.vehicles, icon: 'fa-car-side', sub: 'Individual units' }),
+            metricCard({
+                label: 'Active offers',
+                value: s.activeOffers,
+                icon: 'fa-tags',
+                sub: `${s.offers} offer${s.offers === 1 ? '' : 's'} in total`,
+            }),
+            metricCard({
+                label: 'Pending duplicate reviews',
+                value: s.pendingDuplicates,
+                icon: 'fa-clone',
+                sub: s.pendingDuplicates === 0 ? 'Nothing awaiting a decision' : 'Flagged, not yet decided',
+            }),
+        ].join('');
+
+        if (s.dealers === 0 && s.models === 0 && s.vehicles === 0 && s.offers === 0) {
+            attention.innerHTML = crmEmpty(
+                'No CRM records yet. Add a dealer first, then a vehicle model, then a physical vehicle, then an offer.',
+                '<button type="button" class="btn-primary" id="crmEmptyAddDealer"><i class="fas fa-plus"></i> Add dealer</button>'
+            );
+            $('#crmEmptyAddDealer')?.addEventListener('click', () => crmSwitchTab('dealers'));
+            return;
+        }
+
+        const stale = await api('/api/crm/dealer-offers/stale').catch(() => ({ offers: [] }));
+        const rows = [];
+
+        if (stale.offers.length) {
+            rows.push(`<div class="crm-attention-row"><i class="fas fa-clock"></i>
+                <span><strong>${stale.offers.length}</strong> offer${stale.offers.length === 1 ? '' : 's'} past the freshness window.</span>
+                <button type="button" class="btn-ghost" id="crmGoStale">Review offers</button></div>`);
+        }
+        if (s.pendingDuplicates) {
+            rows.push(`<div class="crm-attention-row"><i class="fas fa-clone"></i>
+                <span><strong>${s.pendingDuplicates}</strong> duplicate flag${s.pendingDuplicates === 1 ? '' : 's'} awaiting a decision.</span>
+                <button type="button" class="btn-ghost" id="crmGoDuplicates">Review duplicates</button></div>`);
+        }
+
+        attention.innerHTML = rows.length
+            ? rows.join('')
+            : crmEmpty('Nothing needs attention right now.');
+
+        $('#crmGoStale')?.addEventListener('click', () => crmSwitchTab('offers'));
+        $('#crmGoDuplicates')?.addEventListener('click', () => crmSwitchTab('duplicates'));
+    } catch (err) {
+        crmShowGateNotice(crmLooksUninitialised(err));
+        metrics.innerHTML = '';
+        attention.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+/* ===== Dealers ===== */
+
+async function loadCrmDealers() {
+    const box = $('#crmDealers');
+    if (!box) return;
+    box.innerHTML = '<span class="settings-status">Loading…</span>';
+    try {
+        const data = await api('/api/crm/dealers');
+        crmCache.dealers = data.dealers || [];
+        crmShowGateNotice(false);
+        renderCrmDealers();
+    } catch (err) {
+        crmShowGateNotice(crmLooksUninitialised(err));
+        box.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+function renderCrmDealers() {
+    const box = $('#crmDealers');
+    if (!box) return;
+
+    const q = ($('#crmDealerSearch')?.value || '').trim().toLowerCase();
+    const list = q
+        ? crmCache.dealers.filter((d) =>
+              [d.name, d.legalName, d.city, d.phone, d.email, d.location]
+                  .filter(Boolean)
+                  .some((v) => String(v).toLowerCase().includes(q))
+          )
+        : crmCache.dealers;
+
+    if (!crmCache.dealers.length) {
+        box.innerHTML = crmEmpty('No dealers yet.', '<button type="button" class="btn-primary" id="crmEmptyDealer"><i class="fas fa-plus"></i> Add dealer</button>');
+        $('#crmEmptyDealer')?.addEventListener('click', () => openCrmDealerForm());
+        return;
+    }
+    if (!list.length) {
+        box.innerHTML = crmEmpty('No dealer matches that search.');
+        return;
+    }
+
+    box.innerHTML = list
+        .map((d) => {
+            const contact = [d.phone, d.email].filter(Boolean).map(escapeHtml).join(' · ') || 'No contact recorded';
+            const where = [d.city, d.country].filter(Boolean).map(escapeHtml).join(', ');
+            return `<div class="crm-row" data-dealer="${d.id}">
+                <div class="crm-row-main">
+                    <div class="crm-row-title">${escapeHtml(d.name)} ${crmPill(d.status, crmToneForStatus(d.status))}</div>
+                    <div class="crm-row-sub">${contact}${where ? ' · ' + where : ''}</div>
+                    ${d.notes ? `<div class="crm-row-note">${escapeHtml(d.notes)}</div>` : ''}
+                </div>
+                <div class="crm-row-actions">
+                    <button type="button" class="btn-ghost" data-dealer-edit="${d.id}"><i class="fas fa-pen"></i> Edit</button>
+                </div>
+            </div>`;
+        })
+        .join('');
+
+    box.querySelectorAll('[data-dealer-edit]').forEach((b) =>
+        b.addEventListener('click', () => openCrmDealerForm(Number(b.dataset.dealerEdit)))
+    );
+}
+
+function openCrmDealerForm(id = null) {
+    const d = id ? crmCache.dealers.find((x) => x.id === id) : null;
+    const body = `
+        <div class="form-group">
+            <label for="crmDName">Name <span class="req">*</span></label>
+            <input type="text" id="crmDName" maxlength="200" value="${escapeHtml(d?.name || '')}" required>
+        </div>
+        <div class="form-group">
+            <label for="crmDLegal">Legal name</label>
+            <input type="text" id="crmDLegal" maxlength="200" value="${escapeHtml(d?.legalName || '')}">
+        </div>
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmDPhone">Phone</label>
+                <input type="text" id="crmDPhone" maxlength="40" value="${escapeHtml(d?.phone || '')}">
+            </div>
+            <div class="form-group">
+                <label for="crmDEmail">Email</label>
+                <input type="email" id="crmDEmail" maxlength="200" value="${escapeHtml(d?.email || '')}">
+            </div>
+        </div>
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmDWhatsapp">WhatsApp</label>
+                <input type="text" id="crmDWhatsapp" maxlength="40" value="${escapeHtml(d?.whatsapp || '')}">
+            </div>
+            <div class="form-group">
+                <label for="crmDLocation">Location</label>
+                <input type="text" id="crmDLocation" maxlength="200" value="${escapeHtml(d?.location || '')}">
+            </div>
+        </div>
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmDCity">City</label>
+                <input type="text" id="crmDCity" maxlength="100" value="${escapeHtml(d?.city || '')}">
+            </div>
+            <div class="form-group">
+                <label for="crmDStatus">Status</label>
+                <select id="crmDStatus">
+                    ${['prospect', 'active', 'inactive']
+                        .map((s) => `<option value="${s}"${(d?.status || 'prospect') === s ? ' selected' : ''}>${s}</option>`)
+                        .join('')}
+                </select>
+            </div>
+        </div>
+        <div class="form-group">
+            <label for="crmDNotes">Notes</label>
+            <textarea id="crmDNotes" rows="3" maxlength="2000">${escapeHtml(d?.notes || '')}</textarea>
+        </div>
+        <p class="muted small">Dealers have no login and no self-service access. This contact detail stays internal and is never published on the website.</p>
+    `;
+
+    openCrmModal(d ? 'Edit dealer' : 'Add dealer', body, async () => {
+        const payload = {
+            name: $('#crmDName').value.trim(),
+            legalName: $('#crmDLegal').value.trim(),
+            phone: $('#crmDPhone').value.trim(),
+            email: $('#crmDEmail').value.trim(),
+            whatsapp: $('#crmDWhatsapp').value.trim(),
+            location: $('#crmDLocation').value.trim(),
+            city: $('#crmDCity').value.trim(),
+            status: $('#crmDStatus').value,
+            notes: $('#crmDNotes').value.trim(),
+        };
+        if (!payload.name) throw new Error('Name is required');
+
+        if (d) {
+            await api(`/api/crm/dealers/${d.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+            await api(`/api/crm/dealers/${d.id}/status`, { method: 'POST', body: JSON.stringify({ status: payload.status }) });
+            showToast('Dealer updated');
+        } else {
+            await api('/api/crm/dealers', { method: 'POST', body: JSON.stringify(payload) });
+            showToast('Dealer created');
+        }
+        await loadCrmDealers();
+    });
+}
+
+/* ===== Vehicle models ===== */
+
+async function loadCrmModels() {
+    const box = $('#crmModels');
+    if (!box) return;
+    box.innerHTML = '<span class="settings-status">Loading…</span>';
+    try {
+        const data = await api('/api/crm/vehicle-models');
+        crmCache.models = data.models || [];
+        crmShowGateNotice(false);
+        renderCrmModels();
+    } catch (err) {
+        crmShowGateNotice(crmLooksUninitialised(err));
+        box.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+function crmModelLabel(m) {
+    return [m.make, m.model].filter(Boolean).join(' ') +
+        (m.variant ? ` ${m.variant}` : '') +
+        (m.trim ? ` ${m.trim}` : '') +
+        (m.modelYear ? ` (${m.modelYear})` : '');
+}
+
+function renderCrmModels() {
+    const box = $('#crmModels');
+    if (!box) return;
+
+    const q = ($('#crmModelSearch')?.value || '').trim().toLowerCase();
+    const list = q
+        ? crmCache.models.filter((m) =>
+              [m.make, m.model, m.variant, m.trim, m.modelYear].filter(Boolean).some((v) => String(v).toLowerCase().includes(q))
+          )
+        : crmCache.models;
+
+    if (!crmCache.models.length) {
+        box.innerHTML = crmEmpty('No vehicle models yet.', '<button type="button" class="btn-primary" id="crmEmptyModel"><i class="fas fa-plus"></i> Add model</button>');
+        $('#crmEmptyModel')?.addEventListener('click', () => openCrmModelForm());
+        return;
+    }
+    if (!list.length) {
+        box.innerHTML = crmEmpty('No model matches that search.');
+        return;
+    }
+
+    box.innerHTML = list
+        .map((m) => {
+            const specs = [
+                m.bodyStyle ? escapeHtml(m.bodyStyle) : '',
+                m.powertrainType ? escapeHtml(m.powertrainType) : '',
+            ].filter(Boolean).join(' · ');
+            const flagged = m.duplicateOfId !== null && m.duplicateDecision === null;
+            return `<div class="crm-row">
+                <div class="crm-row-main">
+                    <div class="crm-row-title">${escapeHtml(crmModelLabel(m))}
+                        ${crmPill(m.reviewStatus, crmToneForStatus(m.reviewStatus))}
+                        ${crmPill(m.publicationStatus)}
+                        ${flagged ? crmPill('possible duplicate', 'warn') : ''}
+                    </div>
+                    <div class="crm-row-sub">
+                        ${specs ? specs + ' · ' : ''}<code>${escapeHtml(m.publicId)}</code>
+                    </div>
+                </div>
+                <div class="crm-row-actions">
+                    <button type="button" class="btn-ghost" data-model-candidates="${m.id}"><i class="fas fa-clone"></i> Candidates</button>
+                    <button type="button" class="btn-ghost" data-model-edit="${m.id}"><i class="fas fa-pen"></i> Edit</button>
+                </div>
+            </div>`;
+        })
+        .join('');
+
+    box.querySelectorAll('[data-model-edit]').forEach((b) =>
+        b.addEventListener('click', () => openCrmModelForm(Number(b.dataset.modelEdit)))
+    );
+    box.querySelectorAll('[data-model-candidates]').forEach((b) =>
+        b.addEventListener('click', () => crmShowModelCandidates(Number(b.dataset.modelCandidates)))
+    );
+}
+
+/**
+ * Shows near-match candidates for a model.
+ *
+ * Informational only: it lists evidence and offers a duplicate flag. It never
+ * merges, and picking a candidate does not delete or alter either record.
+ */
+async function crmShowModelCandidates(id) {
+    const m = crmCache.models.find((x) => x.id === id);
+    if (!m) return;
+
+    let candidates = [];
+    let failed = null;
+    try {
+        const data = await api(
+            `/api/crm/vehicle-models/candidates?make=${encodeURIComponent(m.make)}&model=${encodeURIComponent(m.model)}` +
+                (m.modelYear ? `&modelYear=${encodeURIComponent(m.modelYear)}` : '')
+        );
+        candidates = data.candidates || [];
+    } catch (err) {
+        failed = err;
+    }
+
+    const others = candidates.filter((c) => c.id !== m.id);
+    const body = `
+        <p class="muted small" style="margin-top:0">
+            Possible matches for <strong>${escapeHtml(crmModelLabel(m))}</strong>. These are suggestions for a human to compare —
+            nothing is merged automatically, and both records always remain.
+        </p>
+        ${failed ? `<span class="settings-status">${escapeHtml(failed.message)}</span>` : ''}
+        ${
+            others.length
+                ? others
+                      .map(
+                          (c) => `<div class="crm-row">
+                    <div class="crm-row-main">
+                        <div class="crm-row-title">${escapeHtml(crmModelLabel(c))} ${c.exact ? crmPill('same key', 'warn') : ''}</div>
+                        <div class="crm-row-sub">Score: ${escapeHtml(c.score || '—')}</div>
+                    </div>
+                    <div class="crm-row-actions">
+                        <button type="button" class="btn-ghost" data-flag-dup="${c.id}"><i class="fas fa-flag"></i> Flag duplicate</button>
+                    </div>
+                </div>`
+                      )
+                      .join('')
+                : crmEmpty('No other model resembles this one.')
+        }
+    `;
+
+    openCrmModal('Duplicate candidates', body, async () => {}, { hideSave: true });
+    $('#crmModalBody')
+        .querySelectorAll('[data-flag-dup]')
+        .forEach((b) =>
+            b.addEventListener('click', async () => {
+                try {
+                    await api(`/api/crm/vehicle-models/${m.id}/duplicate`, {
+                        method: 'POST',
+                        body: JSON.stringify({ duplicateOfId: Number(b.dataset.flagDup), score: 'possible' }),
+                    });
+                    showToast('Flagged for review');
+                    closeCrmModal();
+                    await loadCrmModels();
+                } catch (err) {
+                    showToast(err.message, 'error');
+                }
+            })
+        );
+}
+
+function openCrmModelForm(id = null) {
+    const m = id ? crmCache.models.find((x) => x.id === id) : null;
+    const body = `
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmMMake">Make <span class="req">*</span></label>
+                <input type="text" id="crmMMake" maxlength="100" value="${escapeHtml(m?.make || '')}" required>
+            </div>
+            <div class="form-group">
+                <label for="crmMModel">Model <span class="req">*</span></label>
+                <input type="text" id="crmMModel" maxlength="100" value="${escapeHtml(m?.model || '')}" required>
+            </div>
+        </div>
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmMVariant">Variant</label>
+                <input type="text" id="crmMVariant" maxlength="100" value="${escapeHtml(m?.variant || '')}">
+            </div>
+            <div class="form-group">
+                <label for="crmMTrim">Trim</label>
+                <input type="text" id="crmMTrim" maxlength="100" value="${escapeHtml(m?.trim || '')}">
+            </div>
+        </div>
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmMYear">Model year</label>
+                <input type="number" id="crmMYear" min="1900" max="2100" value="${m?.modelYear ?? ''}">
+            </div>
+            <div class="form-group">
+                <label for="crmMBody">Body style</label>
+                <input type="text" id="crmMBody" maxlength="50" value="${escapeHtml(m?.bodyStyle || '')}">
+            </div>
+        </div>
+        <div class="form-group">
+            <label for="crmMPowertrain">Powertrain</label>
+            <input type="text" id="crmMPowertrain" maxlength="20" value="${escapeHtml(m?.powertrainType || '')}" placeholder="e.g. BEV">
+        </div>
+        <p class="muted small">Two models that look identical are allowed: make, model and year suggest a match but never enforce one, so distinct trims are never merged.</p>
+    `;
+
+    openCrmModal(m ? 'Edit vehicle model' : 'Add vehicle model', body, async () => {
+        const payload = {
+            make: $('#crmMMake').value.trim(),
+            model: $('#crmMModel').value.trim(),
+            variant: $('#crmMVariant').value.trim(),
+            trim: $('#crmMTrim').value.trim(),
+            modelYear: $('#crmMYear').value ? Number($('#crmMYear').value) : null,
+            bodyStyle: $('#crmMBody').value.trim(),
+            powertrainType: $('#crmMPowertrain').value.trim(),
+        };
+        if (!payload.make || !payload.model) throw new Error('Make and model are required');
+
+        if (m) {
+            await api(`/api/crm/vehicle-models/${m.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+            showToast('Model updated');
+        } else {
+            await api('/api/crm/vehicle-models', { method: 'POST', body: JSON.stringify(payload) });
+            showToast('Model created');
+        }
+        await loadCrmModels();
+    });
+}
+
+/* ===== Physical vehicles ===== */
+
+async function loadCrmVehicles() {
+    const box = $('#crmVehicles');
+    if (!box) return;
+    box.innerHTML = '<span class="settings-status">Loading…</span>';
+    try {
+        const data = await api('/api/crm/physical-vehicles');
+        crmCache.vehicles = data.vehicles || [];
+        // Listings ride along so a linked unit can show the listing's name
+        // rather than a bare id. Failure is non-fatal: the row falls back to #id.
+        if (!crmCache.listings.length) {
+            crmCache.listings = (await api('/api/crm/listings').catch(() => ({ listings: [] }))).listings || [];
+        }
+        crmShowGateNotice(false);
+        renderCrmVehicles();
+    } catch (err) {
+        crmShowGateNotice(crmLooksUninitialised(err));
+        box.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+function crmModelNameFor(modelId) {
+    const m = crmCache.models.find((x) => x.id === modelId);
+    return m ? crmModelLabel(m) : `Model #${modelId}`;
+}
+
+/** The name of a linked website listing, once listings have been loaded. */
+function crmListingNameFor(carsId) {
+    const car = (crmCache.listings || []).find((c) => c.id === carsId);
+    if (!car) return '';
+    return car.year ? `${car.name} (${car.year})` : car.name;
+}
+
+function renderCrmVehicles() {
+    const box = $('#crmVehicles');
+    if (!box) return;
+
+    const q = ($('#crmVehicleSearch')?.value || '').trim().toLowerCase();
+    const list = q
+        ? crmCache.vehicles.filter((v) => {
+              const model = crmModelNameFor(v.modelId);
+              return [v.internalRef, v.vin, v.plate, v.location, model]
+                  .filter(Boolean)
+                  .some((x) => String(x).toLowerCase().includes(q));
+          })
+        : crmCache.vehicles;
+
+    if (!crmCache.vehicles.length) {
+        box.innerHTML = crmEmpty('No physical vehicles yet.', '<button type="button" class="btn-primary" id="crmEmptyVehicle"><i class="fas fa-plus"></i> Add vehicle</button>');
+        $('#crmEmptyVehicle')?.addEventListener('click', () => openCrmVehicleForm());
+        return;
+    }
+    if (!list.length) {
+        box.innerHTML = crmEmpty('No vehicle matches that search.');
+        return;
+    }
+
+    box.innerHTML = list
+        .map((v) => {
+            const details = [
+                v.mileageKm !== null && v.mileageKm !== undefined ? `${Number(v.mileageKm).toLocaleString('en-US')} km` : '',
+                v.exteriorColor ? escapeHtml(v.exteriorColor) : '',
+                v.condition ? escapeHtml(v.condition) : '',
+                v.location ? escapeHtml(v.location) : '',
+            ].filter(Boolean).join(' · ');
+            const flagged = v.duplicateOfId !== null && v.duplicateDecision === null;
+            return `<div class="crm-row">
+                <div class="crm-row-main">
+                    <div class="crm-row-title"><code>${escapeHtml(v.internalRef)}</code>
+                        ${crmPill(v.operationalStatus, crmToneForStatus(v.operationalStatus))}
+                        ${flagged ? crmPill('possible duplicate', 'warn') : ''}
+                    </div>
+                    <div class="crm-row-sub">${escapeHtml(crmModelNameFor(v.modelId))}${details ? ' · ' + details : ''}</div>
+                    ${v.vin || v.plate ? `<div class="crm-row-note">${[v.vin ? 'VIN ' + escapeHtml(v.vin) : '', v.plate ? 'Plate ' + escapeHtml(v.plate) : ''].filter(Boolean).join(' · ')}</div>` : ''}
+                    ${
+                        v.carsId
+                            ? `<div class="crm-row-note"><i class="fas fa-link"></i> Website listing #${v.carsId}${
+                                  crmListingNameFor(v.carsId) ? ' — ' + escapeHtml(crmListingNameFor(v.carsId)) : ''
+                              }</div>`
+                            : ''
+                    }
+                </div>
+                <div class="crm-row-actions">
+                    <button type="button" class="btn-ghost" data-vehicle-candidates="${v.id}"><i class="fas fa-clone"></i> Candidates</button>
+                    <button type="button" class="btn-ghost" data-vehicle-edit="${v.id}"><i class="fas fa-pen"></i> Edit</button>
+                </div>
+            </div>`;
+        })
+        .join('');
+
+    box.querySelectorAll('[data-vehicle-edit]').forEach((b) =>
+        b.addEventListener('click', () => openCrmVehicleForm(Number(b.dataset.vehicleEdit)))
+    );
+    box.querySelectorAll('[data-vehicle-candidates]').forEach((b) =>
+        b.addEventListener('click', () => crmShowVehicleCandidates(Number(b.dataset.vehicleCandidates)))
+    );
+}
+
+async function crmShowVehicleCandidates(id) {
+    let candidates = [];
+    let failed = null;
+    try {
+        const data = await api(`/api/crm/physical-vehicles/${id}/candidates`);
+        candidates = data.candidates || [];
+    } catch (err) {
+        failed = err;
+    }
+
+    const body = `
+        <p class="muted small" style="margin-top:0">
+            Computed evidence for unit #${id}. This suggests only — no record is merged, altered or removed.
+        </p>
+        ${failed ? `<span class="settings-status">${escapeHtml(failed.message)}</span>` : ''}
+        ${
+            candidates.length
+                ? candidates
+                      .map(
+                          (c) => `<div class="crm-row">
+                    <div class="crm-row-main">
+                        <div class="crm-row-title">${escapeHtml(c.label || c.internalRef || ('Vehicle #' + c.id))} ${crmPill(c.score || '—', 'warn')}</div>
+                        <div class="crm-row-sub">${escapeHtml(c.reason || '')}</div>
+                    </div>
+                    <div class="crm-row-actions">
+                        <button type="button" class="btn-ghost" data-flag-vdup="${c.id}"><i class="fas fa-flag"></i> Flag duplicate</button>
+                    </div>
+                </div>`
+                      )
+                      .join('')
+                : crmEmpty('No other unit resembles this one.')
+        }
+    `;
+
+    openCrmModal('Duplicate evidence', body, async () => {}, { hideSave: true });
+    $('#crmModalBody')
+        .querySelectorAll('[data-flag-vdup]')
+        .forEach((b) =>
+            b.addEventListener('click', async () => {
+                try {
+                    await api(`/api/crm/physical-vehicles/${id}/duplicate`, {
+                        method: 'POST',
+                        body: JSON.stringify({ duplicateOfId: Number(b.dataset.flagVdup), score: 'possible' }),
+                    });
+                    showToast('Flagged for review');
+                    closeCrmModal();
+                    await loadCrmVehicles();
+                } catch (err) {
+                    showToast(err.message, 'error');
+                }
+            })
+        );
+}
+
+/**
+ * The "choose an existing website listing" picker (Step A).
+ *
+ * Read-only by construction: it calls `GET /api/crm/listings` to search the
+ * public inventory and stores only a `cars.id` on the CRM unit. It never offers
+ * to create, edit or publish a listing.
+ */
+let crmListingTimer = null;
+
+/** Shows which listing is currently linked to the unit being edited. */
+function crmRenderChosenListing() {
+    const box = $('#crmVListingChosen');
+    if (!box) return;
+    const id = Number($('#crmVListing').value) || null;
+    if (!id) {
+        box.innerHTML = '';
+        return;
+    }
+    const car = (crmCache.listings || []).find((c) => c.id === id);
+    box.innerHTML = `<div class="crm-chooser-chosen-row">
+        <i class="fas fa-link"></i>
+        <span>${car ? `${escapeHtml(car.name)}${car.year ? ` (${escapeHtml(String(car.year))})` : ''}` : `Inventory #${id}`}</span>
+        ${car && car.status ? crmPill(car.status, crmToneForStatus(car.status)) : ''}
+        <button type="button" class="btn-ghost" id="crmVListingClear"><i class="fas fa-xmark"></i> Unlink</button>
+    </div>`;
+    $('#crmVListingClear')?.addEventListener('click', () => {
+        $('#crmVListing').value = '';
+        crmRenderChosenListing();
+    });
+}
+
+/** Searches the existing inventory and renders pickable rows. Never links on its own. */
+async function crmSearchListings(term) {
+    const results = $('#crmVListingResults');
+    if (!results) return;
+    const q = String(term || '').trim();
+
+    try {
+        const data = await api(`/api/crm/listings?q=${encodeURIComponent(q)}`);
+        crmCache.listings = data.listings || [];
+        crmRenderChosenListing();
+
+        // With no search term, show the server's soft suggestions when it has any.
+        const shown = q
+            ? data.listings || []
+            : data.suggested && data.suggested.length
+              ? data.suggested
+              : data.listings || [];
+
+        if (!shown.length) {
+            results.innerHTML = q
+                ? '<div class="crm-chooser-empty">No listing matches that search.</div>'
+                : '<div class="crm-chooser-empty">No website listings to choose from.</div>';
+            return;
+        }
+
+        // Cap the rendered list: this is a picker, not a browser.
+        results.innerHTML = shown
+            .slice(0, 40)
+            .map(
+                (c) => `<button type="button" class="crm-chooser-item" data-listing-pick="${c.id}">
+                    <span class="crm-chooser-name">${escapeHtml(c.name)}${c.year ? ` <span class="muted">(${escapeHtml(String(c.year))})</span>` : ''}</span>
+                    ${c.status ? crmPill(c.status, crmToneForStatus(c.status)) : ''}
+                    <span class="crm-chooser-id">#${c.id}</span>
+                </button>`
+            )
+            .join('');
+
+        results.querySelectorAll('[data-listing-pick]').forEach((b) =>
+            b.addEventListener('click', () => {
+                $('#crmVListing').value = b.dataset.listingPick;
+                results.innerHTML = '';
+                const search = $('#crmVListingSearch');
+                if (search) search.value = '';
+                crmRenderChosenListing();
+            })
+        );
+    } catch (err) {
+        results.innerHTML = `<div class="crm-chooser-empty">${escapeHtml(err.message)}</div>`;
+    }
+}
+
+function initCrmListingChooser() {
+    const search = $('#crmVListingSearch');
+    if (!search) return;
+    crmRenderChosenListing();
+
+    search.addEventListener('input', () => {
+        clearTimeout(crmListingTimer);
+        crmListingTimer = setTimeout(() => crmSearchListings(search.value), 200);
+    });
+    search.addEventListener('focus', () => crmSearchListings(search.value));
+}
+
+function openCrmVehicleForm(id = null) {
+    const v = id ? crmCache.vehicles.find((x) => x.id === id) : null;
+    const modelOptions = crmCache.models
+        .map((m) => `<option value="${m.id}"${v?.modelId === m.id ? ' selected' : ''}>${escapeHtml(crmModelLabel(m))}</option>`)
+        .join('');
+
+    const body = `
+        <div class="form-group">
+            <label for="crmVModel">Canonical model <span class="req">*</span></label>
+            <select id="crmVModel" ${crmCache.models.length ? '' : 'disabled'}>
+                <option value="">Select a model…</option>
+                ${modelOptions}
+            </select>
+            ${crmCache.models.length ? '' : '<p class="muted small">Add a vehicle model first — every unit belongs to a canonical model.</p>'}
+        </div>
+
+        <!-- Step A: link to an existing website listing, read-only. -->
+        <div class="form-group">
+            <label for="crmVListingSearch">Existing website listing</label>
+            <div class="search-field">
+                <i class="fas fa-globe"></i>
+                <input type="search" id="crmVListingSearch" placeholder="Search your inventory by name, brand or year…" autocomplete="off">
+            </div>
+            <input type="hidden" id="crmVListing" value="${v?.carsId ?? ''}">
+            <div id="crmVListingChosen" class="crm-chooser-chosen"></div>
+            <div id="crmVListingResults" class="crm-chooser"></div>
+            <p class="muted small">
+                Optional. Pick the listing this car already has on the website. This only records a link — your
+                website listing is not created, changed, published or unpublished from here, and its retail price is
+                never touched.
+            </p>
+        </div>
+
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmVVin">VIN</label>
+                <input type="text" id="crmVVin" maxlength="40" value="${escapeHtml(v?.vin || '')}">
+            </div>
+            <div class="form-group">
+                <label for="crmVPlate">Plate</label>
+                <input type="text" id="crmVPlate" maxlength="20" value="${escapeHtml(v?.plate || '')}">
+            </div>
+        </div>
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmVMileage">Mileage (km)</label>
+                <input type="number" id="crmVMileage" min="0" step="1" value="${v?.mileageKm ?? ''}">
+            </div>
+            <div class="form-group">
+                <label for="crmVCondition">Condition</label>
+                <input type="text" id="crmVCondition" maxlength="40" value="${escapeHtml(v?.condition || '')}">
+            </div>
+        </div>
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmVExterior">Exterior colour</label>
+                <input type="text" id="crmVExterior" maxlength="50" value="${escapeHtml(v?.exteriorColor || '')}">
+            </div>
+            <div class="form-group">
+                <label for="crmVInterior">Interior colour</label>
+                <input type="text" id="crmVInterior" maxlength="50" value="${escapeHtml(v?.interiorColor || '')}">
+            </div>
+        </div>
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmVLocation">Location</label>
+                <input type="text" id="crmVLocation" maxlength="200" value="${escapeHtml(v?.location || '')}">
+            </div>
+            <div class="form-group">
+                <label for="crmVOperational">Operational status</label>
+                <select id="crmVOperational">
+                    ${['available', 'reserved', 'sold', 'in_transit', 'unknown']
+                        .map((s) => `<option value="${s}"${(v?.operationalStatus || 'unknown') === s ? ' selected' : ''}>${s.replace('_', ' ')}</option>`)
+                        .join('')}
+                </select>
+            </div>
+        </div>
+        <p class="muted small">This is an internal record of one physical car. Its status is separate from anything on the public site.</p>
+    `;
+
+    openCrmModal(v ? 'Edit physical vehicle' : 'Add physical vehicle', body, async () => {
+        const modelId = Number($('#crmVModel').value);
+        if (!modelId) throw new Error('A canonical model is required');
+        const payload = {
+            vin: $('#crmVVin').value.trim(),
+            plate: $('#crmVPlate').value.trim(),
+            mileageKm: $('#crmVMileage').value === '' ? null : Number($('#crmVMileage').value),
+            condition: $('#crmVCondition').value.trim(),
+            exteriorColor: $('#crmVExterior').value.trim(),
+            interiorColor: $('#crmVInterior').value.trim(),
+            location: $('#crmVLocation').value.trim(),
+            operationalStatus: $('#crmVOperational').value,
+            // Step A link. Empty string means "no listing chosen" and must clear
+            // an existing link, so it is sent as an explicit null.
+            carsId: $('#crmVListing').value === '' ? null : Number($('#crmVListing').value),
+        };
+        if (payload.mileageKm !== null && payload.mileageKm < 0) throw new Error('Mileage cannot be negative');
+        if (v) {
+            await api(`/api/crm/physical-vehicles/${v.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+            showToast('Vehicle updated');
+        } else {
+            await api('/api/crm/physical-vehicles', { method: 'POST', body: JSON.stringify({ ...payload, modelId }) });
+            showToast('Vehicle created');
+        }
+        await loadCrmVehicles();
+    });
+
+    // The picker lives in the modal body, so it is wired after the body exists.
+    initCrmListingChooser();
+}
+
+/* ===== Dealer offers ===== */
+
+async function loadCrmOffers() {
+    const box = $('#crmOffers');
+    if (!box) return;
+    box.innerHTML = '<span class="settings-status">Loading…</span>';
+    try {
+        // Dealers and vehicles are loaded alongside offers because a row shows
+        // the dealer's name and the vehicle's internal reference. Without them
+        // the row would fall back to "#1" for both, which is unreadable.
+        const [data] = await Promise.all([
+            api('/api/crm/dealer-offers'),
+            crmCache.dealers.length ? Promise.resolve(null) : loadCrmDealers().catch(() => null),
+            crmCache.vehicles.length ? Promise.resolve(null) : loadCrmVehicles().catch(() => null),
+        ]);
+        crmCache.offers = data.offers || [];
+        crmShowGateNotice(false);
+        renderCrmOffers();
+    } catch (err) {
+        crmShowGateNotice(crmLooksUninitialised(err));
+        box.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+function crmDealerNameFor(dealerId) {
+    const d = crmCache.dealers.find((x) => x.id === dealerId);
+    return d ? d.name : `Dealer #${dealerId}`;
+}
+
+function renderCrmOffers() {
+    const box = $('#crmOffers');
+    if (!box) return;
+
+    const q = ($('#crmOfferSearch')?.value || '').trim().toLowerCase();
+    const list = q
+        ? crmCache.offers.filter((o) => {
+              const dealer = crmDealerNameFor(o.dealerId);
+              const vehicle = (crmCache.vehicles.find((v) => v.id === o.physicalVehicleId) || {}).internalRef || '';
+              return [dealer, vehicle, o.status, o.availability, String(o.askingPrice ?? '')]
+                  .some((x) => String(x).toLowerCase().includes(q));
+          })
+        : crmCache.offers;
+
+    if (!crmCache.offers.length) {
+        box.innerHTML = crmEmpty('No dealer offers yet.', '<button type="button" class="btn-primary" id="crmEmptyOffer"><i class="fas fa-plus"></i> Add offer</button>');
+        $('#crmEmptyOffer')?.addEventListener('click', () => openCrmOfferForm());
+        return;
+    }
+    if (!list.length) {
+        box.innerHTML = crmEmpty('No offer matches that search.');
+        return;
+    }
+
+    box.innerHTML = list
+        .map((o) => {
+            const vehicle = crmCache.vehicles.find((v) => v.id === o.physicalVehicleId);
+            const verified = o.verifiedAt ? `verified ${crmTimestamp(o.verifiedAt)}` : 'never verified';
+            const isActive = o.status === 'active';
+            return `<div class="crm-row">
+                <div class="crm-row-main">
+                    <div class="crm-row-title">${escapeHtml(crmDealerNameFor(o.dealerId))} → <code>${escapeHtml(vehicle?.internalRef || `#${o.physicalVehicleId}`)}</code>
+                        ${crmPill(o.status, crmToneForStatus(o.status))}
+                        ${crmPill(o.availability, crmToneForStatus(o.availability))}
+                    </div>
+                    <div class="crm-row-sub">
+                        <strong>${crmMoney(o.askingPrice)}</strong> · ${escapeHtml(verified)}
+                        ${o.sourceUrl ? ` · <a href="${escapeHtml(o.sourceUrl)}" target="_blank" rel="noopener noreferrer">source</a>` : ''}
+                    </div>
+                    ${o.notes ? `<div class="crm-row-note">${escapeHtml(o.notes)}</div>` : ''}
+                </div>
+                <div class="crm-row-actions">
+                    <button type="button" class="btn-ghost" data-offer-photos="${o.id}"><i class="fas fa-image"></i> Photos</button>
+                    <button type="button" class="btn-ghost" data-offer-price="${o.id}"><i class="fas fa-money-bill-wave"></i> Price</button>
+                    <button type="button" class="btn-ghost" data-offer-verify="${o.id}" ${isActive ? '' : 'disabled title="Activate the offer first"'}><i class="fas fa-check"></i> Verify</button>
+                    ${
+                        isActive
+                            ? `<button type="button" class="btn-ghost" data-offer-withdraw="${o.id}"><i class="fas fa-ban"></i> Withdraw</button>`
+                            : `<button type="button" class="btn-ghost" data-offer-activate="${o.id}" ${o.status === 'withdrawn' || o.status === 'archived' ? 'disabled' : ''}><i class="fas fa-circle-check"></i> Activate</button>`
+                    }
+                    <button type="button" class="btn-ghost" data-offer-edit="${o.id}"><i class="fas fa-pen"></i> Edit</button>
+                </div>
+            </div>`;
+        })
+        .join('');
+
+    box.querySelectorAll('[data-offer-edit]').forEach((b) => b.addEventListener('click', () => openCrmOfferForm(Number(b.dataset.offerEdit))));
+    box.querySelectorAll('[data-offer-photos]').forEach((b) => b.addEventListener('click', () => crmShowOfferPhotos(Number(b.dataset.offerPhotos))));
+    box.querySelectorAll('[data-offer-price]').forEach((b) => b.addEventListener('click', () => crmPromptPrice(Number(b.dataset.offerPrice))));
+    box.querySelectorAll('[data-offer-verify]').forEach((b) => b.addEventListener('click', () => crmOfferAction(Number(b.dataset.offerVerify), 'verify', 'Offer marked verified')));
+    box.querySelectorAll('[data-offer-withdraw]').forEach((b) =>
+        b.addEventListener('click', () => {
+            const id = Number(b.dataset.offerWithdraw);
+            askConfirm('Withdraw this offer? It stays in history but is no longer active.', async () => {
+                await crmOfferAction(id, 'withdraw', 'Offer withdrawn', { reason: 'withdrawn from admin' });
+            }, 'Withdraw offer');
+        })
+    );
+    box.querySelectorAll('[data-offer-activate]').forEach((b) => b.addEventListener('click', () => crmOfferAction(Number(b.dataset.offerActivate), 'activate', 'Offer activated')));
+}
+
+/** Runs a one-shot offer transition and refreshes the list. */
+async function crmOfferAction(id, action, successMsg, payload = {}) {
+    try {
+        await api(`/api/crm/dealer-offers/${id}/${action}`, { method: 'POST', body: JSON.stringify(payload) });
+        showToast(successMsg);
+        await loadCrmOffers();
+    } catch (err) {
+        // The one-active-offer rule answers 409 with a plain sentence; show it.
+        showToast(err.message, 'error');
+    }
+}
+
+function crmPromptPrice(id) {
+    const o = crmCache.offers.find((x) => x.id === id);
+    const body = `
+        <div class="form-group">
+            <label for="crmOPriceNew">Asking price (whole RWF)</label>
+            <input type="number" id="crmOPriceNew" min="0" step="1" value="${o?.askingPrice ?? ''}">
+            <p class="muted small">Whole RWF only. Decimal amounts are rejected. This is the dealer's asking price and is never published as a retail price.</p>
+        </div>
+    `;
+    openCrmModal('Record asking price', body, async () => {
+        const raw = $('#crmOPriceNew').value;
+        if (raw === '') throw new Error('Enter an amount, or leave the field and cancel');
+        const n = Number(raw);
+        if (!Number.isInteger(n)) throw new Error('Price must be a whole number of RWF');
+        if (n < 0) throw new Error('Price cannot be negative');
+
+        await api(`/api/crm/dealer-offers/${id}/price`, { method: 'POST', body: JSON.stringify({ askingPrice: n }) });
+        showToast('Price recorded');
+        await loadCrmOffers();
+    });
+}
+
+function openCrmOfferForm(id = null) {
+    const o = id ? crmCache.offers.find((x) => x.id === id) : null;
+    const dealerOptions = crmCache.dealers
+        .map((d) => `<option value="${d.id}"${o?.dealerId === d.id ? ' selected' : ''}>${escapeHtml(d.name)}</option>`)
+        .join('');
+    const vehicleOptions = crmCache.vehicles
+        .map((v) => `<option value="${v.id}"${o?.physicalVehicleId === v.id ? ' selected' : ''}>${escapeHtml(v.internalRef)} — ${escapeHtml(crmModelNameFor(v.modelId))}</option>`)
+        .join('');
+
+    const canPick = crmCache.dealers.length > 0 && crmCache.vehicles.length > 0;
+
+    const body = `
+        ${canPick ? '' : '<div class="notice"><i class="fas fa-circle-info"></i> Add at least one dealer and one physical vehicle before creating an offer.</div>'}
+        <div class="form-group">
+            <label for="crmODealer">Dealer <span class="req">*</span></label>
+            <select id="crmODealer" ${o ? 'disabled' : ''}>
+                <option value="">Select a dealer…</option>
+                ${dealerOptions}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="crmOVehicle">Physical vehicle <span class="req">*</span></label>
+            <select id="crmOVehicle" ${o ? 'disabled' : ''}>
+                <option value="">Select a vehicle…</option>
+                ${vehicleOptions}
+            </select>
+        </div>
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmOPrice">Asking price (whole RWF)</label>
+                <input type="number" id="crmOPrice" min="0" step="1" value="${o?.askingPrice ?? ''}">
+            </div>
+            <div class="form-group">
+                <label for="crmOCurrency">Currency</label>
+                <input type="text" id="crmOCurrency" maxlength="3" value="${escapeHtml(o?.currency || 'RWF')}">
+            </div>
+        </div>
+        <div class="form-group">
+            <label for="crmOAvailability">Availability</label>
+            <select id="crmOAvailability">
+                ${['unknown', 'unconfirmed', 'confirmed', 'withdrawn', 'expired']
+                    .map((s) => `<option value="${s}"${(o?.availability || 'unknown') === s ? ' selected' : ''}>${s}</option>`)
+                    .join('')}
+            </select>
+            <p class="muted small">Availability is what the dealer reported, not a guarantee. Public wording always says to contact Derrick Motors to confirm.</p>
+        </div>
+        <div class="form-group">
+            <label for="crmOSource">Source URL</label>
+            <input type="url" id="crmOSource" maxlength="500" value="${escapeHtml(o?.sourceUrl || '')}">
+        </div>
+        <div class="form-group">
+            <label for="crmONotes">Notes</label>
+            <textarea id="crmONotes" rows="3" maxlength="2000">${escapeHtml(o?.notes || '')}</textarea>
+        </div>
+        ${o ? '' : '<p class="muted small">A new offer is saved as a draft. Activate it deliberately — at most one offer per dealer and vehicle may be active at a time.</p>'}
+    `;
+
+    openCrmModal(o ? 'Edit offer' : 'Add dealer offer', body, async () => {
+        const priceRaw = $('#crmOPrice').value;
+        let askingPrice = null;
+        if (priceRaw !== '') {
+            const n = Number(priceRaw);
+            if (!Number.isInteger(n)) throw new Error('Price must be a whole number of RWF');
+            if (n < 0) throw new Error('Price cannot be negative');
+            askingPrice = n;
+        }
+
+        if (o) {
+            await api(`/api/crm/dealer-offers/${o.id}`, {
+                method: 'PUT',
+                body: JSON.stringify({
+                    currency: $('#crmOCurrency').value.trim(),
+                    sourceUrl: $('#crmOSource').value.trim(),
+                    notes: $('#crmONotes').value.trim(),
+                }),
+            });
+            await api(`/api/crm/dealer-offers/${o.id}/availability`, {
+                method: 'POST',
+                body: JSON.stringify({ availability: $('#crmOAvailability').value }),
+            });
+            if (askingPrice !== (o.askingPrice ?? null)) {
+                await api(`/api/crm/dealer-offers/${o.id}/price`, { method: 'POST', body: JSON.stringify({ askingPrice }) });
+            }
+            showToast('Offer updated');
+        } else {
+            const dealerId = Number($('#crmODealer').value);
+            const physicalVehicleId = Number($('#crmOVehicle').value);
+            if (!dealerId) throw new Error('A dealer is required');
+            if (!physicalVehicleId) throw new Error('A physical vehicle is required');
+            await api('/api/crm/dealer-offers', {
+                method: 'POST',
+                body: JSON.stringify({
+                    dealerId,
+                    physicalVehicleId,
+                    askingPrice,
+                    currency: $('#crmOCurrency').value.trim() || 'RWF',
+                    availability: $('#crmOAvailability').value,
+                    sourceUrl: $('#crmOSource').value.trim(),
+                    notes: $('#crmONotes').value.trim(),
+                }),
+            });
+            showToast('Offer created as a draft');
+        }
+        await loadCrmOffers();
+    });
+}
+
+/**
+ * Shows an offer's photo references.
+ *
+ * Read-only by design. Under the approved private-storage decision (P1) photos
+ * live in a private bucket and are reached through short-lived signed URLs; that
+ * signing path is not implemented and the reference convention is still an open
+ * decision, so this screen deliberately renders the stored reference as **text**
+ * and never fabricates a public URL.
+ */
+async function crmShowOfferPhotos(offerId) {
+    let photos = [];
+    let representative = [];
+    let failed = null;
+    try {
+        const data = await api(`/api/crm/dealer-offers/${offerId}/photos`);
+        photos = data.photos || [];
+        representative = data.representative || [];
+    } catch (err) {
+        failed = err;
+    }
+
+    const body = `
+        <p class="muted small" style="margin-top:0">
+            Photo references only. Images are held in private storage and are not linked from here — no public URL is ever
+            created for a dealer photo, and marking one for publication is a separate, explicit decision.
+        </p>
+        ${failed ? `<span class="settings-status">${escapeHtml(failed.message)}</span>` : ''}
+        ${
+            photos.length
+                ? photos
+                      .map(
+                          (p) => `<div class="crm-row">
+                    <div class="crm-row-main">
+                        <div class="crm-row-title"><code>${escapeHtml(p.url)}</code>
+                            ${p.isRepresentative ? crmPill('representative', 'ok') : ''}
+                            ${p.archivedAt ? crmPill('archived', 'muted') : ''}
+                        </div>
+                        <div class="crm-row-sub">position ${p.position}${p.attribution ? ' · ' + escapeHtml(p.attribution) : ''}</div>
+                    </div>
+                </div>`
+                      )
+                      .join('')
+                : crmEmpty('No photos recorded for this offer.')
+        }
+        <div class="crm-form-grid" style="margin-top:14px">
+            <div class="form-group">
+                <label for="crmPhotoRef">Add a photo reference</label>
+                <input type="text" id="crmPhotoRef" maxlength="500" placeholder="e.g. offers/2026/abc.jpg">
+            </div>
+        </div>
+        <button type="button" class="btn-ghost" id="crmPhotoAdd"><i class="fas fa-plus"></i> Attach reference</button>
+        <p class="muted small">${representative.length} photo${representative.length === 1 ? '' : 's'} currently marked representative.</p>
+    `;
+
+    openCrmModal('Offer photos', body, async () => {}, { hideSave: true });
+    $('#crmPhotoAdd')?.addEventListener('click', async () => {
+        const ref = ($('#crmPhotoRef')?.value || '').trim();
+        if (!ref) return showToast('Enter a reference first', 'error');
+        try {
+            await api(`/api/crm/dealer-offers/${offerId}/photos`, { method: 'POST', body: JSON.stringify({ reference: ref }) });
+            showToast('Reference stored');
+            closeCrmModal();
+            crmShowOfferPhotos(offerId);
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    });
+}
+
+/* ===== Duplicate review ===== */
+
+async function loadCrmDuplicates() {
+    const box = $('#crmDuplicates');
+    if (!box) return;
+    box.innerHTML = '<span class="settings-status">Loading…</span>';
+    try {
+        const [m, v] = await Promise.all([
+            api('/api/crm/vehicle-models').catch(() => ({ models: [] })),
+            api('/api/crm/physical-vehicles').catch(() => ({ vehicles: [] })),
+        ]);
+        crmCache.models = m.models || [];
+        crmCache.vehicles = v.vehicles || [];
+        crmShowGateNotice(false);
+        renderCrmDuplicates();
+    } catch (err) {
+        crmShowGateNotice(crmLooksUninitialised(err));
+        box.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+function renderCrmDuplicates() {
+    const box = $('#crmDuplicates');
+    if (!box) return;
+
+    const flaggedModels = crmCache.models.filter((m) => m.duplicateOfId !== null);
+    const flaggedVehicles = crmCache.vehicles.filter((v) => v.duplicateOfId !== null);
+
+    if (!flaggedModels.length && !flaggedVehicles.length) {
+        box.innerHTML = crmEmpty('No suspected duplicates. Nothing has been flagged for review.');
+        return;
+    }
+
+    const modelRows = flaggedModels
+        .map((m) => {
+            const other = crmCache.models.find((x) => x.id === m.duplicateOfId);
+            const decided = m.duplicateDecision !== null;
+            return `<div class="crm-row">
+                <div class="crm-row-main">
+                    <div class="crm-row-title">${escapeHtml(crmModelLabel(m))}
+                        ${crmPill(m.duplicateScore || 'possible', 'warn')}
+                        ${decided ? crmPill('decided: ' + m.duplicateDecision, 'ok') : crmPill('awaiting decision')}
+                    </div>
+                    <div class="crm-row-sub">Looks like: ${other ? escapeHtml(crmModelLabel(other)) : `#${m.duplicateOfId}`}${decided ? ` · by ${escapeHtml(m.duplicateDecidedBy || '—')} at ${crmTimestamp(m.duplicateDecidedAt)}` : ''}</div>
+                </div>
+                ${
+                    decided
+                        ? ''
+                        : `<div class="crm-row-actions">
+                            <button type="button" class="btn-ghost" data-model-same="${m.id}"><i class="fas fa-clone"></i> Mark same</button>
+                            <button type="button" class="btn-ghost" data-model-distinct="${m.id}"><i class="fas fa-check"></i> Mark distinct</button>
+                        </div>`
+                }
+            </div>`;
+        })
+        .join('');
+
+    const vehicleRows = flaggedVehicles
+        .map((v) => {
+            const decided = v.duplicateDecision !== null;
+            return `<div class="crm-row">
+                <div class="crm-row-main">
+                    <div class="crm-row-title"><code>${escapeHtml(v.internalRef)}</code>
+                        ${crmPill(v.duplicateScore || 'possible', 'warn')}
+                        ${decided ? crmPill('decided: ' + v.duplicateDecision, 'ok') : crmPill('awaiting decision')}
+                    </div>
+                    <div class="crm-row-sub">Looks like unit #${v.duplicateOfId}${decided ? ` · decided at ${crmTimestamp(v.duplicateDecidedAt)}` : ''}</div>
+                </div>
+                ${
+                    decided
+                        ? ''
+                        : `<div class="crm-row-actions">
+                            <button type="button" class="btn-ghost" data-vehicle-same="${v.id}"><i class="fas fa-clone"></i> Mark same</button>
+                            <button type="button" class="btn-ghost" data-vehicle-distinct="${v.id}"><i class="fas fa-check"></i> Mark distinct</button>
+                        </div>`
+                }
+            </div>`;
+        })
+        .join('');
+
+    box.innerHTML =
+        (modelRows ? `<h4 class="crm-subhead">Vehicle models</h4>${modelRows}` : '') +
+        (vehicleRows ? `<h4 class="crm-subhead">Physical vehicles</h4>${vehicleRows}` : '');
+
+    const decide = async (kind, id, decision) => {
+        try {
+            await api(`/api/crm/${kind === 'model' ? 'vehicle-models' : 'physical-vehicles'}/${id}/duplicate`, {
+                method: 'POST',
+                body: JSON.stringify({ decision }),
+            });
+            showToast(decision === 'same' ? 'Recorded as the same' : 'Recorded as distinct');
+            await loadCrmDuplicates();
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    box.querySelectorAll('[data-model-same]').forEach((b) => b.addEventListener('click', () => decide('model', Number(b.dataset.modelSame), 'same')));
+    box.querySelectorAll('[data-model-distinct]').forEach((b) => b.addEventListener('click', () => decide('model', Number(b.dataset.modelDistinct), 'distinct')));
+    box.querySelectorAll('[data-vehicle-same]').forEach((b) => b.addEventListener('click', () => decide('vehicle', Number(b.dataset.vehicleSame), 'same')));
+    box.querySelectorAll('[data-vehicle-distinct]').forEach((b) => b.addEventListener('click', () => decide('vehicle', Number(b.dataset.vehicleDistinct), 'distinct')));
+}
+
+/* ===== Activity history ===== */
+
+async function loadCrmActivity() {
+    const box = $('#crmActivity');
+    if (!box) return;
+    box.innerHTML = '<span class="settings-status">Loading…</span>';
+    try {
+        const data = await api('/api/crm/activity?limit=200');
+        crmCache.activity = data.events || [];
+        crmShowGateNotice(false);
+        renderCrmActivity();
+    } catch (err) {
+        crmShowGateNotice(crmLooksUninitialised(err));
+        box.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+function crmActionLabel(action) {
+    return String(action || '').replace(/_/g, ' ');
+}
+
+function renderCrmActivity() {
+    const box = $('#crmActivity');
+    if (!box) return;
+
+    const q = ($('#crmActivityFilter')?.value || '').trim().toLowerCase();
+    const list = q ? crmCache.activity.filter((e) => String(e.action).toLowerCase().includes(q)) : crmCache.activity;
+
+    if (!crmCache.activity.length) {
+        box.innerHTML = crmEmpty('No activity recorded yet. Actions taken here are logged automatically.');
+        return;
+    }
+    if (!list.length) {
+        box.innerHTML = crmEmpty('No activity matches that filter.');
+        return;
+    }
+
+    box.innerHTML = list
+        .map((e) => {
+            let detail = '';
+            if (e.detailJson) {
+                try {
+                    const parsed = JSON.parse(e.detailJson);
+                    detail = Object.keys(parsed).length ? JSON.stringify(parsed) : '';
+                } catch {
+                    detail = '';
+                }
+            }
+            return `<div class="crm-row crm-row-tight">
+                <div class="crm-row-main">
+                    <div class="crm-row-title">${escapeHtml(crmActionLabel(e.action))} ${crmPill(e.subjectType, 'muted')}</div>
+                    <div class="crm-row-sub">#${e.subjectId} · ${crmTimestamp(e.createdAt)} · by ${escapeHtml(e.actor || 'admin')}</div>
+                    ${detail ? `<div class="crm-row-note"><code>${escapeHtml(detail)}</code></div>` : ''}
+                </div>
+            </div>`;
+        })
+        .join('');
+}
+
+/* ===== CRM modal ===== */
+
+let crmModalSaveHandler = null;
+
+function openCrmModal(title, bodyHtml, onSave, options = {}) {
+    const modal = $('#crmModal');
+    if (!modal) return;
+    $('#crmModalTitle').textContent = title;
+    $('#crmModalBody').innerHTML = bodyHtml;
+    $('#crmModalSave').hidden = !!options.hideSave;
+    crmModalSaveHandler = onSave;
+    modal.style.display = 'flex';
+}
+
+function closeCrmModal() {
+    const modal = $('#crmModal');
+    if (modal) modal.style.display = 'none';
+    crmModalSaveHandler = null;
+}
+
+function setCrmModalBusy(busy) {
+    const btn = $('#crmModalSave');
+    if (!btn) return;
+    btn.disabled = busy;
+    btn.innerHTML = busy
+        ? '<i class="fas fa-spinner fa-spin"></i> Saving…'
+        : '<i class="fas fa-floppy-disk"></i> Save';
+}
+
+function initCrm() {
+    const tabs = $('#crmTabs');
+    if (!tabs) return;
+
+    tabs.querySelectorAll('.disc-tab').forEach((b) =>
+        b.addEventListener('click', () => crmSwitchTab(b.dataset.crmTab))
+    );
+
+    $('#crmRefreshBtn')?.addEventListener('click', () => crmSwitchTab(crmTab));
+    $('#crmDealerSearch')?.addEventListener('input', renderCrmDealers);
+    $('#crmModelSearch')?.addEventListener('input', renderCrmModels);
+    $('#crmVehicleSearch')?.addEventListener('input', renderCrmVehicles);
+    $('#crmOfferSearch')?.addEventListener('input', renderCrmOffers);
+    $('#crmActivityFilter')?.addEventListener('input', renderCrmActivity);
+
+    // Add buttons must load the lists those forms depend on first.
+    $('#crmDealerAddBtn')?.addEventListener('click', () => openCrmDealerForm());
+    $('#crmModelAddBtn')?.addEventListener('click', () => openCrmModelForm());
+    $('#crmVehicleAddBtn')?.addEventListener('click', async () => {
+        if (!crmCache.models.length) await loadCrmModels().catch(() => {});
+        openCrmVehicleForm();
+    });
+    $('#crmOfferAddBtn')?.addEventListener('click', async () => {
+        await Promise.all([loadCrmDealers().catch(() => {}), loadCrmVehicles().catch(() => {})]);
+        openCrmOfferForm();
+    });
+
+    $('#crmModalClose')?.addEventListener('click', closeCrmModal);
+    $('#crmModalCancel')?.addEventListener('click', closeCrmModal);
+    $('#crmModal')?.addEventListener('click', (e) => {
+        if (e.target === $('#crmModal')) closeCrmModal();
+    });
+
+    // Saving twice is prevented by disabling the button while the request is in
+    // flight, and the form is only closed once the write succeeded — so a failed
+    // request leaves the administrator's typed values in place.
+    $('#crmModalSave')?.addEventListener('click', async () => {
+        if (!crmModalSaveHandler) return;
+        setCrmModalBusy(true);
+        try {
+            await crmModalSaveHandler();
+            closeCrmModal();
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            setCrmModalBusy(false);
+        }
+    });
+
+    window.__loadCrm = () => crmSwitchTab(crmTab);
+}
+
 
 /* ===== Service worker (admin PWA) =====
    Registered here rather than from an inline <script> in index.html so the

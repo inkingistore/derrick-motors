@@ -11,6 +11,17 @@
     var WA_NUMBER = '250796882681';
     var EMAIL = 'info@derrickmotors.rw';
 
+    // One brand lockup, used by both the header and the footer so they can
+    // never drift apart. The logo PNG has a solid black background and the
+    // chrome is dark, so it sits flush; `alt` carries the name for screen
+    // readers and for the case when the image fails to load.
+    var LOGO_SRC = '/images/logo-header.png';
+    function brandLockup() {
+        return '<a href="/" class="brand" aria-label="DERRICK Motors">' +
+            '<img class="brand-logo" src="' + LOGO_SRC + '" width="216" height="54" alt="DERRICK Motors" decoding="async">' +
+            '</a>';
+    }
+
     // Social profiles. Each is independent: they were all pointing at WhatsApp,
     // which sent every icon to the same chat. Set a real profile URL here and
     // the matching icon links to it; leave one blank and its icon is dropped
@@ -204,10 +215,7 @@
         mount.innerHTML =
             '<header class="header">' +
                 '<div class="header-inner">' +
-                    '<a href="/" class="brand" aria-label="DERRICK Motors">' +
-                        '<span class="brand-mark">DM</span>' +
-                        '<span class="brand-name">DERRICK <em>Motors</em></span>' +
-                    '</a>' +
+                    brandLockup() +
                     '<nav class="header-nav" id="headerNav">' + links + '</nav>' +
                     '<div class="header-actions">' +
                         '<a href="tel:' + PHONE_TEL + '" class="header-phone" aria-label="Hamagara ' + PHONE_DISPLAY + '"><i class="fas fa-phone"></i><span>' + PHONE_DISPLAY + '</span></a>' +
@@ -242,10 +250,7 @@
             '<footer class="footer">' +
                 '<div class="footer-grid">' +
                     '<div>' +
-                        '<a href="/" class="brand">' +
-                            '<span class="brand-mark">DM</span>' +
-                            '<span class="brand-name">DERRICK <em>Motors</em></span>' +
-                        '</a>' +
+                        brandLockup() +
                         '<p style="margin-top:14px;font-size:13px;color:var(--muted)">Dukurikire cyangwa utwandikire — urugendo rwo kubona imodoka yawe rutangirira hano.</p>' +
                         '<div class="footer-social">' +
                             socialIcon('whatsapp', 'WhatsApp', 'fab fa-whatsapp', 'wa') +

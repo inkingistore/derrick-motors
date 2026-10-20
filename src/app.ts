@@ -16,6 +16,7 @@ import { enrichRouter } from './routes/enrich';
 import { leadsRouter } from './routes/leads';
 import { chargingRouter } from './routes/charging';
 import { discoveryRouter } from './routes/discovery';
+import { crmRouter } from './routes/crm';
 import { cronRouter } from './routes/cron';
 import { settingsRouter, categoriesRouter } from './routes/settings';
 import { healthRouter } from './routes/health';
@@ -145,6 +146,12 @@ export function createApp(): Express {
   app.use('/api/categories', categoriesRouter);
   app.use('/api/charging', chargingRouter);
   app.use('/api/discovery', discoveryRouter);
+  // Internal CRM: dealers, models, units, offers, photos, activity. Every route
+  // is `requireAdmin`; nothing here is reachable from the public site. Note that
+  // the router deliberately does NOT register its schema — the tables are created
+  // only where `crm-schema.ts` is imported explicitly (the isolated tests today),
+  // so wiring this in does not create tables anywhere.
+  app.use('/api/crm', crmRouter);
   app.use('/api/cron', cronRouter);
   app.use('/api/health', healthRouter);
 

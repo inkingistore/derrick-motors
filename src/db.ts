@@ -9,6 +9,7 @@ import { sql, DB_PATH } from './db/connection';
 import { cars } from './db/cars';
 import { leads } from './db/leads';
 import { settings, DEFAULT_CATEGORIES } from './db/settings';
+import { scrapedSites } from './db/scraped-sites';
 import * as charging from './db/charging';
 
 export const carsNamespace = cars;
@@ -19,6 +20,7 @@ export const db = {
   cars,
   leads,
   settings,
+  scrapedSites,
   charging,
 };
 
@@ -86,6 +88,7 @@ export {
   cars,
   leads,
   settings,
+  scrapedSites,
   charging,
   migrateFromJson,
   DB_PATH,

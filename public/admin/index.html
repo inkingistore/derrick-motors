@@ -6,6 +6,8 @@
     <title>DERRICK Motors Admin</title>
     <meta name="robots" content="noindex, nofollow">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -22,7 +24,7 @@
     <!-- ===== Login ===== -->
     <div class="login-screen" id="loginScreen">
         <div class="login-card">
-            <div class="login-logo"><i class="fas fa-gem"></i></div>
+            <div class="login-logo"><img src="/images/logo-mark.png" width="180" height="180" alt="DERRICK Motors"></div>
             <h1>DERRICK <span>Motors</span></h1>
             <p class="login-sub">Admin Dashboard</p>
             <form id="loginForm">
@@ -46,8 +48,8 @@
 
         <aside class="app-sidebar" id="appSidebar">
             <div class="brand">
-                <span class="brand-mark"><i class="fas fa-gem"></i></span>
-                <span class="brand-text">DERRICK <b>Motors</b></span>
+                <img class="brand-logo" src="/images/logo-header.png" width="216" height="54" alt="DERRICK Motors">
+                <img class="brand-logo-sm" src="/images/logo-mark.png" width="180" height="180" alt="DERRICK Motors">
             </div>
             <nav class="nav" aria-label="Admin sections">
                 <a class="nav-item" href="#/dashboard" data-view="dashboard"><i class="fas fa-gauge-high"></i><span>Dashboard</span></a>
@@ -56,6 +58,7 @@
                 <a class="nav-item" href="#/testdrives" data-view="testdrives"><i class="fas fa-calendar-check"></i><span>Test Drives</span></a>
                 <a class="nav-item" href="#/charging" data-view="charging"><i class="fas fa-bolt"></i><span>EV Charging</span></a>
                 <a class="nav-item" href="#/catalogue" data-view="catalogue"><i class="fas fa-globe"></i><span>EV Catalogue &amp; Imports</span></a>
+                <a class="nav-item" href="#/crm" data-view="crm"><i class="fas fa-address-book"></i><span>CRM</span></a>
                 <a class="nav-item" href="#/ai" data-view="ai"><i class="fas fa-robot"></i><span>AI Tools</span></a>
                 <a class="nav-item" href="#/reports" data-view="reports"><i class="fas fa-chart-line"></i><span>Reports &amp; Analytics</span></a>
                 <a class="nav-item" href="#/settings" data-view="settings"><i class="fas fa-palette"></i><span>Website Settings</span></a>
@@ -503,6 +506,122 @@
                     </div>
                 </section>
 
+                <!-- ===== CRM ===== -->
+                <section class="view" id="view-crm" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>CRM</h2>
+                            <p class="muted">Dealers, vehicle models, physical vehicles and offers. Internal only — nothing here is visible on the public website.</p>
+                        </div>
+                        <div class="view-actions">
+                            <button type="button" class="btn-ghost" id="crmRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button>
+                        </div>
+                    </div>
+
+                    <div class="settings-card">
+                        <div class="settings-body">
+                            <div id="crmGateNotice" class="notice" hidden></div>
+
+                            <div class="disc-tabs" role="tablist" id="crmTabs">
+                                <button type="button" class="disc-tab active" data-crm-tab="overview" role="tab"><i class="fas fa-gauge-high"></i> Dashboard</button>
+                                <button type="button" class="disc-tab" data-crm-tab="dealers" role="tab"><i class="fas fa-handshake"></i> Dealers</button>
+                                <button type="button" class="disc-tab" data-crm-tab="models" role="tab"><i class="fas fa-layer-group"></i> Vehicle Models</button>
+                                <button type="button" class="disc-tab" data-crm-tab="vehicles" role="tab"><i class="fas fa-car-side"></i> Physical Vehicles</button>
+                                <button type="button" class="disc-tab" data-crm-tab="offers" role="tab"><i class="fas fa-tags"></i> Dealer Offers</button>
+                                <button type="button" class="disc-tab" data-crm-tab="duplicates" role="tab"><i class="fas fa-clone"></i> Duplicate Review</button>
+                                <button type="button" class="disc-tab" data-crm-tab="activity" role="tab"><i class="fas fa-clock-rotate-left"></i> Activity History</button>
+                            </div>
+
+                            <!-- Dashboard -->
+                            <section class="disc-panel" id="crm-panel-overview">
+                                <div class="metric-grid" id="crmMetrics"></div>
+                                <div class="settings-field" style="border-top:1px solid var(--border);margin-top:16px;padding-top:16px">
+                                    <div class="settings-label">
+                                        <strong>Needs attention</strong>
+                                        <span>Offers whose freshness window has lapsed, and duplicate flags awaiting a decision.</span>
+                                    </div>
+                                    <div id="crmAttention" class="list-stack">
+                                        <span class="settings-status">Loading…</span>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Dealers -->
+                            <section class="disc-panel" id="crm-panel-dealers" hidden>
+                                <div class="disc-inline-form" style="justify-content:space-between">
+                                    <label class="search-field">
+                                        <i class="fas fa-magnifying-glass"></i>
+                                        <input type="search" id="crmDealerSearch" placeholder="Search name, city or phone…" aria-label="Search dealers">
+                                    </label>
+                                    <button type="button" class="btn-primary" id="crmDealerAddBtn"><i class="fas fa-plus"></i> Add dealer</button>
+                                </div>
+                                <div id="crmDealers" class="list-stack"></div>
+                            </section>
+
+                            <!-- Vehicle models -->
+                            <section class="disc-panel" id="crm-panel-models" hidden>
+                                <div class="disc-inline-form" style="justify-content:space-between">
+                                    <label class="search-field">
+                                        <i class="fas fa-magnifying-glass"></i>
+                                        <input type="search" id="crmModelSearch" placeholder="Search make, model, variant or year…" aria-label="Search vehicle models">
+                                    </label>
+                                    <button type="button" class="btn-primary" id="crmModelAddBtn"><i class="fas fa-plus"></i> Add model</button>
+                                </div>
+                                <div id="crmModels" class="list-stack"></div>
+                            </section>
+
+                            <!-- Physical vehicles -->
+                            <section class="disc-panel" id="crm-panel-vehicles" hidden>
+                                <div class="disc-inline-form" style="justify-content:space-between">
+                                    <label class="search-field">
+                                        <i class="fas fa-magnifying-glass"></i>
+                                        <input type="search" id="crmVehicleSearch" placeholder="Search internal ref, VIN, plate or model…" aria-label="Search physical vehicles">
+                                    </label>
+                                    <button type="button" class="btn-primary" id="crmVehicleAddBtn"><i class="fas fa-plus"></i> Add vehicle</button>
+                                </div>
+                                <div id="crmVehicles" class="list-stack"></div>
+                            </section>
+
+                            <!-- Dealer offers -->
+                            <section class="disc-panel" id="crm-panel-offers" hidden>
+                                <div class="disc-inline-form" style="justify-content:space-between">
+                                    <label class="search-field">
+                                        <i class="fas fa-magnifying-glass"></i>
+                                        <input type="search" id="crmOfferSearch" placeholder="Search dealer, vehicle or price…" aria-label="Search dealer offers">
+                                    </label>
+                                    <button type="button" class="btn-primary" id="crmOfferAddBtn"><i class="fas fa-plus"></i> Add offer</button>
+                                </div>
+                                <p class="muted small" style="margin:10px 0 0">
+                                    Offers are private. A price here is what the dealer asks — it is never published as a retail price, and at most one offer per dealer and vehicle may be active at a time.
+                                </p>
+                                <div id="crmOffers" class="list-stack"></div>
+                            </section>
+
+                            <!-- Duplicate review -->
+                            <section class="disc-panel" id="crm-panel-duplicates" hidden>
+                                <p class="muted small" style="margin:0 0 12px">
+                                    These records look alike. Recording a decision never merges or deletes anything — both records stay exactly as they are.
+                                </p>
+                                <div id="crmDuplicates" class="list-stack"></div>
+                            </section>
+
+                            <!-- Activity history -->
+                            <section class="disc-panel" id="crm-panel-activity" hidden>
+                                <div class="disc-inline-form">
+                                    <label class="search-field">
+                                        <i class="fas fa-filter"></i>
+                                        <input type="search" id="crmActivityFilter" placeholder="Filter by action, e.g. offer_price_changed…" aria-label="Filter activity by action">
+                                    </label>
+                                </div>
+                                <p class="muted small" style="margin:10px 0 0">
+                                    Append-only audit trail. Events are never edited or removed, and there is no way to write to this log from here.
+                                </p>
+                                <div id="crmActivity" class="list-stack"></div>
+                            </section>
+                        </div>
+                    </div>
+                </section>
+
                 <!-- ===== AI Tools ===== -->
                 <section class="view" id="view-ai" hidden>
                     <div class="view-head">
@@ -535,6 +654,22 @@
                                         </button>
                                         <span id="scrapeCount" class="settings-status"></span>
                                     </div>
+                                </div>
+                            </div>
+
+                            <div class="settings-field" style="border-top:1px solid var(--border);padding-top:18px">
+                                <div class="settings-label">
+                                    <strong>Sites that worked</strong>
+                                    <span>Websites that have returned cars for you, whether or not you imported them. Reuse a site to scan it again.</span>
+                                </div>
+                                <div class="inline-actions" style="margin-bottom:10px">
+                                    <button class="btn-ghost" id="scrapeBackfillBtn" type="button">
+                                        <i class="fas fa-clock-rotate-left"></i> Rebuild history from stock
+                                    </button>
+                                    <span id="scrapeBackfillStatus" class="settings-status"></span>
+                                </div>
+                                <div id="scrapedSitesList" class="list-stack">
+                                    <div class="settings-status">Loading…</div>
                                 </div>
                             </div>
 
@@ -878,6 +1013,21 @@
             <div class="modal-body" id="discModalBody"></div>
             <div class="modal-footer">
                 <button type="button" class="btn-ghost" id="discModalCancel">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== CRM Modal ===== -->
+    <div class="modal-overlay" id="crmModal" style="display:none">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 id="crmModalTitle">CRM</h3>
+                <button type="button" class="modal-close" id="crmModalClose" aria-label="Close"><i class="fas fa-times"></i></button>
+            </div>
+            <div class="modal-body" id="crmModalBody"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn-ghost" id="crmModalCancel">Cancel</button>
+                <button type="button" class="btn-primary" id="crmModalSave"><i class="fas fa-floppy-disk"></i> Save</button>
             </div>
         </div>
     </div>
