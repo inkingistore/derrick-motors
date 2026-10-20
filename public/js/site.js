@@ -11,8 +11,29 @@
     var WA_NUMBER = '250796882681';
     var EMAIL = 'info@derrickmotors.rw';
 
+    // Social profiles. Each is independent: they were all pointing at WhatsApp,
+    // which sent every icon to the same chat. Set a real profile URL here and
+    // the matching icon links to it; leave one blank and its icon is dropped
+    // rather than rendered as a dead or misleading link.
+    var SOCIAL = {
+        whatsapp: 'https://wa.me/' + WA_NUMBER,
+        facebook: '',
+        instagram: '',
+        // Tracking params (?_r=1&_t=…) stripped: they are per-share noise and
+        // would be baked into every page of the site.
+        tiktok: 'https://www.tiktok.com/@derrick_motors'
+    };
+
     function waLink(text) {
         return 'https://wa.me/' + WA_NUMBER + '?text=' + encodeURIComponent(text || 'Muraho DERRICK Motors! Ndashaka kumenya kuri imodoka.');
+    }
+
+    /** One footer social icon, or '' when the profile has no URL yet. */
+    function socialIcon(key, label, icon, extraClass) {
+        var href = SOCIAL[key];
+        if (!href) return '';
+        return '<a href="' + escapeHtml(href) + '"' + (extraClass ? ' class="' + extraClass + '"' : '') +
+            ' target="_blank" rel="noopener" aria-label="' + escapeHtml(label) + '"><i class="' + icon + '"></i></a>';
     }
 
     function escapeHtml(value) {
@@ -227,9 +248,10 @@
                         '</a>' +
                         '<p style="margin-top:14px;font-size:13px;color:var(--muted)">Dukurikire cyangwa utwandikire — urugendo rwo kubona imodoka yawe rutangirira hano.</p>' +
                         '<div class="footer-social">' +
-                            '<a href="' + waLink() + '" class="wa" target="_blank" rel="noopener" aria-label="WhatsApp"><i class="fab fa-whatsapp"></i></a>' +
-                            '<a href="' + waLink() + '" aria-label="Facebook"><i class="fab fa-facebook-f"></i></a>' +
-                            '<a href="' + waLink() + '" aria-label="Instagram"><i class="fab fa-instagram"></i></a>' +
+                            socialIcon('whatsapp', 'WhatsApp', 'fab fa-whatsapp', 'wa') +
+                            socialIcon('tiktok', 'TikTok', 'fab fa-tiktok') +
+                            socialIcon('facebook', 'Facebook', 'fab fa-facebook-f') +
+                            socialIcon('instagram', 'Instagram', 'fab fa-instagram') +
                         '</div>' +
                     '</div>' +
                     '<div>' +
