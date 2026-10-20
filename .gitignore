@@ -10,6 +10,8 @@ yarn-error.log*
 .env.production
 
 # Build outputs
+# Compiled from src/ by `npm run build`. Never commit these: a partial or stale
+# dist/ is worse than none, since `npm start` runs dist/index.js.
 dist/
 build/
 
