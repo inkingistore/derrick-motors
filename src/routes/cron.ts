@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { config } from '../config';
 import { runCatalogSync } from '../services/charging/scheduler';
+import { runScheduledDiscovery } from '../services/discovery/scheduler';
 
 /**
  * Cron entry point for serverless hosts.
@@ -33,5 +34,29 @@ cronRouter.get('/charging', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('[cron] charging sync failed:', (err as Error).message);
     return res.status(500).json({ ok: false, error: 'Charging sync failed' });
+  }
+});
+
+/**
+ * Discovery pass.
+ *
+ * Vercel's cron timeout is short, so this runs one bounded pass and returns; the
+ * work itself is capped by `maxPagesPerRun` and `maxRecordsPerRun`. Nothing here
+ * publishes or prices anything — a scheduled run can only ever add drafts.
+ */
+cronRouter.get('/discovery', async (req: Request, res: Response) => {
+  if (!isAuthorized(req)) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  if (!config.discovery.enabled) {
+    return res.json({ ok: true, skipped: true, reason: 'DISCOVERY_ENABLED is not set' });
+  }
+  try {
+    const startedAt = Date.now();
+    await runScheduledDiscovery('cron');
+    return res.json({ ok: true, durationMs: Date.now() - startedAt });
+  } catch (err) {
+    console.error('[cron] discovery failed:', (err as Error).message);
+    return res.status(500).json({ ok: false, error: 'Discovery failed' });
   }
 });

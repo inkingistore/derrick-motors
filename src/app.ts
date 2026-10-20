@@ -15,6 +15,7 @@ import { scrapeRouter } from './routes/scrape';
 import { enrichRouter } from './routes/enrich';
 import { leadsRouter } from './routes/leads';
 import { chargingRouter } from './routes/charging';
+import { discoveryRouter } from './routes/discovery';
 import { cronRouter } from './routes/cron';
 import { settingsRouter, categoriesRouter } from './routes/settings';
 import { healthRouter } from './routes/health';
@@ -143,6 +144,7 @@ export function createApp(): Express {
   app.use('/api/settings', settingsRouter);
   app.use('/api/categories', categoriesRouter);
   app.use('/api/charging', chargingRouter);
+  app.use('/api/discovery', discoveryRouter);
   app.use('/api/cron', cronRouter);
   app.use('/api/health', healthRouter);
 

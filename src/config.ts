@@ -97,4 +97,104 @@ export const config = {
       defaultZoom: Number(process.env.MAPBOX_DEFAULT_ZOOM || 11),
     },
   },
+
+  /**
+   * Multi-source vehicle discovery (catalog import).
+   *
+   * Mirrors `charging` on purpose: same shape of scheduling, retry and
+   * transport knobs, so operators configure the two subsystems the same way.
+   *
+   * Two rules this object exists to enforce:
+   *  - Discovery may be automated; publication never is. Nothing here can
+   *    publish a vehicle or set a retail price.
+   *  - Nothing here is ever sent to the browser. Admin routes return source
+   *    names and health, never these values.
+   */
+  discovery: {
+    /** Master switch for the background discovery scheduler. */
+    enabled: (process.env.DISCOVERY_ENABLED || 'false').toLowerCase() === 'true',
+    /** Full discovery pass across every enabled source. */
+    intervalMin: Number(process.env.DISCOVERY_INTERVAL_MIN || 1440),
+    /** Delay before the first automatic run so boot is not competing with discovery. */
+    initialDelaySec: Number(process.env.DISCOVERY_INITIAL_DELAY_SEC || 120),
+    requestTimeoutMs: Number(process.env.DISCOVERY_HTTP_TIMEOUT_MS || 15000),
+    maxRetries: Number(process.env.DISCOVERY_MAX_RETRIES || 3),
+    retryBaseMs: Number(process.env.DISCOVERY_RETRY_BASE_MS || 800),
+    /** Cap on candidates accepted per source per run, to stay inside fair-use limits. */
+    maxRecordsPerRun: Number(process.env.DISCOVERY_MAX_RECORDS || 500),
+    /** Pages fetched per source run. Separate from records: a listing page yields many. */
+    maxPagesPerRun: Number(process.env.DISCOVERY_MAX_PAGES || 12),
+    /** Per-host politeness gap between requests to the same domain, ms. */
+    minRequestIntervalMs: Number(process.env.DISCOVERY_MIN_REQUEST_INTERVAL_MS || 2000),
+    userAgent:
+      process.env.DISCOVERY_USER_AGENT ||
+      'DerrickMotors-DiscoveryBot/1.0 (+https://derickmotors.rw; catalog-research)',
+
+    /**
+     * Which powertrain classes the primary catalog accepts.
+     *
+     * Default is BEV-only: hybrids, plug-in hybrids, petrol and diesel vehicles
+     * are classified separately and never enter the catalog as fully electric.
+     * The administrator may widen this later without a code change.
+     */
+    allowedPowertrains: (process.env.DISCOVERY_POWERTRAINS || 'BEV')
+      .split(',')
+      .map((p) => p.trim().toUpperCase())
+      .filter((p) => p === 'BEV' || p === 'PHEV' || p === 'HEV' || p === 'FCEV' || p === 'ICE' || p === 'HYBRID'),
+
+    /** Search terms and target models come from configuration, never hardcoded. */
+    searchTerms: (process.env.DISCOVERY_SEARCH_TERMS || '')
+      .split('|')
+      .map((t) => t.trim())
+      .filter(Boolean),
+    targetModels: (process.env.DISCOVERY_TARGET_MODELS || '')
+      .split('|')
+      .map((t) => t.trim())
+      .filter(Boolean),
+
+    /**
+     * Admin "Search & Import" budgets.
+     *
+     * Fixed by policy: a search looks at a handful of sources and returns a
+     * readable page of results, and one import operation cannot become a bulk
+     * ingest. A source is still governed by `maxPagesPerRun`, but a search reads
+     * fewer pages than a scheduled run so an interactive request stays quick.
+     * Ten is enough to read a listing index and follow its detail links; three
+     * was not, because the first pages a listing page links to are its assets.
+     */
+    search: {
+      /** Sources actually queried per search. */
+      maxSources: Number(process.env.DISCOVERY_SEARCH_MAX_SOURCES || 8),
+      /** Items returned to the browser per search. */
+      maxResults: Number(process.env.DISCOVERY_SEARCH_MAX_RESULTS || 60),
+      /** Items kept per source before the overall cap is applied. */
+      maxPerSource: Number(process.env.DISCOVERY_SEARCH_MAX_PER_SOURCE || 30),
+      /** Pages read per source during a search (filter mode). */
+      maxPagesPerSource: Number(process.env.DISCOVERY_SEARCH_MAX_PAGES || 10),
+      /** Vehicles per import operation. */
+      maxImportBatch: Number(process.env.DISCOVERY_SEARCH_MAX_IMPORT || 25),
+    },
+
+    /**
+     * Image import.
+     *
+     * Downloads stay off by default: a source's terms decide whether its images
+     * may be republished, and that decision is per-source in the registry.
+     */
+    allowImageDownload: (process.env.DISCOVERY_ALLOW_IMAGE_DOWNLOAD || 'false').toLowerCase() === 'true',
+    imageMaxBytes: Number(process.env.DISCOVERY_IMAGE_MAX_BYTES || 6 * 1024 * 1024),
+    imageMaxCount: Number(process.env.DISCOVERY_IMAGE_MAX_COUNT || 12),
+
+    /**
+     * SSRF guard. Discovery only ever fetches URLs from the sources the
+     * administrator has configured, plus their declared asset hosts. Private,
+     * loopback and link-local targets are blocked (including after redirects).
+     */
+    allowPrivateHosts: (process.env.DISCOVERY_ALLOW_PRIVATE_HOSTS || 'false').toLowerCase() === 'true',
+    /** Extra hosts permitted for image downloads (CDN hosts a source uses). */
+    allowedImageHosts: (process.env.DISCOVERY_ALLOWED_IMAGE_HOSTS || '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+  },
 };

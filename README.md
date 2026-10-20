@@ -105,6 +105,12 @@ LOAN_MONTHS_MAX=6
 
 Many big marketplaces (cars.co.za, jiji, carmudi) block automated traffic with 403/bot checks, so the scraper is best used with sites that serve static HTML — e.g. `https://cars.rw.cari.africa/cars/car-sale`. Listing pages that embed JSON-LD (Shopify stores, schema-marked marketplaces) work best. The price parser handles `RF 29,500,000`, `RWF`, `KSh`, `$` (approx USD→RWF), and shorthand like `11M RWF`.
 
+### EV catalogue discovery
+
+The admin panel has an **EV Catalogue Discovery** card that finds battery-electric vehicles on configured sources (Chinese sites, manufacturer sites, authorized partner feeds) and imports them as drafts. Two things are deliberately never automated: the retail price and publishing. A discovery is only visible to customers after an administrator sets a price and presses Publish, which copies it into the ordinary `cars` inventory.
+
+Sources ship switched **off** and are enabled one at a time from the Sources tab; each carries an access note explaining what is and is not permitted for that site. See [docs/DISCOVERY.md](docs/DISCOVERY.md) for source configuration, the draft-to-published workflow, the API reference, and the deployment and compliance notes.
+
 ## AI WhatsApp Assistant (Meta Cloud API)
 
 The website's AI concierge also runs over WhatsApp — customers message your number and get the same car search, ideni calculator and lead capture, in Kinyarwanda/French/English.

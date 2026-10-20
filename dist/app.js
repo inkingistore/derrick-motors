@@ -21,6 +21,7 @@ const scrape_1 = require("./routes/scrape");
 const enrich_1 = require("./routes/enrich");
 const leads_1 = require("./routes/leads");
 const charging_1 = require("./routes/charging");
+const discovery_1 = require("./routes/discovery");
 const cron_1 = require("./routes/cron");
 const settings_1 = require("./routes/settings");
 const health_1 = require("./routes/health");
@@ -122,6 +123,7 @@ function createApp() {
     app.use('/api/settings', settings_1.settingsRouter);
     app.use('/api/categories', settings_1.categoriesRouter);
     app.use('/api/charging', charging_1.chargingRouter);
+    app.use('/api/discovery', discovery_1.discoveryRouter);
     app.use('/api/cron', cron_1.cronRouter);
     app.use('/api/health', health_1.healthRouter);
     // Admin panel page

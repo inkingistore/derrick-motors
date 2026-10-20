@@ -85,6 +85,20 @@ export interface Lead {
   at: string;
 }
 
+/** One place the admin has scraped: the source URL, what it yielded, and when.
+ *  `inStock` is computed on read (cars whose source_url belongs to this host). */
+export interface ScrapeSource {
+  id: number;
+  url: string;
+  host: string;
+  siteName: string;
+  found: number;
+  imported: number;
+  scans: number;
+  lastScanAt: string;
+  lastImportAt?: string;
+}
+
 export interface SiteSettings {
   heroImage?: string;
   categories: string[];
