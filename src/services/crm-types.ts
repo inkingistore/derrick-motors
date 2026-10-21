@@ -179,6 +179,10 @@ export const ACTIVITY_SUBJECTS = [
   'physical_vehicle',
   'dealer_offer',
   'offer_photo',
+  // The Customer foundation reuses this one append-only log rather than opening
+  // a second one. `activity_events.subject_type` is a soft pair, not a foreign
+  // key, so extending the vocabulary is additive and needs no schema change.
+  'customer',
 ] as const;
 export type ActivitySubject = (typeof ACTIVITY_SUBJECTS)[number];
 
@@ -211,9 +215,18 @@ export const ACTIVITY_ACTIONS = [
   'offer_archived',
   'offer_photo_added',
   'offer_photo_archived',
+  'offer_photo_object_removed',
+  'offer_photo_publish_copy_failed',
   'representative_selected',
   'representative_photos_set',
   'listing_price_set',
+  // Customer foundation. The log stays one table; these are the customer actions.
+  'customer_created',
+  'customer_updated',
+  'customer_status_changed',
+  'customer_archived',
+  'customer_lead_linked',
+  'customer_lead_unlinked',
 ] as const;
 export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
 

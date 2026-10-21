@@ -215,6 +215,32 @@ export const offerPhotos = {
     return this.get(id);
   },
 
+  /**
+   * Records that a photo's **stored bytes** were removed (the explicit delete
+   * half of "archive/delete", OD-4 / P1).
+   *
+   * Deliberately separate from `archive()`: archiving is non-destructive and is
+   * the default, while this is the single deliberate destructive path. It
+   * touches no row state — it only logs the decision, so the record of *what was
+   * deleted and by whom* survives the deletion. The caller is responsible for
+   * calling `removePrivateObject()`; keeping the two apart is what lets the
+   * record outlive the bytes.
+   */
+  async logObjectRemoved(id: number, reason: string | null = null, actor = DEFAULT_ACTOR): Promise<OfferPhoto | null> {
+    const current = await this.get(id);
+    if (!current) return null;
+
+    await activity.log({
+      subjectType: 'offer_photo',
+      subjectId: id,
+      actor,
+      action: 'offer_photo_object_removed',
+      detail: { reason, offerId: current.offerId },
+    });
+
+    return this.get(id);
+  },
+
   async count(offerId?: number): Promise<number> {
     const row =
       offerId === undefined

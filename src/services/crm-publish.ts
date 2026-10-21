@@ -1,9 +1,11 @@
 import { sql } from '../db/connection';
 import { cars } from '../db/cars';
-import { DEFAULT_ACTOR } from '../db/activity';
+import { activity, DEFAULT_ACTOR } from '../db/activity';
 import { vehicleModels } from '../db/vehicle-models';
 import { physicalVehicles } from '../db/physical-vehicles';
 import { dealerOffers, DEFAULT_STALE_AFTER_DAYS } from '../db/dealer-offers';
+import { offerPhotos } from '../db/offer-photos';
+import { copyPrivateToPublic } from '../lib/storage';
 import { invalidateCarCache } from './inventory';
 import { settings } from '../db/settings';
 import type { Car } from '../types';
@@ -134,8 +136,76 @@ export async function publishModel(modelId: number, options: PublishOptions = {}
   // logs the `model_published` event itself, so this gate does not log twice.
   await vehicleModels.markPublished(modelId, created.id, actor);
 
+  // Piece 6: the single public-disclosure point. Runs *after* the listing exists
+  // and never fails the publication — a missing photo must not block a listing.
+  await copyRepresentativePhotos(model.id, created.id, actor);
+
   invalidateCarCache();
   return { ok: true, carId: created.id };
+}
+
+/**
+ * Copies a model's **explicitly chosen** representative photos into public
+ * storage and writes their URLs into the published `cars` row (OD-4 / P1, OD-5).
+ *
+ * This is the only place a private offer photo may become public, and it is
+ * reached only from `publishModel()` — i.e. only by an authenticated admin
+ * publishing a model.
+ *
+ * Guarantees, each deliberate:
+ *
+ *  - **Only representative photos, and no others.** The source is
+ *    `offerPhotos.representativeFor(offer.id)`, which already excludes archived
+ *    photos. Nothing is inherited, so a photo can never become public merely by
+ *    existing.
+ *  - **Only the model's own photos.** The model → unit → offer → photo join is
+ *    followed explicitly; a photo on some other model's offer is unreachable.
+ *  - **Writes nothing when there is nothing to copy.** No representative photo
+ *    means `cars.data` is left byte-for-byte as `buildCar()` produced it.
+ *  - **Never blocks publication.** A failed copy is logged as an activity event
+ *    (`offer_photo_publish_copy_failed`) and skipped; the listing stands.
+ */
+export async function copyRepresentativePhotos(modelId: number, carId: number, actor = DEFAULT_ACTOR): Promise<string[]> {
+  const urls: string[] = [];
+
+  try {
+    const vehicles = await physicalVehicles.forModel(modelId);
+    for (const vehicle of vehicles) {
+      const offers = await dealerOffers.forVehicle(vehicle.id);
+      for (const offer of offers) {
+        const photos = await offerPhotos.representativeFor(offer.id);
+        for (const photo of photos) {
+          const publicUrl = await copyPrivateToPublic(photo.url);
+          if (!publicUrl) {
+            await activity.log({
+              subjectType: 'offer_photo',
+              subjectId: photo.id,
+              actor,
+              action: 'offer_photo_publish_copy_failed',
+              detail: { modelId, carId, offerId: offer.id },
+            });
+            continue;
+          }
+          urls.push(publicUrl);
+        }
+      }
+    }
+  } catch (err) {
+    // A join failure (e.g. CRM tables absent) must not fail the publication.
+    console.error(`[crm-publish] representative photo copy failed: ${(err as Error).message}`);
+    return urls;
+  }
+
+  if (urls.length === 0) return urls;
+
+  const car = await cars.get(carId);
+  if (!car) return urls;
+
+  // The gallery is the ordered set; `image` is the first, which the public card
+  // reads as the main photo. Written into the existing JSON blob via the `cars`
+  // repository — there is no `gallery` column (R3).
+  await cars.update(carId, { ...car, image: urls[0], gallery: urls });
+  return urls;
 }
 
 /**

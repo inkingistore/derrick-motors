@@ -296,15 +296,82 @@ export async function downloadPrivateObject(
 
 /**
  * Deletes a private object. Kept separate from `removeStoredImage()` so a
- * private reference is never routed through the public-ownership check.
+ * private reference is never routed through the public-ownership check — the two
+ * deletions address different stores and neither can be reached by the other.
+ *
+ * Handles both stores, exactly as `removeStoredImage()` does for public images:
+ * the private Supabase `offers` bucket in production, and the private
+ * local-development directory otherwise. Without the local branch a
+ * development-time private object would be an unreachable orphan, since nothing
+ * else knows how to delete it.
+ *
+ * Never throws on a missing object: deletion is best-effort, so a caller cannot
+ * fail an archive because the bytes were already gone.
  */
 export async function removePrivateObject(ref: string): Promise<void> {
   const parsed = parsePrivateRef(ref);
-  if (!parsed || !storageConfigured()) return;
+  if (!parsed) return;
+
+  if (storageConfigured()) {
+    try {
+      await remote().remove(ref);
+    } catch (err) {
+      console.error(`[storage] private remove failed: ${(err as Error).message}`);
+    }
+    return;
+  }
+
+  // Local development: the bytes live in a private directory, never in `public/`.
+  const onDisk = path.join(OFFER_UPLOAD_DIR, parsed.name);
+  await fs.promises.unlink(onDisk).catch(() => {});
+}
+
+/**
+ * The **only** way a private offer photo becomes public (OD-4 / P1, Piece 6).
+ *
+ * Reads the private object's bytes and writes them into public `cars` storage,
+ * returning the resulting public URL — or `null` when the copy cannot be made.
+ * `null` is never an error the caller must propagate: publication must survive a
+ * missing photo, so the caller logs and continues.
+ *
+ * Two rules are enforced here rather than trusted to a caller:
+ *
+ *  - **Only a private `offers` reference is accepted.** A public reference (or a
+ *    path, or an arbitrary URL) is never re-copied, so this cannot be turned into
+ *    a general "make anything public" primitive.
+ *  - **The public copy is a new object with a fresh name.** It is not a rename or
+ *    an upsert of the private object, so the private original is left intact and
+ *    the published URL is independent of it. That is what makes withdrawal
+ *    (OD-14) able to keep the public listing while the private object's lifecycle
+ *    stays under the admin's control.
+ *
+ * Both stores are handled, mirroring `removePrivateObject()`: the private
+ * Supabase `offers` bucket in production, and the private local-development
+ * directory otherwise. A local run therefore exercises the same code path as
+ * production instead of silently returning `null`.
+ */
+export async function copyPrivateToPublic(ref: string): Promise<string | null> {
+  const parsed = parsePrivateRef(ref);
+  if (!parsed) return null;
+
   try {
-    await remote().remove(ref);
+    if (storageConfigured()) {
+      const downloaded = await downloadPrivateObject(ref);
+      if (!downloaded) return null;
+      return await storeUpload(
+        { originalname: parsed.name, buffer: downloaded.data, mimetype: downloaded.contentType },
+        'car'
+      );
+    }
+
+    // Local development: the bytes live outside `public/`; the copy is what
+    // deliberately puts a public duplicate inside it.
+    const source = path.join(OFFER_UPLOAD_DIR, parsed.name);
+    const buffer = await fs.promises.readFile(source);
+    return await storeUpload({ originalname: parsed.name, buffer, mimetype: 'image/jpeg' }, 'car');
   } catch (err) {
-    console.error(`[storage] private remove failed: ${(err as Error).message}`);
+    console.error(`[storage] private→public copy failed: ${(err as Error).message}`);
+    return null;
   }
 }
 

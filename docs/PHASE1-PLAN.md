@@ -174,7 +174,7 @@ These are treated as **requirements**, not assumptions. Where a decision closes 
 | New ID | Question | Why it blocks | Where |
 |---|---|---|---|
 | OD-1 ✅ **RESOLVED — Option 1A** | **How should an unconfirmed representative listing be rendered publicly**, given C31 forbids a `cars.status` change and C30 requires cautious wording? **Decided (owner-delegated):** 1A — existing status values kept, caution derived at read time and added additively. See §S1-11 | No longer blocks anything; drives the W1/W2 public edits | §6.5, §6.8, §6.9, §S1-11 |
-| OD-2 | **How should duplicate-model candidates be surfaced** — a blocking queue, or advisory hints only? | Affects whether model creation can be blocked | §7.4 |
+| OD-2 ✅ **RESOLVED — Option A (blocking on publication only)** | **How should duplicate-model candidates be surfaced** — a blocking queue, or advisory hints only? **Decided (owner, 2026-10-21):** records are created and managed normally; **publication is blocked while duplicate review is unresolved**. Already in code (`isPublicationBlocked()` / `publishModel()` 409) | No longer blocks anything | §7.4 |
 | OD-3 | **Reuse `dedupe.ts` by adaptation, or write a small parallel scorer** for this subsystem? Its current inputs are discovery-shaped (`DiscoveredCandidate` vs `DedupeExisting`). | Affects effort and coupling to the discovery subsystem | §7.4 |
 | **OD-4** | **Photo hosting for offer photos** — verified: **both existing buckets (`cars` and `hero`) are PUBLIC**, so a photo URL there is not private regardless of whether the UI shows it. Admin-session-only *display* does not make the object private. See §S1-4a/S1-4b | Decides the storage design, and whether the privacy requirement (C4) can be met at all | §5.5, §S1-4 |
 | OD-5 | **Representative photo selection** — must the admin pick photos explicitly per published listing (plan's assumption), or inherit the representative offer's photos automatically? | Affects C6 compliance and the admin UI | §6.4 |
@@ -751,13 +751,25 @@ A representative listing is considered **fresh** when its representative offer h
 - **Vehicle level:** `vin` equality → `definite`; same `model_id` + same `plate` → `probable`; same `model_id` + mileage within a tolerance + a shared photo URL → `possible`; otherwise `none`.
 - Thresholds live in **named constants**, not magic numbers, so they are auditable and adjustable.
 
+> **Correction (2026-10-21, implementation status).** The vehicle `possible` rule above names
+> "a shared photo URL", but **`physical_vehicles` has no photo linkage** (no photo/`image`
+> column or join exists), so that condition **cannot be implemented as written**. In the code
+> there are two stand-ins: the legacy ladder flags on mileage within tolerance alone
+> (`physicalVehicles.duplicateCandidates`), and the OD-3 scorer
+> (`src/services/duplicate-review.ts`) flags on matching colours or close mileage. Because the
+> two rule sets can disagree, the candidate list now surfaces a pair found by **either**
+> (T-D16), so no reviewable pair is silently dropped. **Which stand-in should define the
+> review queue is an owner decision** (recorded as F9 in `CRM-COMPLETION-TRACKER.md` §8.2);
+> nothing was changed silently. The model-level rule above is implemented as written, and the
+> `probable` band is now reachable because the caller supplies variant/trim (T-D15).
+
 **PROPOSED — admin review and safe resolution.**
 
 - A review queue per level, showing candidate pairs with their evidence and their score.
 - Resolutions: **"same"** (record `duplicate_of_id` + decision + actor + timestamp) or **"distinct"** (record the decision without linking). **There is no merge action at model level.** At vehicle level the plan also proposes **no physical merge** in 1A+1B — only flagging — because merging units would move offers between records and needs its own design.
 - An unresolved flag **blocks publication** (§6.6) but never blocks creation or internal use.
 
-**OD-2:** should the queue be blocking or advisory? The plan proposes blocking **only for publication**, advisory everywhere else.
+**OD-2:** should the queue be blocking or advisory? **✅ DECIDED (owner, 2026-10-21): blocking **only for publication**, advisory everywhere else** — as the plan proposed. Records may be created and managed normally; publication is refused while a duplicate review is unresolved.
 **OD-3:** reuse `dedupe.ts` by adaptation, or a small parallel scorer? `dedupe.ts`'s inputs are `DiscoveredCandidate`/`DedupeExisting`, i.e. discovery-shaped (§2.4). The plan's **recommendation** is a small parallel scorer for this subsystem, to avoid coupling CRM code to the discovery model — but the owner may prefer one shared implementation.
 
 ### 7.5 Validation, indexes, constraints and the DDL discipline (C20)
@@ -1032,6 +1044,18 @@ A representative listing is considered **fresh** when its representative offer h
 - **Representative-photo selection (OD-5)** is not offered. Choosing which photo may be published needs either `dealer_offers.is_representative` or `vehicle_models.representative_offer_id`; neither has been chosen, so the screen shows the existing flag read-only and no selection mechanism exists.
 - **No photo is ever shown as an image.** Under the approved P1 decision the bytes live in a private bucket behind short-lived signed URLs. The convention for `offer_photos.url` is still undecided, so S7 renders the stored reference as text and constructs no URL — signed or public.
 
+> **Correction (2026-10-21, supersedes both omissions above).** Both were unblocked
+> after this note was written. **OD-5 is resolved** (explicit admin choice) and
+> **OD-4 is P1**: the offer-photos screen now offers the representative decision
+> (`POST /offer-photos/:id/representative`, `is_representative` default 0) and a
+> deliberate archive action, and it fetches a **short-lived signed URL** from
+> `GET /dealer-offers/:id/photos/previews` to show a temporary preview when storage is
+> configured. It still never fabricates a public URL; when storage is unconfigured the
+> preview is absent and the stored reference is shown as text. Implementation evidence:
+> `public/admin/admin.js` (`crmShowOfferPhotos`); routes in `src/routes/crm.ts`; tests in
+> `crm-api.test.ts` (T-B4) and `storage-private.test.ts`. The remaining owner action is the
+> bucket console step (`docs/STORAGE-OFFERS-BUCKET.md`).
+
 *Verification note.* Because the schema stays unregistered, a running app has no CRM tables and `/api/crm/*` answers 500. The screens handle that as a stated condition (`crmShowGateNotice`) rather than a blank panel. Browser verification was therefore done against an **isolated** SQLite file created by `tools/crm-verify-schema.mjs`, which applies `CRM_DDL` to a temp database and refuses to run against the repo's `data/db.sqlite`. `data/db.sqlite` still holds zero CRM tables and its 10 cars.
 
 ### Step A (owner approved): link a physical vehicle to an existing website listing
@@ -1140,13 +1164,17 @@ Nothing in Step A writes, creates, edits, publishes or unpublishes a `cars` row,
 
 ---
 
-**OD-2 — Is the duplicate-review queue blocking or advisory?**
+**OD-2 — Is the duplicate-review queue blocking or advisory? — ✅ RESOLVED: Option A, blocking on publication only.**
 
 - **Question.** When a model/vehicle is flagged as a potential duplicate, does the flag stop work?
 - **Options.** Fully blocking; fully advisory; **blocking only for publication**.
-- **Recommendation.** **Blocking only for publication**; advisory everywhere else.
+- **DECISION (owner, 2026-10-21).** **Option A — blocking on publication only.** Users may
+  create and manage records normally (dealers, models, units, offers, photos), but **publication
+  is blocked while duplicate review is unresolved**. Advisory everywhere else.
+- **Implemented.** `isPublicationBlocked()` returns true only when a duplicate link has no
+  recorded decision; a `distinct` decision clears the link. `publishModel()` refuses with 409
+  "Resolve the duplicate review before publishing". No behaviour change is needed.
 - **Trade-offs.** Fully blocking stalls admin work on a flag that may be wrong — and since identity is explicitly *not* provable (C25), that would be unjustifiable. Fully advisory risks a flagged duplicate reaching the public site.
-- **Consequence of delay.** §6.6 and §7.4 cannot be finalised; a duplicate could be published by accident.
 - **Evidence.** The existing subsystem already gates publication on an unresolved duplicate: `if (row.duplicate_of_id != null && row.duplicate_decision == null) return { ok: false, error: 'Resolve the duplicate review before publishing' }` (`src/services/discovery/sync.ts:868-870`).
 
 ---
@@ -1308,7 +1336,7 @@ Approving this plan would authorise **only** the following, and nothing else:
 - [x] **OD-14 — RESOLVED (W-A)** — how a withdrawal is expressed publicly, given C31 and C18 close every data lever (§S1-1a, §S1-11): feed filter excluding the row from the catalog while `/car/:id` still resolves and renders a "no longer offered" state.
 - [x] **OD-5 — RESOLVED** — representative photos are an explicit admin choice; `offer_photos.is_representative` defaults to 0 and only `setRepresentative()` promotes. Implemented.
 - [x] **OD-6 — RESOLVED** — staleness window is **30 days** as `DEFAULT_STALE_AFTER_DAYS`. Implemented.
-- [ ] Answer **OD-2, OD-3, OD-7, OD-8** …, or explicitly defer each. (**OD-1 ✅ 1A**, **OD-5 ✅**, **OD-6 ✅**, **OD-14 ✅ W-A** are resolved — §S1-11 and §16.1.)
+- [ ] Answer **OD-7, OD-8** …, or explicitly defer each. (**OD-1 ✅ 1A**, **OD-2 ✅ Option A (blocking on publication only)**, **OD-3 ✅ parallel scorer**, **OD-5 ✅**, **OD-6 ✅**, **OD-14 ✅ W-A** are resolved — §S1-11 and §16.1.)
 - [ ] Confirm **no existing endpoint, `cars`/`leads` schema, or public page behaviour** is modified — apart from the **additive** W1/W2 caution field and the **withdrawal feed filter** that OD-1 (1A) and OD-14 (W-A) require (§S1-1a, §S1-11).
 - [ ] **Authorise Phase 1A+1B to begin**, starting with **S1 (design confirmation) only**.
 
@@ -1662,7 +1690,7 @@ await sql.tx(async () => {
 | OD | Question | Recommendation | Why | Risk if unresolved / wrong | What it changes | Decision required |
 |---|---|---|---|---|---|---|
 | **OD-1** ✅ **RESOLVED (1A)** | How does an unconfirmed/stale listing render publicly, given C31 forbids a `cars.status` change? | **Option 1A** — keep existing status values; carry the mandatory sentence *"Contact Derrick Motors to confirm availability."* on the listing (**decided — §S1-11**) | Minimum change that satisfies C30; keeps `cars.status` semantically untouched (C31) | Without it, staleness cannot be shown publicly and C30 is unmet; publication of a stale offer misleads | **Yes** — public `car.html`/`main.js` + one payload field (W1/W2) | ✅ **Decided: 1A** — derived caution, additive only |
-| **OD-2** | Is the duplicate queue blocking or advisory? | **Blocking only for publication**; advisory everywhere else | Never holds up admin work, but prevents a flagged duplicate reaching the public site | Fully blocking stalls the admin; fully advisory risks a duplicate going public | §6.6, §7.4, publication guard | ☐ Approve ☐ Amend |
+| **OD-2** ✅ **RESOLVED — Option A (blocking on publication only)** | Is the duplicate queue blocking or advisory? | **Blocking only for publication**; advisory everywhere else | Never holds up admin work, but prevents a flagged duplicate reaching the public site | Fully blocking stalls the admin; fully advisory risks a duplicate going public | §6.6, §7.4, publication guard | ✅ **Decided (owner, 2026-10-21): Option A** — records managed normally; publication blocked while review is unresolved |
 | **OD-3** | Reuse `dedupe.ts` by adaptation, or a small parallel scorer? | **Small parallel scorer** | `dedupe.ts` inputs are discovery-shaped (`DiscoveredCandidate`/`DedupeExisting`); coupling CRM code to them is unnecessary | Reusing it wholesale couples two subsystems and risks breaking discovery | New `src/services/duplicate-review.ts` | ☐ Approve ☐ Share one implementation |
 | **OD-4** ⏸ **OWNER DECISION (P1); app side already P1** | Where do offer photos live, given that **both existing buckets are public**? | **CORRECTED — Design P1**: a new **private** `offers` bucket + short-lived signed URLs for admin viewing, with a deliberate **copy** into the public `cars` bucket at publish time (§S1-4b). The earlier "reuse the `cars` bucket" recommendation **is withdrawn**. **Already built:** the photo repository stores an opaque private reference and never builds a URL, uploads, signs or copies (`src/db/offer-photos.ts:9-30`), so nothing can disclose a photo today | The old recommendation was verified to breach C4: `README.md:203-207` and `src/lib/storage.ts:34, 58` show the bucket serves `/object/public/` URLs to anyone; hiding a photo in the UI is not privacy | Reusing the public bucket discloses confidential dealer photos with no revocation path short of deletion | **Owner:** create the private `offers` bucket (console). **Code (unlocked by it):** `UploadPurpose` gains `'offer'`; one signed-URL function in `src/lib/storage.ts`; publish-time copy in the gate | ☐ Approve P1 ☐ P2 (external URLs only) ☐ P3 (accept public, amend C4) |
 | **OD-5** ✅ **RESOLVED** | Are representative photos chosen explicitly by the admin? | **Yes — explicit choice per published listing. Implemented:** `add()` never sets the flag, `setRepresentative()` is the only promotion path, `representativeFor()` reads only promoted photos. No inheritance path exists | Satisfies C6: no automatic photo inheritance can silently represent other offers | Auto-inheritance would publish a photo the admin never vetted | `offer_photos.is_representative`, admin UI (**done**) | ✅ **Decided: explicit choice** |
@@ -1676,7 +1704,7 @@ await sql.tx(async () => {
 | **OD-13** 🆕 | Must a withdrawn listing's **photos** be purgeable (dealer withdraws consent)? | **Not in 1A+1B**; note that feed removal does not revoke a direct photo URL | §7.6 archives rather than deletes | A third party could still fetch a photo whose use was withdrawn | A deliberate `removeStoredImages()` step; **under OD-4 P1 only the public publish-time copy is exposed** | ☐ Defer ☐ Add a purge action |
 | **OD-14** ✅ **RESOLVED (W-A)** | How is a withdrawal expressed publicly, given C31 forbids a status change and C18 forbids a schema change? | **W-A** — exclude the row from the **catalog feed** while `/car/:id` still resolves and shows a "no longer offered" state (**decided — §S1-11**) | It is the only shape that satisfies C7, OD-12 and C30/C32 together | W-B breaks the URL promise; W-C states something false; W-D drops a confirmed requirement | The feed filter + a `car.js` withdrawn state — **W2** | ✅ **Decided: W-A** |
 
-**Tally:** **OD-1 ✅ 1A, OD-5 ✅ explicit choice, OD-6 ✅ 30 days, OD-14 ✅ W-A are resolved and implemented.** **OD-4 is the only remaining owner decision** — and only for the private bucket (a console action), since the application side is already built to P1's privacy shape. The **PostgreSQL release gate** remains the only technical blocker (Phase 2). OD-2, OD-3, OD-7, OD-8 affect S3–S8 and can be answered as those groups come up. OD-9 through OD-13 are explicitly out of scope for 1A+1B.
+**Tally:** **OD-1 ✅ 1A, OD-2 ✅ Option A (blocking on publication only), OD-5 ✅ explicit choice, OD-6 ✅ 30 days, OD-14 ✅ W-A are resolved and implemented** (**OD-3 ✅** parallel scorer, owner-approved). **OD-4 is the only remaining owner decision** — and only for the private bucket (a console action), since the application side is already built to P1's privacy shape. The **PostgreSQL release gate** remains the only technical blocker (Phase 2). **OD-7, OD-8** are confirm-only and affect S3–S8. OD-9 through OD-13 are explicitly out of scope for 1A+1B.
 
 **⚠ Two recommendations in earlier revisions of this document were wrong and are withdrawn here.** OD-4 recommended reusing the public `cars` bucket — verified to breach the privacy requirement (§S1-4a). The withdrawal mechanism was described as "status/visibility" — but C31 rules out status and C18 rules out a visibility column, so no data lever exists (§S1-1a). Both are recorded in **§S1-10** rather than quietly edited.
 
@@ -1750,7 +1778,7 @@ Authorising S2 would permit **one new file**, `src/db/crm-ddl.ts`, containing th
 
 - [ ] **OD-1** — approve Option 1A (or choose 1B/1C, or relax C30).
 
-**Recommended to answer alongside S2, but not blocking it:** OD-2, OD-3, OD-4, OD-5, OD-6, OD-7, OD-8 (these shape S3–S8). **OD-4 is now a privacy decision** since both existing storage buckets are verified public (§S1-4a), and **OD-14 should be answered with OD-1** because both determine the same public work (W1/W2).
+**Recommended to answer alongside S2, but not blocking it:** OD-4, OD-7, OD-8 (these shape S3–S8). **OD-4 is now a privacy decision** since both existing storage buckets are verified public (§S1-4a), and **OD-14 should be answered with OD-1** because both determine the same public work (W1/W2). *(OD-2 ✅ decided 2026-10-21 — Option A; OD-3 ✅ parallel scorer; OD-5, OD-6 ✅ resolved.)*
 
 **Explicitly deferred, no action:** OD-9, OD-10, OD-11, OD-12, OD-13.
 
@@ -1798,7 +1826,7 @@ Authorising S2 would permit **one new file**, `src/db/crm-ddl.ts`, containing th
 
 **No decision was taken, and no application, schema, config, seed, test or database file was touched.** What changed is that two statements the document could not have held simultaneously are now coherent, two wrong recommendations are withdrawn and recorded as withdrawn, and two new owner decisions (**OD-4's storage design as a privacy question; OD-14**) are stated. **A plan that named a mechanism it had simultaneously ruled out was worse than one that is merely incomplete.**
 
-**Still open, and now correctly attributed:** OD-1 (blocks S2), OD-4 (blocks S3), OD-14 (blocks S8, decide with OD-1), OD-2/3/5/6/7/8 (shape S3–S8), OD-9–OD-13 (deferred).
+**Still open, and now correctly attributed:** OD-4 (blocks S3), OD-7, OD-8 (shape S3–S8), OD-9–OD-13 (deferred). **Resolved since:** OD-1 ✅ 1A, OD-2 ✅ Option A (blocking on publication only, 2026-10-21), OD-3 ✅ parallel scorer, OD-5 ✅, OD-6 ✅, OD-14 ✅ W-A.
 
 ---
 

@@ -1,7 +1,9 @@
 # Owner procedure — the private `offers` storage bucket (OD-4, P1)
 
-**Status: NOT EXECUTED. This document is a procedure for the owner to follow in the
-Supabase Console. Nothing in it has been done, and no code depends on it yet.**
+**Status: BUCKET NOT EXECUTED — this remains the owner's console procedure. The supporting
+code is now written and unit-tested (Workstream B, T-B1–B7) but is NOT activated in
+production: nothing is uploaded, signed or copied until the bucket exists and storage
+credentials are configured.**
 
 ---
 
@@ -30,7 +32,9 @@ sensitive (`src/db/crm-ddl.ts:5-9`), so the public bucket cannot hold them.
 **What protects photos today.** `src/db/offer-photos.ts` stores an **opaque reference**
 and never builds a URL, never uploads, never signs and never copies. So no photo can
 be disclosed by the code that exists now — the privacy property holds by construction.
-The bucket is what *unlocks* storing a photo at all.
+The bucket is what *unlocks* storing a photo at all. (The storage-level code from §6 now
+exists and is tested, but with the bucket absent and no credentials it fails safe:
+signing and copying return `null`, never a public URL.)
 
 ---
 
@@ -115,44 +119,65 @@ procedure.
 
 ---
 
-## 6. Code that must accompany the bucket (NOT written yet)
+## 6. Code that accompanies the bucket (all pieces written and unit-tested; not activated)
 
-Creating the bucket alone stores nothing. The following is the complete remaining
-work, all of which must be written, tested, and reviewed **after** the bucket exists
-and **before** it is used in production:
+Creating the bucket alone stores nothing. The code below is now **implemented and covered by
+tests** (Workstream B, T-B1–B7 in `docs/CRM-COMPLETION-TRACKER.md`); it is **not activated**
+in production until the bucket exists, storage credentials are configured, and the owner
+approves the change (§8).
 
-1. **`UploadPurpose` gains an `'offer'` member** (`src/lib/storage.ts:18`), so the
-   upload path can address the new bucket.
-2. **A signed-URL function** in `src/lib/storage.ts` (e.g. `createSignedUrl(ref, ttl)`)
-   using `@supabase/supabase-js`'s `createSignedUrl` — **no new dependency needed**,
-   the client already exposes it.
-3. **`upload()` learns the `offers` bucket**, replacing the current hardcoded
-   `hero-`/`cars` choice (`src/lib/storage.ts:53`) with a purpose-driven mapping.
-4. **A parse path for private refs.** `parseSupabaseRef` currently recognises only
-   `/object/public/` URLs (`:34`), so it returns `null` for a private object. A private
-   ref needs its **own** parser (`parsePrivateRef`), and `isOwnedImage()` (`:71-75`)
-   must **not** be widened to accept one — that function gates deletion of public URLs.
-   Note also that a private reference is stored **bucket-relative** (`offers/<name>`),
-   not as a URL: a signed URL expires, so storing one would store something that rots.
-5. **The publish-time copy** in the gate (`src/services/crm-publish.ts`): copy the
-   chosen representative photo from `offers` into the public `cars` bucket when a
-   model is published. This is the **only** place a private photo may become public,
-   and it must be a deliberate, admin-triggered action. **The public destination is the
-   `cars` row's JSON blob, not a column:** `cars` is `(id, data TEXT)`
-   (`src/db/schema.ts:12`), the gallery lives at `cars.data.gallery` and the main photo
-   at `cars.data.image` (`src/types.ts:61`, `src/routes/cars.ts:215-227`), and
-   `buildCar()` currently sets neither (`src/services/crm-publish.ts:171-187`). So the
-   copy means: download the private object → upload to `cars` → `db.cars.update()` the
-   blob. If the copy fails, **publication still succeeds** and the failure is logged.
+1. **`UploadPurpose` gains an `'offer'` member** (`src/lib/storage.ts`), so the upload path
+   can address the new bucket. Done — `bucketFor()` / `isPrivatePurpose()` / `OFFERS_BUCKET`.
+2. **A signed-URL function** — `createSignedUrl(ref, ttl)` in `src/lib/storage.ts`, using
+   `@supabase/supabase-js` (**no new dependency**). Done, with a TTL clamped to 60–300 s
+   (default 120) and `null` — never a public URL — when unconfigured or misused.
+3. **The upload path learns the `offers` bucket**, replacing the hardcoded `hero-`/`cars`
+   choice with a purpose-driven mapping (`bucketFor`). Done: a private purpose returns a
+   **bucket-relative** reference (`offers/<name>`), never a public path, in Supabase **and** on
+   local disk (`OFFER_UPLOAD_DIR`, outside `public/`).
+4. **A parse path for private refs.** `parseSupabaseRef` recognises only `/object/public/`
+   URLs, so `parsePrivateRef()` was added for private refs — and `isOwnedImage()` was **not**
+   widened, so the public deletion path cannot touch a private object (proven by test). A
+   private reference is stored **bucket-relative** (`offers/<name>`), never as a signed URL,
+   which would rot on expiry.
+5. **The publish-time copy** in the gate (`src/services/crm-publish.ts`). Done:
+   `copyRepresentativePhotos()` runs inside `publishModel()` after the listing is created,
+   reads only `offerPhotos.representativeFor()` through the explicit model→unit→offer join,
+   and writes `image`/`gallery` into the existing `cars.data` JSON blob via `cars.update()`
+   (**not** a column; `buildCar()` sets neither). The new `copyPrivateToPublic()` accepts
+   **only** private `offers` references and writes a **new** public object, leaving the
+   private original intact. If the copy fails, **publication still succeeds** and the failure
+   is logged as `offer_photo_publish_copy_failed`.
+6. **Archive/delete (added after the five).** Archiving a photo keeps its bytes; a separate
+   admin-only `DELETE /api/crm/offer-photos/:id/object` is the single deliberate destructive
+   path, refuses a non-private reference, and logs `offer_photo_object_removed`.
 
-Until all five exist, offer photos **cannot be stored**, which is safe but not yet
-useful. **Publication of a model, its price, and its availability caution do not
-depend on any of this** — they work without photos.
+All six are unit-tested without the bucket; **nothing can be uploaded, signed or copied in
+production until the bucket exists and storage credentials are set** — with storage
+unconfigured, signing and copying return `null` (fail-safe), so nothing leaks.
 
-**The detailed, reversible plan for all five (plus one archival piece) is in
-`docs/PHOTO-STORAGE-IMPLEMENTATION-PLAN.md`.** That document also carries the console
-checklist (§4), the backup/recovery checklist (§5), and the exact approvals required
-(§7).
+**Publication of a model, its price, and its availability caution do not depend on any of
+this** — they work without photos, exactly as before.
+
+**The detailed, reversible plan is in `docs/PHOTO-STORAGE-IMPLEMENTATION-PLAN.md`.** That
+document also carries the console checklist (§4), the backup/recovery checklist (§5), and the
+exact approvals required (§7).
+
+### 6a. Manual verification once the bucket exists (do these in order)
+
+Run after §3–§5, on the isolated/staging deployment first:
+
+1. Configure `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` for the environment and confirm the
+   `offers` bucket is reachable by the service role only.
+2. Upload one offer photo through the admin path; expect a **bucket-relative** reference
+   (`offers/<name>`), **not** a public URL, in `offer_photos.url`.
+3. `GET /api/crm/dealer-offers/:id/photos/previews` → a signed URL (`previewUrl`). Fetch it:
+   it must return the image. Then fetch the object's **public** path anonymously: it must be
+   **denied**. This is the C4 evidence (denied anonymous, allowed signed).
+4. Mark one photo representative, publish the model, and confirm the public `cars` row gains
+   `image`/`gallery` pointing at a public `cars`-bucket URL while the private original remains.
+5. Rename (or remove) the private object, re-publish a fresh model, and confirm the listing
+   still publishes and logs `offer_photo_publish_copy_failed`.
 
 ---
 
@@ -164,7 +189,8 @@ checklist (§4), the backup/recovery checklist (§5), and the exact approvals re
 - ❌ Do not reuse, rename or modify the `cars` or `hero` buckets.
 - ❌ Do not paste the service-role key, the database URL, or any connection string
   into a chat, an issue, or this document.
-- ❌ Do not wire the bucket into the application before the code in §6 is reviewed.
+- ❌ Do not enable photo uploads in production before §6 is approved, the bucket is
+  verified private (§4), the policies are confirmed (§5), and the backup point is recorded (§8).
 
 ---
 

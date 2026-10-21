@@ -6,6 +6,15 @@ import { vehicleModels, MODEL_WRITABLE_FIELDS } from '../db/vehicle-models';
 import { physicalVehicles, VEHICLE_WRITABLE_FIELDS } from '../db/physical-vehicles';
 import { dealerOffers, OFFER_WRITABLE_FIELDS } from '../db/dealer-offers';
 import { offerPhotos } from '../db/offer-photos';
+import {
+  createSignedUrl,
+  removePrivateObject,
+  isOwnedPrivateRef,
+  SIGNED_URL_DEFAULT_TTL_SECONDS,
+  SIGNED_URL_MAX_TTL_SECONDS,
+  SIGNED_URL_MIN_TTL_SECONDS,
+  isAllowedSignedTtl,
+} from '../lib/storage';
 import { activity, DEFAULT_ACTOR } from '../db/activity';
 import { cachedCars } from '../services/inventory';
 import { publishModel, withdrawModel } from '../services/crm-publish';
@@ -41,10 +50,12 @@ import {
  *    inverse of `POST /api/cars`, because a silently dropped internal field is a
  *    wrong record rather than a harmless omission (§5.5, risk 3 in §14).
  *
- * Photo *storage* is deliberately absent: under the approved OD-4 design (P1)
- * photos live in a private bucket reached through signed URLs, and neither the
- * upload nor the signing is implemented yet. The routes here manage only the
- * reference and the representative decision.
+ * Photo *storage* uploads are deliberately not part of this router: under the
+ * approved OD-4 design (P1) bytes live in a private bucket, and this router only
+ * manages the **reference**, the representative decision, and — through
+ * `GET /dealer-offers/:id/photos/previews` — short-lived **signed URLs** minted
+ * on demand after the admin check. It never builds a public URL for an offer
+ * photo. The bucket itself is an owner console action (`docs/STORAGE-OFFERS-BUCKET.md`).
  */
 
 export const crmRouter = Router();
@@ -236,7 +247,16 @@ crmRouter.get(
     const make = requireText(req.query.make, 'make', 100);
     const model = requireText(req.query.model, 'model', 100);
     const modelYear = optionalYear(req.query.modelYear, 'modelYear');
-    res.json({ candidates: await vehicleModels.candidates({ make, model, modelYear }) });
+    // The distinguishing fields are optional query params. They refine the OD-3
+    // verdict only; the candidate query still selects on make+model+year, so a
+    // caller that omits them gets exactly the previous behaviour.
+    const variant = optionalText(req.query.variant, 'variant', 100);
+    const trim = optionalText(req.query.trim, 'trim', 100);
+    const bodyStyle = optionalText(req.query.bodyStyle, 'bodyStyle', 100);
+    const powertrainType = optionalText(req.query.powertrainType, 'powertrainType', 100);
+    res.json({
+      candidates: await vehicleModels.candidates({ make, model, modelYear, variant, trim, bodyStyle, powertrainType }),
+    });
   })
 );
 
@@ -377,6 +397,10 @@ crmRouter.post(
   handle(async (req, res) => {
     const id = idParam(req, res);
     if (id === null) return;
+    // Withdraw takes no parameters. Refusing unknown fields (rather than ignoring
+    // the body) keeps the invariant the rest of this router holds: a field the
+    // caller sends is either honoured or reported, never silently dropped.
+    rejectUnknownFields(bodyOf(req.body), []);
 
     const result = await withdrawModel(id, ACTOR);
     if (!result.ok) {
@@ -766,6 +790,8 @@ crmRouter.post(
   handle(async (req, res) => {
     const id = idParam(req, res);
     if (id === null) return;
+    // Verify takes no parameters; unknown fields are refused, not dropped.
+    rejectUnknownFields(bodyOf(req.body), []);
     const offer = await dealerOffers.verify(id, ACTOR);
     if (!offer) return void res.status(404).json({ error: 'Dealer offer not found' });
     res.json({ offer, fresh: dealerOffers.isFresh(offer) });
@@ -786,6 +812,8 @@ crmRouter.post(
   handle(async (req, res) => {
     const id = idParam(req, res);
     if (id === null) return;
+    // Activate takes no parameters; unknown fields are refused, not dropped.
+    rejectUnknownFields(bodyOf(req.body), []);
 
     const existing = await dealerOffers.get(id);
     if (!existing) return void res.status(404).json({ error: 'Dealer offer not found' });
@@ -861,12 +889,64 @@ crmRouter.get(
 );
 
 /**
+ * The **only** way a private offer photo's bytes become reachable (OD-4 / P1).
+ *
+ * Returns one short-lived signed URL per non-archived photo, minted after the
+ * admin check above. Two properties make this safe to expose to the admin UI:
+ *
+ *  - **It never returns the stored reference as a URL, and never a public URL.**
+ *    `previewUrl` is a signed URL (or `null`); `url` is the opaque stored
+ *    reference, marked so the UI cannot mistake it for something fetchable.
+ *  - **It degrades to "no preview", never to a public link.** With storage
+ *    unconfigured, or for a reference that is not a private `offers` ref,
+ *    `createSignedUrl` returns `null`, so a local or misconfigured run shows
+ *    nothing rather than leaking a URL.
+ *
+ * `expiresIn` is echoed so the UI (and a human reading a response) can tell the
+ * URL is temporary. The TTL is clamped to a short window; a request outside it
+ * is refused rather than silently widened.
+ */
+crmRouter.get(
+  '/dealer-offers/:id/photos/previews',
+  requireAdmin,
+  handle(async (req, res) => {
+    const id = idParam(req, res);
+    if (id === null) return;
+    const offer = await dealerOffers.get(id);
+    if (!offer) return void res.status(404).json({ error: 'Dealer offer not found' });
+
+    const requested = optionalInt(req.query.expiresIn, 'expiresIn');
+    const ttl = requested ?? SIGNED_URL_DEFAULT_TTL_SECONDS;
+    if (!isAllowedSignedTtl(ttl)) {
+      return void res.status(400).json({
+        error: `expiresIn must be a whole number of seconds between ${SIGNED_URL_MIN_TTL_SECONDS} and ${SIGNED_URL_MAX_TTL_SECONDS}`,
+        field: 'expiresIn',
+      });
+    }
+
+    const photos = await offerPhotos.forOffer(id);
+    const previews = await Promise.all(
+      photos.map(async (photo) => ({
+        id: photo.id,
+        // Kept opaque on purpose: it is a storage reference, not a URL.
+        reference: photo.url,
+        // A temporary, authorised URL — or null. Never the public form.
+        previewUrl: isOwnedPrivateRef(photo.url) ? await createSignedUrl(photo.url, ttl) : null,
+      }))
+    );
+
+    res.json({ photos: previews, expiresIn: ttl });
+  })
+);
+
+/**
  * Attaches a photo **reference** to an offer.
  *
  * No upload and no URL is produced here. Under the approved P1 design, bytes go
- * to a private bucket and are reached through signed URLs; both are deliberately
- * unimplemented, and the reference convention is an open blocker (see the plan's
- * OD-4 entry). The reference is stored exactly as supplied.
+ * to a private bucket and are reached through signed URLs (`createSignedUrl`,
+ * used by the preview route above); the reference is stored exactly as supplied,
+ * and it is a storage reference, not a fetchable URL. Uploading the bytes
+ * themselves belongs to the client console step (OD-4 decision **A**).
  */
 crmRouter.post(
   '/dealer-offers/:id/photos',
@@ -924,6 +1004,50 @@ crmRouter.post(
     const photo = await offerPhotos.archive(id, optionalText(body.reason, 'reason', 500), ACTOR);
     if (!photo) return void res.status(404).json({ error: 'Photo not found' });
     res.json({ photo });
+  })
+);
+
+/**
+ * The **single deliberate destructive** photo action (T-B5, OD-4 / P1).
+ *
+ * Deletes the stored object while keeping the row, so the decision history
+ * survives the bytes. Archiving — never this — is the default; this route exists
+ * so an administrator can remove bytes on request, and it is separated from
+ * `POST /archive` precisely so a routine archive cannot destroy evidence.
+ *
+ * Safety properties:
+ *  - **It only ever removes a private `offers` object.** A reference that is not
+ *    a private reference is refused with 400, so a public catalog image can never
+ *    be deleted through this route.
+ *  - **It records the removal** as an `offer_photo_object_removed` event, which is
+ *    written even though the bytes are gone.
+ *  - Deletion is best-effort: a missing object does not fail the request, because
+ *    the outcome the admin wants (no bytes) is already true.
+ */
+crmRouter.delete(
+  '/offer-photos/:id/object',
+  requireAdmin,
+  handle(async (req, res) => {
+    const id = idParam(req, res);
+    if (id === null) return;
+
+    const photo = await offerPhotos.get(id);
+    if (!photo) return void res.status(404).json({ error: 'Photo not found' });
+
+    if (!isOwnedPrivateRef(photo.url)) {
+      return void res.status(400).json({
+        error: 'Only a private offer photo object can be removed',
+        field: 'url',
+      });
+    }
+
+    const body = bodyOf(req.body);
+    rejectUnknownFields(body, ['reason']);
+    const reason = optionalText(body.reason, 'reason', 500);
+
+    await removePrivateObject(photo.url);
+    const updated = await offerPhotos.logObjectRemoved(id, reason, ACTOR);
+    res.json({ photo: updated });
   })
 );
 

@@ -2,6 +2,7 @@ import { sql } from './connection';
 import { activity, DEFAULT_ACTOR } from './activity';
 import { buildSet, toEnum, toNullableEnum, toNumber, toRequiredNumber, toRequiredText, toText } from './crm-rows';
 import { dedupeKeyOf, newPublicId, normalizeName } from '../services/crm-identity';
+import { scoreModelAgainst, type DuplicateConfidence } from '../services/duplicate-review';
 import {
   DUPLICATE_DECISIONS,
   DUPLICATE_SCORES,
@@ -134,6 +135,13 @@ export interface Candidate {
   reason: string;
   /** True when the normalized identity matches exactly (same year, no variant). */
   exact: boolean;
+  /**
+   * Duplicate-review evidence from the parallel CRM scorer (OD-3). Additive:
+   * `reason`/`exact` above remain the route's contract, and nothing here writes
+   * or links. Present so a reviewer sees a confidence and its reasons alongside
+   * the candidate, without the CRM depending on the discovery scorer.
+   */
+  match?: { confidence: DuplicateConfidence; score: number; reasons: string[] };
 }
 
 export const vehicleModels = {
@@ -237,7 +245,22 @@ export const vehicleModels = {
    * looser `make_key`+`model_key` sweep across all years, which is what surfaces
    * "Qin Plus" beside "Qin Plus Plus".
    */
-  async candidates(input: { make: string; model: string; modelYear?: number | null }, limit = 10): Promise<Candidate[]> {
+  async candidates(
+    input: {
+      make: string;
+      model: string;
+      modelYear?: number | null;
+      // The distinguishing fields the OD-3 scorer needs to reach its `probable`
+      // band ("same make, model, year and variant"). Optional and additive: the
+      // candidate sweep below still selects on make+model+year only, so passing
+      // them narrows the *verdict*, never the set of rows returned.
+      variant?: string | null;
+      trim?: string | null;
+      bodyStyle?: string | null;
+      powertrainType?: string | null;
+    },
+    limit = 10
+  ): Promise<Candidate[]> {
     const makeKey = normalizeName(input.make);
     const modelKey = normalizeName(input.model);
     const dedupeKey = dedupeKeyOf(input);
@@ -254,6 +277,34 @@ export const vehicleModels = {
     return rows.map((row) => {
       const model = parse(row);
       const exact = model.dedupeKey === dedupeKey;
+      // Additive evidence from the parallel CRM scorer (OD-3). The subject is the
+      // model being created; `row` is the existing candidate. Scored only when the
+      // candidate shares make+model, so a cross-model neighbour is left unscored.
+      // The subject's distinguishing fields are passed through when supplied, so a
+      // shared variant can reach the scorer's `probable` band rather than being
+      // pinned at `possible`.
+      const verdict = scoreModelAgainst(
+        {
+          id: 0,
+          make: input.make,
+          model: input.model,
+          modelYear: input.modelYear ?? null,
+          variant: input.variant ?? null,
+          trim: input.trim ?? null,
+          bodyStyle: input.bodyStyle ?? null,
+          powertrainType: input.powertrainType ?? null,
+        },
+        {
+          id: model.id,
+          make: model.make,
+          model: model.model,
+          modelYear: model.modelYear,
+          variant: model.variant,
+          trim: model.trim,
+          bodyStyle: model.bodyStyle,
+          powertrainType: model.powertrainType,
+        }
+      );
       return {
         model,
         exact,
@@ -262,6 +313,7 @@ export const vehicleModels = {
           : model.modelYear === null
             ? 'same make and model, year not stated'
             : `same make and model, different year (${model.modelYear})`,
+        match: { confidence: verdict.confidence, score: verdict.score, reasons: verdict.reasons },
       };
     });
   },

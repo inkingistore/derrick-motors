@@ -2,6 +2,7 @@ import { sql } from './connection';
 import { activity, DEFAULT_ACTOR } from './activity';
 import { buildSet, isArchived, toEnum, toNullableEnum, toNumber, toRequiredNumber, toRequiredText, toText } from './crm-rows';
 import { formatInternalRef, internalRefSequence, newPublicId } from '../services/crm-identity';
+import { scoreVehicleAgainst, type DuplicateConfidence } from '../services/duplicate-review';
 import {
   DUPLICATE_DECISIONS,
   DUPLICATE_SCORES,
@@ -266,25 +267,56 @@ export const physicalVehicles = {
    * `probable`; same model plus close mileage is `possible`.
    *
    * Returns evidence for a human. **No merge is performed anywhere.**
+   *
+   * `match` is the parallel CRM scorer's verdict (OD-3), added alongside the
+   * existing `score`/`reason` so a reviewer sees a confidence and its full
+   * reasons. It is **additive**: the `score`/`reason` fields keep their exact
+   * previous meaning, and nothing here writes or links.
    */
   async duplicateCandidates(
     id: number,
     options: { mileageToleranceKm?: number } = {}
-  ): Promise<Array<{ vehicle: PhysicalVehicle; score: Exclude<DuplicateScore, 'none'>; reason: string }>> {
+  ): Promise<
+    Array<{
+      vehicle: PhysicalVehicle;
+      score: Exclude<DuplicateScore, 'none'>;
+      reason: string;
+      match: { confidence: DuplicateConfidence; score: number; reasons: string[] };
+    }>
+  > {
     const target = await this.get(id);
     if (!target) return [];
 
     const tolerance = options.mileageToleranceKm ?? 500;
     const siblings = (await this.forModel(target.modelId)).filter((v) => v.id !== id);
-    const found: Array<{ vehicle: PhysicalVehicle; score: Exclude<DuplicateScore, 'none'>; reason: string }> = [];
+    const found: Array<{
+      vehicle: PhysicalVehicle;
+      score: Exclude<DuplicateScore, 'none'>;
+      reason: string;
+      match: { confidence: DuplicateConfidence; score: number; reasons: string[] };
+    }> = [];
+
+    const asReview = (v: PhysicalVehicle) => ({
+      id: v.id,
+      modelId: v.modelId,
+      vin: v.vin,
+      plate: v.plate,
+      mileageKm: v.mileageKm,
+      exteriorColor: v.exteriorColor,
+      interiorColor: v.interiorColor,
+    });
+    const subject = asReview(target);
 
     for (const other of siblings) {
+      const scored = scoreVehicleAgainst(subject, asReview(other), { mileageToleranceKm: tolerance });
+      const match = { confidence: scored.confidence, score: scored.score, reasons: scored.reasons };
+
       if (target.vin && other.vin && target.vin === other.vin) {
-        found.push({ vehicle: other, score: 'definite', reason: 'same VIN' });
+        found.push({ vehicle: other, score: 'definite', reason: 'same VIN', match });
         continue;
       }
       if (target.plate && other.plate && target.plate === other.plate) {
-        found.push({ vehicle: other, score: 'probable', reason: 'same plate on the same model' });
+        found.push({ vehicle: other, score: 'probable', reason: 'same plate on the same model', match });
         continue;
       }
       if (
@@ -292,7 +324,23 @@ export const physicalVehicles = {
         other.mileageKm !== null &&
         Math.abs(target.mileageKm - other.mileageKm) <= tolerance
       ) {
-        found.push({ vehicle: other, score: 'possible', reason: `mileage within ${tolerance} km on the same model` });
+        found.push({ vehicle: other, score: 'possible', reason: `mileage within ${tolerance} km on the same model`, match });
+        continue;
+      }
+      // The legacy ladder above and the OD-3 scorer are two rule sets over the same
+      // pair, so they can disagree. Where the legacy rules find nothing but the
+      // scorer still judges the pair reviewable (e.g. matching colours, which the
+      // plan's "shared photo" condition was a stand-in for and which the schema
+      // cannot express), surface the scorer's evidence rather than dropping it: the
+      // whole point of OD-3 is that the scorer is review evidence. This only ever
+      // **adds** a candidate; no legacy result changes.
+      if (scored.confidence === 'possible' || scored.confidence === 'probable' || scored.confidence === 'definite') {
+        found.push({
+          vehicle: other,
+          score: scored.confidence === 'definite' ? 'definite' : scored.confidence === 'probable' ? 'probable' : 'possible',
+          reason: `scorer evidence: ${scored.reasons.join('; ') || 'weak resemblance'}`,
+          match,
+        });
       }
     }
 

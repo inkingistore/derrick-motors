@@ -1,8 +1,12 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import request from 'supertest';
+import { existsSync, rmSync } from 'node:fs';
+import path from 'node:path';
 import type { Express } from 'express';
 import { createApp } from '../app';
 import { sql } from '../db/connection';
+import { OFFER_UPLOAD_DIR, PUBLIC_DIR, UPLOAD_DIR } from '../lib/paths';
+import { removeStoredImage, removePrivateObject } from '../lib/storage';
 // Registers the CRM DDL as an init task on the shared driver. In this suite that
 // driver is `:memory:` (`vitest.config.ts` pins DB_PATH and blanks the Supabase
 // credentials), so this creates throwaway tables and touches no persistent
@@ -130,8 +134,10 @@ describe('every CRM route requires an admin session', () => {
     ['post', '/api/crm/dealer-offers/1/archive'],
     ['get', '/api/crm/dealer-offers/1/photos'],
     ['post', '/api/crm/dealer-offers/1/photos'],
+    ['get', '/api/crm/dealer-offers/1/photos/previews'],
     ['post', '/api/crm/offer-photos/1/representative'],
     ['post', '/api/crm/offer-photos/1/archive'],
+    ['delete', '/api/crm/offer-photos/1/object'],
     ['get', '/api/crm/listings'],
     ['get', '/api/crm/listings?q=by'],
     ['get', '/api/crm/activity'],
@@ -142,7 +148,7 @@ describe('every CRM route requires an admin session', () => {
   // Pinned so a new route cannot be added without either protecting it or
   // consciously deciding it is public. The brief requires every CRM route to be
   // behind admin auth, and this is the count the list above must keep up with.
-  const EXPECTED_CRM_ROUTE_COUNT = 41;
+  const EXPECTED_CRM_ROUTE_COUNT = 43;
 
   it('covers every route the CRM router declares', async () => {
     // Read the router source and count its declared routes. The list above is the
@@ -409,6 +415,95 @@ describe('offer routes', () => {
   });
 });
 
+/**
+ * T-D4 — a field the CRM router does not recognise is refused, never silently
+ * dropped. Unknown-field tests exist for dealers and offer photos elsewhere; this
+ * block covers the remaining write groups named in the tracker (models, units,
+ * offers, status/price/availability/duplicate) so no group is left unproven.
+ *
+ * Each case sends a payload that is otherwise valid plus one extraneous key and
+ * expects a 400 mentioning the unknown field. Parameterless actions (withdraw,
+ * verify, activate) accept no fields at all, so any key is unknown.
+ */
+describe('unknown fields are refused across every CRM write group (T-D4)', () => {
+  const UNKNOWN = { sneaky: true };
+
+  it('rejects an unknown field on a vehicle model create and update', async () => {
+    const agent = await login();
+    const model = (await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Qin' }).expect(201)).body.model;
+
+    const created = await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Han', ...UNKNOWN }).expect(400);
+    expect(created.body.error).toMatch(/Unknown field/);
+    expect(created.body.error).toContain('sneaky');
+
+    const updated = await agent.put(`/api/crm/vehicle-models/${model.id}`).send({ ...UNKNOWN }).expect(400);
+    expect(updated.body.error).toMatch(/Unknown field/);
+  });
+
+  it('rejects an unknown field on a physical vehicle create and update', async () => {
+    const agent = await login();
+    const model = (await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Qin' }).expect(201)).body.model;
+    const vehicle = (await agent.post('/api/crm/physical-vehicles').send({ modelId: model.id }).expect(201)).body.vehicle;
+
+    const created = await agent.post('/api/crm/physical-vehicles').send({ modelId: model.id, ...UNKNOWN }).expect(400);
+    expect(created.body.error).toMatch(/Unknown field/);
+
+    const updated = await agent.put(`/api/crm/physical-vehicles/${vehicle.id}`).send({ ...UNKNOWN }).expect(400);
+    expect(updated.body.error).toMatch(/Unknown field/);
+  });
+
+  it('rejects an unknown field on a dealer offer create and update', async () => {
+    const agent = await login();
+    const { dealer, vehicle, offer } = await seedViaApi(agent);
+
+    const created = await agent
+      .post('/api/crm/dealer-offers')
+      .send({ dealerId: dealer.id, physicalVehicleId: vehicle.id, ...UNKNOWN })
+      .expect(400);
+    expect(created.body.error).toMatch(/Unknown field/);
+
+    const updated = await agent.put(`/api/crm/dealer-offers/${offer.id}`).send({ ...UNKNOWN }).expect(400);
+    expect(updated.body.error).toMatch(/Unknown field/);
+  });
+
+  it('rejects an unknown field on the status/price/availability write groups', async () => {
+    const agent = await login();
+    const { dealer, offer } = await seedViaApi(agent);
+
+    expect((await agent.post(`/api/crm/dealers/${dealer.id}/status`).send({ status: 'active', ...UNKNOWN }).expect(400)).body.error).toMatch(/Unknown field/);
+    expect((await agent.post(`/api/crm/dealer-offers/${offer.id}/price`).send({ askingPrice: 1000, ...UNKNOWN }).expect(400)).body.error).toMatch(/Unknown field/);
+    expect(
+      (await agent.post(`/api/crm/dealer-offers/${offer.id}/availability`).send({ availability: 'confirmed', ...UNKNOWN }).expect(400)).body.error
+    ).toMatch(/Unknown field/);
+  });
+
+  it('rejects an unknown field on the duplicate-decision write group', async () => {
+    const agent = await login();
+    const model = (await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Qin' }).expect(201)).body.model;
+    const other = (await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Han' }).expect(201)).body.model;
+
+    const res = await agent.post(`/api/crm/vehicle-models/${other.id}/duplicate`).send({ duplicateOfId: model.id, score: 'probable', ...UNKNOWN }).expect(400);
+    expect(res.body.error).toMatch(/Unknown field/);
+  });
+
+  it('rejects any field on parameterless actions (withdraw, verify, activate)', async () => {
+    const agent = await login();
+    const { model, offer } = await seedViaApi(agent);
+
+    expect((await agent.post(`/api/crm/vehicle-models/${model.id}/withdraw`).send(UNKNOWN).expect(400)).body.error).toMatch(/Unknown field/);
+    expect((await agent.post(`/api/crm/dealer-offers/${offer.id}/verify`).send(UNKNOWN).expect(400)).body.error).toMatch(/Unknown field/);
+    expect((await agent.post(`/api/crm/dealer-offers/${offer.id}/activate`).send(UNKNOWN).expect(400)).body.error).toMatch(/Unknown field/);
+  });
+
+  it('still accepts an empty body, so the refusal does not remove the capability', async () => {
+    const agent = await login();
+    const { offer } = await seedViaApi(agent);
+    // No body at all: verify must still work, proving the guard rejects keys but
+    // does not demand one.
+    await agent.post(`/api/crm/dealer-offers/${offer.id}/verify`).expect(200);
+  });
+});
+
 describe('photo routes store a reference and no public URL', () => {
   it('stores the reference verbatim and marks it internal by default', async () => {
     const agent = await login();
@@ -447,6 +542,189 @@ describe('photo routes store a reference and no public URL', () => {
     const agent = await login();
     const { offer } = await seedViaApi(agent);
     await agent.post(`/api/crm/dealer-offers/${offer.id}/photos`).send({ reference: 'x.jpg', publicUrl: 'http://x' }).expect(400);
+  });
+});
+
+describe('photo previews are authorised, short-lived and never public (T-B4)', () => {
+  it('requires admin, like every other CRM route', async () => {
+    const unauth = request.agent(createApp());
+    await unauth.get('/api/crm/dealer-offers/1/photos/previews').expect(401);
+  });
+
+  it('rejects a photo preview request for a missing offer', async () => {
+    const agent = await login();
+    await agent.get('/api/crm/dealer-offers/99999/photos/previews').expect(404);
+  });
+
+  it('refuses a TTL outside the allowed window instead of widening it', async () => {
+    const agent = await login();
+    const { offer } = await seedViaApi(agent);
+    await agent.get(`/api/crm/dealer-offers/${offer.id}/photos/previews?expiresIn=99999`).expect(400);
+    await agent.get(`/api/crm/dealer-offers/${offer.id}/photos/previews?expiresIn=1`).expect(400);
+  });
+
+  it('never returns a public URL, and degrades to no preview when storage is unconfigured', async () => {
+    // The shared test driver has no Supabase credentials, so signing must return
+    // null rather than anything fetchable — the fail-safe path, asserted on a
+    // real HTTP response rather than only on the function.
+    const agent = await login();
+    const { offer } = await seedViaApi(agent);
+    await agent
+      .post(`/api/crm/dealer-offers/${offer.id}/photos`)
+      .send({ reference: 'offers/private/a.jpg' })
+      .expect(201);
+
+    const res = await agent.get(`/api/crm/dealer-offers/${offer.id}/photos/previews`).expect(200);
+
+    expect(res.body.expiresIn).toBe(120);
+    expect(res.body.photos).toHaveLength(1);
+    const [preview] = res.body.photos;
+    // No preview URL is minted without storage; crucially it is not a public URL.
+    expect(preview.previewUrl).toBeNull();
+    // The stored reference is echoed opaquely and is not a public fetchable URL.
+    expect(preview.reference).toBe('offers/private/a.jpg');
+    // Nothing anywhere in the response is a public storage URL.
+    expect(JSON.stringify(res.body)).not.toContain('/object/public/');
+    expect(JSON.stringify(res.body)).not.toContain('getPublicUrl');
+  });
+
+  it('does not preview archived photos', async () => {
+    const agent = await login();
+    const { offer } = await seedViaApi(agent);
+    const photo = (
+      await agent.post(`/api/crm/dealer-offers/${offer.id}/photos`).send({ reference: 'offers/b.jpg' }).expect(201)
+    ).body.photo;
+
+    await agent.post(`/api/crm/offer-photos/${photo.id}/archive`).send({}).expect(200);
+    const res = await agent.get(`/api/crm/dealer-offers/${offer.id}/photos/previews`).expect(200);
+    expect(res.body.photos).toHaveLength(0);
+  });
+
+  it('honours an allowed TTL within the window', async () => {
+    const agent = await login();
+    const { offer } = await seedViaApi(agent);
+    const res = await agent.get(`/api/crm/dealer-offers/${offer.id}/photos/previews?expiresIn=300`).expect(200);
+    expect(res.body.expiresIn).toBe(300);
+  });
+});
+
+describe('private photo archive vs delete (T-B5)', () => {
+  const created: string[] = [];
+
+  beforeEach(() => {
+    // No Supabase in this suite, so uploads land on the private local dir and the
+    // "kept bytes / removed bytes" question is answerable on the filesystem.
+    process.env.SUPABASE_URL = '';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+  });
+
+  async function attachLocalOfferPhoto(agent: Awaited<ReturnType<typeof login>>) {
+    const { offer } = await seedViaApi(agent);
+    // A private reference whose object exists on disk, as a real upload would.
+    const { default: fs } = await import('node:fs');
+    const name = `offer-${Date.now()}-${Math.round(Math.random() * 1e9)}.jpg`;
+    const onDisk = path.join(OFFER_UPLOAD_DIR, name);
+    fs.mkdirSync(OFFER_UPLOAD_DIR, { recursive: true });
+    fs.writeFileSync(onDisk, Buffer.from('private-bytes'));
+    created.push(onDisk);
+
+    const photo = (
+      await agent
+        .post(`/api/crm/dealer-offers/${offer.id}/photos`)
+        .send({ reference: `offers/${name}` })
+        .expect(201)
+    ).body.photo;
+    return { offer, photo, onDisk };
+  }
+
+  afterAll(() => {
+    for (const f of created) {
+      try {
+        rmSync(f, { force: true });
+      } catch {
+        /* best effort */
+      }
+    }
+  });
+
+  it('archiving keeps the stored bytes (the default is non-destructive)', async () => {
+    const agent = await login();
+    const { photo, onDisk } = await attachLocalOfferPhoto(agent);
+
+    await agent.post(`/api/crm/offer-photos/${photo.id}/archive`).send({ reason: 'not current' }).expect(200);
+
+    // The row is archived…
+    const archived = (await agent.get(`/api/crm/dealer-offers/${photo.offerId}/photos?includeArchived=true`).expect(200))
+      .body.photos[0];
+    expect(archived.archivedAt).not.toBeNull();
+    // …and the bytes are still there. Archive must never delete.
+    expect(existsSync(onDisk)).toBe(true);
+  });
+
+  it('the explicit delete removes the object but keeps the row and logs it', async () => {
+    const agent = await login();
+    const { photo, onDisk } = await attachLocalOfferPhoto(agent);
+
+    await agent.delete(`/api/crm/offer-photos/${photo.id}/object`).send({ reason: 'requested' }).expect(200);
+
+    expect(existsSync(onDisk)).toBe(false);
+    // The record survives so the decision history outlives the bytes.
+    const still = (await agent.get(`/api/crm/dealer-offers/${photo.offerId}/photos?includeArchived=true`).expect(200))
+      .body.photos[0];
+    expect(still.id).toBe(photo.id);
+
+    const events = (await agent.get(`/api/crm/activity/offer_photo/${photo.id}`).expect(200)).body.events;
+    expect(events.map((e: { action: string }) => e.action)).toContain('offer_photo_object_removed');
+  });
+
+  it('refuses to remove an object through a non-private reference', async () => {
+    const agent = await login();
+    const { offer } = await seedViaApi(agent);
+    // A public catalog URL stored as a photo reference must never be deletable here.
+    const photo = (
+      await agent
+        .post(`/api/crm/dealer-offers/${offer.id}/photos`)
+        .send({ reference: '/images/cars/existing.jpg' })
+        .expect(201)
+    ).body.photo;
+
+    const res = await agent.delete(`/api/crm/offer-photos/${photo.id}/object`).expect(400);
+    expect(res.body.field).toBe('url');
+  });
+
+  it('rejects an unauthenticated delete with 401', async () => {
+    const unauth = request.agent(createApp());
+    await unauth.delete('/api/crm/offer-photos/1/object').expect(401);
+  });
+});
+
+describe('the public deletion helper cannot delete a private object (T-B5)', () => {
+  it('removeStoredImage leaves a private reference untouched, even when handed one', async () => {
+    process.env.SUPABASE_URL = '';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+    const { default: fs } = await import('node:fs');
+
+    const name = `offer-guard-${Date.now()}.jpg`;
+    const onDisk = path.join(OFFER_UPLOAD_DIR, name);
+    fs.mkdirSync(OFFER_UPLOAD_DIR, { recursive: true });
+    fs.writeFileSync(onDisk, Buffer.from('must-survive'));
+
+    try {
+      // The public path, given a private reference by mistake, must do nothing.
+      await removeStoredImage(`offers/${name}`);
+      expect(existsSync(onDisk)).toBe(true);
+
+      // Sanity: the private path CAN remove it, proving the guard is the
+      // difference and not simply a missing file.
+      await removePrivateObject(`offers/${name}`);
+      expect(existsSync(onDisk)).toBe(false);
+
+      // And a private object never lives inside the served public tree.
+      const rel = path.relative(PUBLIC_DIR, onDisk);
+      expect(rel.startsWith('..')).toBe(true);
+    } finally {
+      rmSync(onDisk, { force: true });
+    }
   });
 });
 
@@ -660,6 +938,46 @@ describe('Step A: the listing picker reads the inventory and writes nothing', ()
     const after = (await request(createApp()).get('/api/cars').expect(200)).body;
     expect(after).toEqual(before);
   });
+
+  it('linking then unlinking a car leaves the inventory byte-identical (F4, T-C4)', async () => {
+    const agent = await login();
+
+    // A real inventory row, so the assertion cannot pass vacuously.
+    const seeded = (
+      await agent
+        .post('/api/cars')
+        .send({ name: 'Link Test EV', category: 'sedan', price: 1000, status: 'available' })
+        .expect(201)
+    ).body.car as { id: number };
+
+    const before = (await request(createApp()).get('/api/cars').expect(200)).body;
+
+    const model = (
+      await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Link Test' }).expect(201)
+    ).body.model;
+    const vehicle = (
+      await agent
+        .post('/api/crm/physical-vehicles')
+        .send({ modelId: model.id, carsId: seeded.id })
+        .expect(201)
+    ).body.vehicle;
+
+    // The link is recorded on the CRM side…
+    expect((await agent.get(`/api/crm/physical-vehicles/${vehicle.id}`).expect(200)).body.vehicle.carsId).toBe(seeded.id);
+    // …and the inventory is unchanged by the link.
+    const afterLink = (await request(createApp()).get('/api/cars').expect(200)).body;
+    expect(afterLink).toEqual(before);
+
+    // Unlink.
+    await agent.put(`/api/crm/physical-vehicles/${vehicle.id}`).send({ carsId: null }).expect(200);
+    expect((await agent.get(`/api/crm/physical-vehicles/${vehicle.id}`).expect(200)).body.vehicle.carsId).toBeNull();
+
+    // …and the inventory is still byte-identical. The car itself was never
+    // created, changed or removed by linking or unlinking.
+    const afterUnlink = (await request(createApp()).get('/api/cars').expect(200)).body;
+    expect(afterUnlink).toEqual(before);
+    expect((await agent.get(`/api/cars/${seeded.id}`).expect(200)).body.car.name).toBe('Link Test EV');
+  });
 });
 
 describe('Step B: publishing a model creates exactly one public listing', () => {
@@ -773,6 +1091,159 @@ describe('Step B: publishing a model creates exactly one public listing', () => 
     expect(plain).toBeTruthy();
     expect(plain).not.toHaveProperty('availabilityNote');
     expect(plain).not.toHaveProperty('withdrawn');
+  });
+});
+
+describe('publish-time photo copy: only chosen photos become public (T-B6, OD-4/P1)', () => {
+  const createdFiles: string[] = [];
+  let modelCounter = 0;
+
+  /** A distinct make/model per test: the duplicate-review rule flags repeats. */
+  function uniqueModelSuffix() {
+    modelCounter += 1;
+    return `${Date.now()}-${modelCounter}`;
+  }
+
+  beforeEach(() => {
+    // No Supabase here, so the copy runs through the local branch of
+    // `copyPrivateToPublic`: private bytes live under OFFER_UPLOAD_DIR and the
+    // public copy lands under UPLOAD_DIR. That exercises the real code path.
+    process.env.SUPABASE_URL = '';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+  });
+
+  afterAll(() => {
+    for (const f of createdFiles) {
+      try {
+        rmSync(f, { force: true });
+      } catch {
+        /* best effort */
+      }
+    }
+  });
+
+  /** model → unit → offer, with a real private object on disk. */
+  async function seedOfferWithPhoto(
+    agent: Awaited<ReturnType<typeof login>>,
+    reference: string,
+    options: { representative?: boolean } = {}
+  ) {
+    const model = (
+      await agent
+        .post('/api/crm/vehicle-models')
+        .send({ make: 'PhotoTest', model: `Qin ${uniqueModelSuffix()}`, bodyStyle: 'Sedan', powertrainType: 'BEV' })        .expect(201)
+    ).body.model;
+    const dealer = (await agent.post('/api/crm/dealers').send({ name: 'Kigali EV Traders' }).expect(201)).body.dealer;
+    const vehicle = (
+      await agent.post('/api/crm/physical-vehicles').send({ modelId: model.id }).expect(201)
+    ).body.vehicle;
+    const offer = (
+      await agent
+        .post('/api/crm/dealer-offers')
+        .send({ dealerId: dealer.id, physicalVehicleId: vehicle.id, askingPrice: 9000000 })
+        .expect(201)
+    ).body.offer;
+    const photo = (
+      await agent.post(`/api/crm/dealer-offers/${offer.id}/photos`).send({ reference }).expect(201)
+    ).body.photo;
+
+    if (options.representative) {
+      await agent.post(`/api/crm/offer-photos/${photo.id}/representative`).send({ isRepresentative: true }).expect(200);
+    }
+
+    await agent.post(`/api/crm/vehicle-models/${model.id}/listing-price`).send({ listingPriceRwf: 25000000 }).expect(200);
+    return { model, offer, photo };
+  }
+
+  async function writePrivateObject() {
+    const fs = await import('node:fs');
+    fs.mkdirSync(OFFER_UPLOAD_DIR, { recursive: true });
+    const name = `offer-publish-${Date.now()}-${Math.round(Math.random() * 1e9)}.jpg`;
+    const onDisk = path.join(OFFER_UPLOAD_DIR, name);
+    fs.writeFileSync(onDisk, Buffer.from('private-offer-bytes'));
+    createdFiles.push(onDisk);
+    return { name, onDisk };
+  }
+
+  it('copies a chosen photo into public storage and records it on the listing', async () => {
+    const agent = await login();
+    const { name } = await writePrivateObject();
+    const { model } = await seedOfferWithPhoto(agent, `offers/${name}`, { representative: true });
+
+    const carId = (await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(201)).body.carId as number;
+
+    const car = (await request(createApp()).get(`/api/cars/${carId}`).expect(200)).body.car as {
+      image?: string;
+      gallery?: string[];
+    };
+    expect(car.image).toMatch(/^\/images\/cars\//);
+    expect(car.gallery).toEqual([car.image]);
+    // It is a public URL, never the private reference.
+    expect(car.image).not.toContain('offers/');
+
+    // The public copy really exists as a separate object in the public upload
+    // directory (which is `UPLOAD_DIR`, not necessarily under `PUBLIC_DIR`).
+    const publicPath = path.join(UPLOAD_DIR, path.basename(car.image!));
+    expect(existsSync(publicPath)).toBe(true);
+    // The private original is untouched.
+    expect(existsSync(path.join(OFFER_UPLOAD_DIR, name))).toBe(true);
+    createdFiles.push(publicPath);
+  });
+
+  it('does not copy a photo that was never chosen as representative', async () => {
+    const agent = await login();
+    const { name } = await writePrivateObject();
+    const { model } = await seedOfferWithPhoto(agent, `offers/${name}`);
+
+    const carId = (await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(201)).body.carId as number;
+
+    const car = (await request(createApp()).get(`/api/cars/${carId}`).expect(200)).body.car as Record<string, unknown>;
+    expect(car).not.toHaveProperty('image');
+    expect(car).not.toHaveProperty('gallery');
+  });
+
+  it('leaves a listing with no photos byte-for-byte as before (no photo fields)', async () => {
+    const agent = await login();
+    const model = (
+      await agent
+        .post('/api/crm/vehicle-models')
+        .send({ make: 'PhotoTest', model: `NoPhoto ${uniqueModelSuffix()}`, bodyStyle: 'Sedan', powertrainType: 'BEV' })
+        .expect(201)
+    ).body.model;
+    await agent.post(`/api/crm/vehicle-models/${model.id}/listing-price`).send({ listingPriceRwf: 25000000 }).expect(200);
+
+    const carId = (await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(201)).body.carId as number;
+    const car = (await request(createApp()).get(`/api/cars/${carId}`).expect(200)).body.car as Record<string, unknown>;
+    expect(car).not.toHaveProperty('image');
+    expect(car).not.toHaveProperty('gallery');
+  });
+
+  it('publishes anyway when the copy fails, and logs the failure', async () => {
+    const agent = await login();
+    // A chosen private photo whose object does not exist — the copy will fail.
+    const { model, photo } = await seedOfferWithPhoto(agent, 'offers/missing-object.jpg', { representative: true });
+
+    const res = await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(201);
+    const carId = res.body.carId as number;
+    expect(carId).toBeGreaterThan(0);
+
+    // Listing stands, just without a photo.
+    const car = (await request(createApp()).get(`/api/cars/${carId}`).expect(200)).body.car as Record<string, unknown>;
+    expect(car).not.toHaveProperty('image');
+
+    const events = (await agent.get(`/api/crm/activity/offer_photo/${photo.id}`).expect(200)).body.events as Array<{
+      action: string;
+    }>;
+    expect(events.map((e) => e.action)).toContain('offer_photo_publish_copy_failed');
+  });
+
+  it('never makes an arbitrary public reference public again (copy is private-only)', async () => {
+    const agent = await login();
+    const { model } = await seedOfferWithPhoto(agent, '/images/cars/existing.jpg', { representative: true });
+    const carId = (await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(201)).body.carId as number;
+
+    const car = (await request(createApp()).get(`/api/cars/${carId}`).expect(200)).body.car as Record<string, unknown>;
+    expect(car).not.toHaveProperty('image');
   });
 });
 

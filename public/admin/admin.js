@@ -3058,6 +3058,13 @@ const CRM_TABS = ['overview', 'dealers', 'models', 'vehicles', 'offers', 'duplic
 /** Cached lists so search filters without a round trip per keystroke. */
 const crmCache = { dealers: [], models: [], vehicles: [], offers: [], activity: [], listings: [], summary: null };
 
+/**
+ * The duplicate bands the API accepts (`DUPLICATE_SCORES` in `crm-types.ts`).
+ * Kept here so the "Flag duplicate" action records the OD-3 scorer's own band —
+ * a definite VIN match must not be stored as merely "possible".
+ */
+const DUPLICATE_SCORE_BANDS = ['definite', 'probable', 'possible', 'none'];
+
 let crmTab = 'overview';
 
 /** Whole RWF only (OD-7). Renders a number with thousands separators. */
@@ -3269,6 +3276,11 @@ function renderCrmDealers() {
                 </div>
                 <div class="crm-row-actions">
                     <button type="button" class="btn-ghost" data-dealer-edit="${d.id}"><i class="fas fa-pen"></i> Edit</button>
+                    ${
+                        d.archivedAt
+                            ? ''
+                            : `<button type="button" class="btn-ghost" data-dealer-archive="${d.id}"><i class="fas fa-box-archive"></i> Archive</button>`
+                    }
                 </div>
             </div>`;
         })
@@ -3276,6 +3288,29 @@ function renderCrmDealers() {
 
     box.querySelectorAll('[data-dealer-edit]').forEach((b) =>
         b.addEventListener('click', () => openCrmDealerForm(Number(b.dataset.dealerEdit)))
+    );
+    box.querySelectorAll('[data-dealer-archive]').forEach((b) =>
+        b.addEventListener('click', () => {
+            const id = Number(b.dataset.dealerArchive);
+            // Archiving is deliberate, not a delete: the dealer and its history
+            // stay in the record and are simply retired from active use.
+            askConfirm(
+                'Archive this dealer? It stays in history with its offers and is retired from active use.',
+                async () => {
+                    try {
+                        await api(`/api/crm/dealers/${id}/archive`, {
+                            method: 'POST',
+                            body: JSON.stringify({ reason: 'archived from admin' }),
+                        });
+                        showToast('Dealer archived');
+                        await loadCrmDealers();
+                    } catch (err) {
+                        showToast(err.message, 'error');
+                    }
+                },
+                'Archive dealer'
+            );
+        })
     );
 }
 
@@ -3587,16 +3622,22 @@ async function crmShowModelCandidates(id) {
     let candidates = [];
     let failed = null;
     try {
-        const data = await api(
-            `/api/crm/vehicle-models/candidates?make=${encodeURIComponent(m.make)}&model=${encodeURIComponent(m.model)}` +
-                (m.modelYear ? `&modelYear=${encodeURIComponent(m.modelYear)}` : '')
-        );
+        // Send the distinguishing fields too, so the OD-3 scorer can reach its
+        // `probable` band ("same make, model, year and variant") instead of being
+        // pinned at `possible`. Omitted fields simply fall back to the old query.
+        const params = new URLSearchParams({ make: m.make, model: m.model });
+        if (m.modelYear) params.set('modelYear', String(m.modelYear));
+        if (m.variant) params.set('variant', m.variant);
+        if (m.trim) params.set('trim', m.trim);
+        if (m.bodyStyle) params.set('bodyStyle', m.bodyStyle);
+        if (m.powertrainType) params.set('powertrainType', m.powertrainType);
+        const data = await api(`/api/crm/vehicle-models/candidates?${params.toString()}`);
         candidates = data.candidates || [];
     } catch (err) {
         failed = err;
     }
 
-    const others = candidates.filter((c) => c.id !== m.id);
+    const others = candidates.filter((c) => c.model && c.model.id !== m.id).map((c) => ({ ...c.model, exact: c.exact, match: c.match }));
     const body = `
         <p class="muted small" style="margin-top:0">
             Possible matches for <strong>${escapeHtml(crmModelLabel(m))}</strong>. These are suggestions for a human to compare —
@@ -3610,10 +3651,10 @@ async function crmShowModelCandidates(id) {
                           (c) => `<div class="crm-row">
                     <div class="crm-row-main">
                         <div class="crm-row-title">${escapeHtml(crmModelLabel(c))} ${c.exact ? crmPill('same key', 'warn') : ''}</div>
-                        <div class="crm-row-sub">Score: ${escapeHtml(c.score || '—')}</div>
+                        <div class="crm-row-sub">Score: ${escapeHtml(c.match ? c.match.confidence : '—')}</div>
                     </div>
                     <div class="crm-row-actions">
-                        <button type="button" class="btn-ghost" data-flag-dup="${c.id}"><i class="fas fa-flag"></i> Flag duplicate</button>
+                        <button type="button" class="btn-ghost" data-flag-dup="${c.id}" data-flag-dup-score="${escapeHtml(c.match ? c.match.confidence : 'possible')}"><i class="fas fa-flag"></i> Flag duplicate</button>
                     </div>
                 </div>`
                       )
@@ -3628,9 +3669,15 @@ async function crmShowModelCandidates(id) {
         .forEach((b) =>
             b.addEventListener('click', async () => {
                 try {
+                    // Record the OD-3 scorer's own band rather than a constant, so a
+                    // definite VIN match is not stored as merely "possible". Falls
+                    // back to "possible" only if the band is missing.
+                    const band = DUPLICATE_SCORE_BANDS.includes(b.dataset.flagDupScore)
+                        ? b.dataset.flagDupScore
+                        : 'possible';
                     await api(`/api/crm/vehicle-models/${m.id}/duplicate`, {
                         method: 'POST',
-                        body: JSON.stringify({ duplicateOfId: Number(b.dataset.flagDup), score: 'possible' }),
+                        body: JSON.stringify({ duplicateOfId: Number(b.dataset.flagDup), score: band }),
                     });
                     showToast('Flagged for review');
                     closeCrmModal();
@@ -3814,14 +3861,15 @@ async function crmShowVehicleCandidates(id) {
         failed = err;
     }
 
+    const rows = candidates.filter((c) => c.vehicle).map((c) => ({ ...c.vehicle, score: c.score, reason: c.reason, match: c.match }));
     const body = `
         <p class="muted small" style="margin-top:0">
             Computed evidence for unit #${id}. This suggests only — no record is merged, altered or removed.
         </p>
         ${failed ? `<span class="settings-status">${escapeHtml(failed.message)}</span>` : ''}
         ${
-            candidates.length
-                ? candidates
+            rows.length
+                ? rows
                       .map(
                           (c) => `<div class="crm-row">
                     <div class="crm-row-main">
@@ -3829,7 +3877,7 @@ async function crmShowVehicleCandidates(id) {
                         <div class="crm-row-sub">${escapeHtml(c.reason || '')}</div>
                     </div>
                     <div class="crm-row-actions">
-                        <button type="button" class="btn-ghost" data-flag-vdup="${c.id}"><i class="fas fa-flag"></i> Flag duplicate</button>
+                        <button type="button" class="btn-ghost" data-flag-vdup="${c.id}" data-flag-vdup-score="${escapeHtml(c.match ? c.match.confidence : 'possible')}"><i class="fas fa-flag"></i> Flag duplicate</button>
                     </div>
                 </div>`
                       )
@@ -3844,9 +3892,14 @@ async function crmShowVehicleCandidates(id) {
         .forEach((b) =>
             b.addEventListener('click', async () => {
                 try {
+                    // Record the OD-3 scorer's own band rather than a constant (see the
+                    // model-level action above for the rationale).
+                    const band = DUPLICATE_SCORE_BANDS.includes(b.dataset.flagVdupScore)
+                        ? b.dataset.flagVdupScore
+                        : 'possible';
                     await api(`/api/crm/physical-vehicles/${id}/duplicate`, {
                         method: 'POST',
-                        body: JSON.stringify({ duplicateOfId: Number(b.dataset.flagVdup), score: 'possible' }),
+                        body: JSON.stringify({ duplicateOfId: Number(b.dataset.flagVdup), score: band }),
                     });
                     showToast('Flagged for review');
                     closeCrmModal();
@@ -4142,6 +4195,11 @@ function renderCrmOffers() {
                             ? `<button type="button" class="btn-ghost" data-offer-withdraw="${o.id}"><i class="fas fa-ban"></i> Withdraw</button>`
                             : `<button type="button" class="btn-ghost" data-offer-activate="${o.id}" ${o.status === 'withdrawn' || o.status === 'archived' ? 'disabled' : ''}><i class="fas fa-circle-check"></i> Activate</button>`
                     }
+                    ${
+                        o.status === 'archived'
+                            ? ''
+                            : `<button type="button" class="btn-ghost" data-offer-archive="${o.id}"><i class="fas fa-box-archive"></i> Archive</button>`
+                    }
                     <button type="button" class="btn-ghost" data-offer-edit="${o.id}"><i class="fas fa-pen"></i> Edit</button>
                 </div>
             </div>`;
@@ -4161,6 +4219,20 @@ function renderCrmOffers() {
         })
     );
     box.querySelectorAll('[data-offer-activate]').forEach((b) => b.addEventListener('click', () => crmOfferAction(Number(b.dataset.offerActivate), 'activate', 'Offer activated')));
+    box.querySelectorAll('[data-offer-archive]').forEach((b) =>
+        b.addEventListener('click', () => {
+            const id = Number(b.dataset.offerArchive);
+            // Archive is the deliberate retirement that keeps evidence, unlike
+            // withdraw which only ends active use. History is preserved either way.
+            askConfirm(
+                'Archive this offer? It is retired from active use and kept as history for evidence.',
+                async () => {
+                    await crmOfferAction(id, 'archive', 'Offer archived', { reason: 'archived from admin' });
+                },
+                'Archive offer'
+            );
+        })
+    );
 }
 
 /** Runs a one-shot offer transition and refreshes the list. */
@@ -4305,46 +4377,71 @@ function openCrmOfferForm(id = null) {
 }
 
 /**
- * Shows an offer's photo references.
+ * Shows an offer's photo references, with the explicit representative decision
+ * (OD-5) and a short-lived preview (T-B4, OD-4 / P1).
  *
- * Read-only by design. Under the approved private-storage decision (P1) photos
- * live in a private bucket and are reached through short-lived signed URLs; that
- * signing path is not implemented and the reference convention is still an open
- * decision, so this screen deliberately renders the stored reference as **text**
- * and never fabricates a public URL.
+ * Under the approved private-storage decision (P1) the bytes live in a private
+ * bucket. The only way they become reachable is `GET …/photos/previews`, which
+ * mints a **short-lived signed URL** after the admin check — so this screen
+ * fetches that and shows a thumbnail when a signed URL exists, and the stored
+ * reference as text when it does not. It **never** fabricates a public URL, and
+ * marking a photo representative is a separate, explicit click.
  */
 async function crmShowOfferPhotos(offerId) {
     let photos = [];
+    let previews = new Map();
     let representative = [];
     let failed = null;
     try {
         const data = await api(`/api/crm/dealer-offers/${offerId}/photos`);
         photos = data.photos || [];
         representative = data.representative || [];
+        // The signed-URL preview is best-effort: storage may be unconfigured, in
+        // which case every previewUrl is null and the row shows text instead.
+        try {
+            const preview = await api(`/api/crm/dealer-offers/${offerId}/photos/previews`);
+            previews = new Map((preview.photos || []).map((p) => [p.id, p.previewUrl]));
+        } catch {
+            previews = new Map();
+        }
     } catch (err) {
         failed = err;
     }
 
     const body = `
         <p class="muted small" style="margin-top:0">
-            Photo references only. Images are held in private storage and are not linked from here — no public URL is ever
-            created for a dealer photo, and marking one for publication is a separate, explicit decision.
+            Photo references. Images are held in private storage and are reached only through short-lived signed URLs —
+            no public URL is ever created for a dealer photo. Marking one representative is the explicit decision that
+            allows a photo to be considered for public use.
         </p>
         ${failed ? `<span class="settings-status">${escapeHtml(failed.message)}</span>` : ''}
         ${
             photos.length
                 ? photos
-                      .map(
-                          (p) => `<div class="crm-row">
+                      .map((p) => {
+                          const previewUrl = previews.get(p.id) || null;
+                          return `<div class="crm-row">
                     <div class="crm-row-main">
                         <div class="crm-row-title"><code>${escapeHtml(p.url)}</code>
                             ${p.isRepresentative ? crmPill('representative', 'ok') : ''}
                             ${p.archivedAt ? crmPill('archived', 'muted') : ''}
                         </div>
-                        <div class="crm-row-sub">position ${p.position}${p.attribution ? ' · ' + escapeHtml(p.attribution) : ''}</div>
+                        <div class="crm-row-sub">position ${p.position}${p.attribution ? ' · ' + escapeHtml(p.attribution) : ''}
+                            ${previewUrl ? ' · <a href="' + escapeHtml(previewUrl) + '" target="_blank" rel="noopener">preview (temporary)</a>' : ' · preview unavailable (storage not configured)'}
+                        </div>
                     </div>
-                </div>`
-                      )
+                    ${
+                        p.archivedAt
+                            ? ''
+                            : `<div class="crm-row-actions">
+                        <button type="button" class="btn-ghost" data-photo-rep="${p.id}" data-photo-rep-on="${p.isRepresentative ? '0' : '1'}">
+                            <i class="fas fa-star"></i> ${p.isRepresentative ? 'Unmark' : 'Mark'} representative
+                        </button>
+                        <button type="button" class="btn-ghost" data-photo-archive="${p.id}"><i class="fas fa-box-archive"></i> Archive</button>
+                    </div>`
+                    }
+                </div>`;
+                      })
                       .join('')
                 : crmEmpty('No photos recorded for this offer.')
         }
@@ -4371,6 +4468,40 @@ async function crmShowOfferPhotos(offerId) {
             showToast(err.message, 'error');
         }
     });
+    $('#crmModalBody')
+        ?.querySelectorAll('[data-photo-rep]')
+        .forEach((b) =>
+            b.addEventListener('click', async () => {
+                try {
+                    await api(`/api/crm/offer-photos/${b.dataset.photoRep}/representative`, {
+                        method: 'POST',
+                        body: JSON.stringify({ isRepresentative: b.dataset.photoRepOn === '1' }),
+                    });
+                    showToast('Representative decision recorded');
+                    closeCrmModal();
+                    crmShowOfferPhotos(offerId);
+                } catch (err) {
+                    showToast(err.message, 'error');
+                }
+            })
+        );
+    $('#crmModalBody')
+        ?.querySelectorAll('[data-photo-archive]')
+        .forEach((b) =>
+            b.addEventListener('click', async () => {
+                try {
+                    await api(`/api/crm/offer-photos/${b.dataset.photoArchive}/archive`, {
+                        method: 'POST',
+                        body: JSON.stringify({}),
+                    });
+                    showToast('Photo archived');
+                    closeCrmModal();
+                    crmShowOfferPhotos(offerId);
+                } catch (err) {
+                    showToast(err.message, 'error');
+                }
+            })
+        );
 }
 
 /* ===== Duplicate review ===== */

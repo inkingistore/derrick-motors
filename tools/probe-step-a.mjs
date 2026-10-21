@@ -8,6 +8,13 @@
  * It refuses to run against anything but localhost so it can never be pointed at
  * a deployed instance by accident.
  *
+ * PREREQUISITE — a live isolated server, not an offline check. This script speaks
+ * HTTP, so it needs `node tools/verify-server.mjs <env-file>` running on
+ * `http://localhost:3122` (override with `PROBE_BASE`) first. With no server it
+ * exits 1 with `ECONNREFUSED`, which means "no server", not "check failed".
+ * It is therefore NOT part of `npm test` and cannot be counted as passing until
+ * run against that server.
+ *
  * Usage: node tools/probe-step-a.mjs
  */
 const BASE = process.env.PROBE_BASE || 'http://localhost:3122';

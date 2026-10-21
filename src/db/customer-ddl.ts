@@ -1,0 +1,91 @@
+/**
+ * Customer schema ("Customer" foundation).
+ *
+ * Design notes
+ * ------------
+ * - **The canonical profile.** An owner decision made the Customer the canonical
+ *   customer profile (Option A). Existing `leads` rows stay the *original record
+ *   of an inquiry* and are never rewritten, migrated or merged; a Customer simply
+ *   points at the leads that belong to it. See `customer_leads` below.
+ * - **`cars` and `leads` are not touched.** `leads` is a JSON-document table
+ *   (`leads(id, data)`), not a relational one, so a Customer can only reference it
+ *   **softly** by `lead_id`. There is deliberately **no foreign key** to `leads`,
+ *   because there is no relational `leads` table to point at — and because a
+ *   foreign key would make archiving or pruning a lead cascade into customer
+ *   history, which §7.6 forbids.
+ * - **Nothing is hard-deleted.** Archiving is `status='archived'` plus
+ *   `archived_at`, so a profile and its whole audit trail survive.
+ * - **No automatic identity claim.** `name_key` is stored and indexed so the
+ *   repository can *suggest* near-duplicates on creation, exactly as
+ *   `vehicle_models` and `dealers` do. It is **never** a unique constraint: two
+ *   people may genuinely share a name, and C24-C26 forbid merging on a key.
+ *
+ * Written in SQLite flavour and translated for Postgres by `engineSql()`, so
+ * local dev (SQLite) and production (Supabase) share one schema definition.
+ *
+ * Kept in its own file (no imports, no side effects) so seed/export scripts can
+ * reuse it without booting the application database connection.
+ */
+export const CUSTOMER_DDL = `
+    CREATE TABLE IF NOT EXISTS customers (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      public_id         TEXT NOT NULL UNIQUE,
+      name              TEXT NOT NULL,
+      phone             TEXT,
+      email             TEXT,
+      whatsapp          TEXT,
+      location          TEXT,
+      city              TEXT,
+      country           TEXT DEFAULT 'RW',
+      company           TEXT,
+      status            TEXT NOT NULL DEFAULT 'active',
+                        -- prospect|active|inactive|archived
+      notes             TEXT,
+      -- Normalized, advisory only: used to *suggest* near-duplicates on create,
+      -- never to merge. There is deliberately NO unique index on it.
+      name_key          TEXT NOT NULL,
+      archived_at       TEXT,
+      created_at        TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_customers_status ON customers (status);
+    CREATE INDEX IF NOT EXISTS idx_customers_name ON customers (name);
+    CREATE INDEX IF NOT EXISTS idx_customers_name_key ON customers (name_key);
+    CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers (phone);
+    -- NO UNIQUE INDEX ON (phone) OR (name_key). Deliberate: a shared name or even
+    -- a shared phone number is a reason to review, never proof of identity (C24-C26).
+
+    -- The Customer -> Lead link. One customer may have MANY leads (a returning
+    -- buyer, a person who inquired about several vehicles), so this is its own
+    -- table rather than a column on either side.
+    --
+    -- * Additive and reversible: unlinking deletes only this join row and never
+    --   touches the lead itself.
+    -- * No foreign key to leads: leads is a JSON-document table with no relational
+    --   row to reference, so lead_id is a soft reference whose validity is checked
+    --   by the repository against the live leads store at link time.
+    -- * The unique index makes a double link impossible while leaving the pair
+    --   re-linkable after an unlink.
+    CREATE TABLE IF NOT EXISTS customer_leads (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id  INTEGER NOT NULL REFERENCES customers(id),
+      lead_id      INTEGER NOT NULL,
+      linked_at    TEXT NOT NULL DEFAULT (datetime('now')),
+      linked_by    TEXT NOT NULL DEFAULT 'admin'
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_customer_leads_pair
+      ON customer_leads (customer_id, lead_id);
+    CREATE INDEX IF NOT EXISTS idx_customer_leads_customer ON customer_leads (customer_id);
+    CREATE INDEX IF NOT EXISTS idx_customer_leads_lead ON customer_leads (lead_id);
+`;
+
+/**
+ * Additive migrations for deployments that already created this table.
+ *
+ * Mirrors `CRM_ADDITIONS` / `CHARGING_ADDITIONS`: each entry is
+ * [table, column, column DDL] so an existing database gains a new field without
+ * a rewrite. Empty today — the foundation is new.
+ */
+export const CUSTOMER_ADDITIONS: Array<[string, string, string]> = [];
