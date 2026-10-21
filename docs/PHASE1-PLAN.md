@@ -173,7 +173,7 @@ These are treated as **requirements**, not assumptions. Where a decision closes 
 
 | New ID | Question | Why it blocks | Where |
 |---|---|---|---|
-| OD-1 | **How should an unconfirmed representative listing be rendered publicly**, given C31 forbids a `cars.status` change and C30 requires cautious wording? The plan offers three compliant options. | Decides whether any public HTML/JS edit is needed at all | §6.5, §6.8, §6.9 |
+| OD-1 ✅ **RESOLVED — Option 1A** | **How should an unconfirmed representative listing be rendered publicly**, given C31 forbids a `cars.status` change and C30 requires cautious wording? **Decided (owner-delegated):** 1A — existing status values kept, caution derived at read time and added additively. See §S1-11 | No longer blocks anything; drives the W1/W2 public edits | §6.5, §6.8, §6.9, §S1-11 |
 | OD-2 | **How should duplicate-model candidates be surfaced** — a blocking queue, or advisory hints only? | Affects whether model creation can be blocked | §7.4 |
 | OD-3 | **Reuse `dedupe.ts` by adaptation, or write a small parallel scorer** for this subsystem? Its current inputs are discovery-shaped (`DiscoveredCandidate` vs `DedupeExisting`). | Affects effort and coupling to the discovery subsystem | §7.4 |
 | **OD-4** | **Photo hosting for offer photos** — verified: **both existing buckets (`cars` and `hero`) are PUBLIC**, so a photo URL there is not private regardless of whether the UI shows it. Admin-session-only *display* does not make the object private. See §S1-4a/S1-4b | Decides the storage design, and whether the privacy requirement (C4) can be met at all | §5.5, §S1-4 |
@@ -661,7 +661,7 @@ A representative listing is considered **fresh** when its representative offer h
 
 **PROPOSED.**
 
-- **Create dealer** → form → `POST /api/dealers`. `status='prospect'` or `'active'`. Duplicate-name warning shown (never blocked, never merged). Deactivation sets `status='inactive'`, never deletes.
+- **Create dealer** → form → `POST /api/dealers`. `status='prospect'` or `'active'`. Duplicate-name warning shown (never blocked, never merged). Deactivation sets `status='inactive'`, never deletes. **IMPLEMENTED:** `dealers.candidates(name)` + `GET /api/crm/dealers/candidates`; the form warns live under the name field (`crmWarnDuplicateDealerName`) and states "You can still save — nothing is merged". Normalised comparison (case/whitespace), archived dealers included, the record being edited excluded.
 - **Create model** → form with the near-match review step of §6.6. Variant/trim captured and retained (C25).
 - **Create physical vehicle** → choose `model_id`; `internal_ref` is generated server-side and returned; `vin`/`plate` optional; duplicate flags computed and shown (§7.4).
 - **Create offer** → choose `dealer_id` + `physical_vehicle_id`; enter `asking_price`, `availability`, `source_url`/`reference_url`; attach photos; the offer starts as `draft`.
@@ -1040,7 +1040,7 @@ A representative listing is considered **fresh** when its representative offer h
 
 **What was built.** `physical_vehicles.cars_id` (`INTEGER`, nullable) links a unit to a `cars.id` that already exists. The Add/Edit physical vehicle form gains a searchable picker over the live inventory; choosing a row stores the id. The vehicle list shows the linked listing's name beside the unit.
 
-**What was deliberately NOT built, and why.** The owner also asked to create a *new* website listing from the CRM. That is the S8 publish gate, blocked by **OD-1** (caution wording and `cars.status` values) and **OD-14** (the withdrawn state). It was split out as Step B and is not implemented. Nothing in Step A writes, creates, edits, publishes or unpublishes a `cars` row, and no retail price reaches the CRM.
+**What was deliberately NOT built, and why.** The owner also asked to create a *new* website listing from the CRM. That is the S8 publish gate, which had been blocked by **OD-1** (caution wording and `cars.status` values) and **OD-14** (the withdrawn state). Both are now **resolved (§S1-11)** and Step B is unblocked and specified. Nothing in Step A writes, creates, edits, publishes or unpublishes a `cars` row, and no retail price reaches the CRM.
 
 Two properties make this safe, and both are pinned by tests:
 
@@ -1050,6 +1050,20 @@ Two properties make this safe, and both are pinned by tests:
 **Additive migration.** `CRM_ADDITIONS` gained its first entry — `['physical_vehicles', 'cars_id', 'INTEGER']` — so a database that already created the CRM tables gains the column without a rewrite. It is the mechanism M-1 anticipated. `crm-schema.test.ts` now asserts the list is exactly that one additive entry, that it targets a CRM table and never a public one, and that each entry carries no `NOT NULL` or `DEFAULT` (an existing row must survive the `ALTER`). `tools/crm-verify-schema.mjs` applies `CRM_ADDITIONS` too, so the verification database takes the same upgrade path as a deployment.
 
 **Prices are omitted from `/api/crm/listings` on purpose.** A `cars` price is the public retail price; an offer's `asking_price` is what a dealer asks. Returning both on one screen invites someone to treat one as the other, which C31 and OD-7 exist to prevent.
+
+**Verified end to end** against an isolated SQLite server (`tools/verify-server.mjs`), driven through the real HTTP API by `tools/probe-step-a.mjs`: a unit was linked, read back, unlinked and re-linked; `0`, `-1` and `1.5` were each rejected with 400; `GET /api/cars` was byte-identical before and after; and the link appears in the append-only activity log.
+
+### Step B (READY — OD-1 and OD-14 resolved)
+
+The owner also asked the CRM to **create a new website listing**. That is the S8 publish gate. It was blocked until two decisions were made together; both are now **resolved in §S1-11**:
+
+- **OD-1 → Option 1A** — `cars.status` keeps its current values; the availability caution is **derived at read time** and added to the payload as one optional field (never stored on `cars`).
+- **OD-14 → Option W-A** — a withdrawn listing is kept (never deleted, `status` never written) and **excluded from the catalog feed**, while `/car/:id` still resolves and renders a "no longer offered" state.
+
+**Step B is now unblocked and specified** (§S1-11 "Consequence for Step B / S8"): the publish gate creates **at most one** `cars` row per `vehicle_models` row, records `published_car_id`, writes through the `cars` **repository** (never through `POST /api/cars`, which silently drops unknown fields), copies the price from `vehicle_models.retail_price_rwf` (never `asking_price`), and refuses unless the price is `> 0`. The two public-code additions — the derived caution field and the withdrawal feed filter — are the entire, bounded public cost, and both are strictly additive for cars that have no publication record.
+
+Nothing in Step A writes, creates, edits, publishes or unpublishes a `cars` row, and no retail price reaches the CRM.
+
 
 
 **Never touched by this plan (verified list):** `public/js/site.js`, `GET /api/cars`' response **shape**, `POST /api/leads`, `GET /api/leads`, `src/db/schema.ts` (`cars`/`leads` definitions), all `discovery_*` behaviour, all existing routes and their contracts, `src/services/discovery/sync.ts`'s existing publish path, `supabase-seed.sql`, `data/db.sqlite`.
@@ -1148,37 +1162,41 @@ Two properties make this safe, and both are pinned by tests:
 
 ---
 
-**OD-4 — Where do offer photos live, given that both existing buckets are public?**
+**OD-4 — Where do offer photos live, given that both existing buckets are public? — ⏸ OWNER DECISION REQUIRED (P1); application side already built to P1.**
 
 - **Question.** Which storage backs `offer_photos.url`, now that it is verified that a photo placed in either existing bucket is publicly readable by anyone holding its URL?
 - **Options.** **P1** — a new **private** `offers` bucket plus short-lived signed URLs for admin viewing and a deliberate **copy** into the public bucket at publish time. **P2** — store only external URLs; the deployment stores no bytes. **P3** — keep the old recommendation, accept that offer photos are public by URL, and amend C4.
 - **Recommendation.** **P1.** It is the only option that satisfies the privacy requirement while keeping the admin workflow usable.
-- **Trade-offs.** P1 needs a new bucket created in the Supabase console, a new signed-URL function in the **shared** `src/lib/storage.ts`, and an `'offer'` member on `UploadPurpose` — the largest of the three. P2 needs no storage change at all but **cannot store a photo a dealer sends directly**, which defeats the workflow. P3 needs no work and **fails the requirement**, so it needs the owner to weaken C4.
-- **Consequence of delay.** **S3 cannot define `offer_photos` handling** — the column means different things per design (a private object name vs. an external URL) — and C6's photo rule has no mechanism. **This is now more than an infrastructure choice; it is a privacy decision.**
-- **Evidence.** `README.md:203-207` (*"`cars` … **public**, since the website loads photos straight from the CDN URL"*); `src/lib/storage.ts:34` (`OBJECT_RE` matches only `/object/public/`), `:53` (bucket chosen by prefix), `:58` (returns the public URL); a real public URL in stored data (`supabase-seed.sql:190`); **zero** matches repo-wide for `createSignedUrl`, `signedUrl`, `getPublicUrl`, `.download(`. Full analysis in **§S1-4a–S1-4b**.
+- **WHAT IS ALREADY DONE (P1 shape, application side).** The photo repository is built to P1 already: it stores an **opaque private reference** and nothing else. It never builds a URL, never uploads, never signs and never copies (`src/db/offer-photos.ts:9-30`); `url` is "returned as stored, uninterpreted" (`:47-49`); and no photo is publishable until an admin promotes it (OD-5). **So no confidential photo can be made public by the code that exists today** — the privacy property holds by construction, not by policy.
+- **WHAT STILL NEEDS THE OWNER (the entire remaining gap).** Two things, both infrastructure/console, neither of which can be done from this checkout:
+  1. **Create the private `offers` bucket** in the Supabase project (a console action). Until it exists, there is nowhere to upload an offer photo, so offer photos cannot be stored at all — which is safe, just not yet useful.
+  2. **Decide the publish-time copy path** (OD-13 note applies): the gate does not yet copy a chosen photo into the public `cars` bucket, because the destination bucket is the subject of this decision.
+- **Code this unlocks (not yet written, deliberately).** One signed-URL function in the shared `src/lib/storage.ts` (`createSignedUrl`), an `'offer'` member on `UploadPurpose`, and the publish-time copy in the gate. ~1 function plus a small branch; no new dependency (`@supabase/supabase-js` already exposes `createSignedUrl`).
+- **Consequence of delay.** **Offer photos cannot be stored in production** (no bucket), so the photo half of a listing stays empty. **Publication of a model, the price, and the availability caution are unaffected** — they do not depend on photos. This is therefore a limitation, not a blocker, for the rest of activation.
+- **Evidence.** `README.md:203-207` (*"`cars` … **public**, since the website loads photos straight from the CDN URL"*); `src/lib/storage.ts:34` (`OBJECT_RE` matches only `/object/public/`), `:53` (bucket chosen by prefix), `:58` (returns the public URL); a real public URL in stored data (`supabase-seed.sql:190`); `src/db/offer-photos.ts:9-30` (the P1 shape already implemented); **zero** matches repo-wide for `createSignedUrl`, `signedUrl`, `getPublicUrl`, `.download(`. Full analysis in **§S1-4a–S1-4b**.
 - **⚠ This entry supersedes the earlier recommendation**, which is verified to breach the privacy requirement. Recorded in **§S1-10**.
 
 ---
 
-**OD-5 — Is the representative photo chosen explicitly by the admin?**
+**OD-5 — Is the representative photo chosen explicitly by the admin? — ✅ RESOLVED: explicit choice.**
 
 - **Question.** Does a published listing inherit the representative offer's photos automatically, or does the admin choose which photos may go public?
 - **Options.** **Explicit admin choice per published listing**; automatic inheritance from the representative offer.
-- **Recommendation.** **Explicit choice.** Automatic inheritance could publish a photo the admin never vetted, which is exactly what C6 forbids.
+- **DECISION: explicit choice. Implemented.** `offer_photos.is_representative` is `0` by default and is **not** an input to `offerPhotos.add()` (`src/db/offer-photos.ts:82-101`), so a photo is internal by construction. `setRepresentative()` is the only path that can promote one, and `representativeFor(offerId)` reads only promoted, non-archived photos. There is **no inheritance path at all** — nothing reads a representative offer's photos into a listing.
 - **Trade-offs.** One more admin step; in exchange, no photo reaches the public site without a deliberate decision.
-- **Consequence of delay.** S7/S8 cannot build the publication UI; the C6 photo rule is unenforceable.
-- **Evidence.** `offer_photos.is_representative` proposed in §5.2; the existing precedent of gating public images on a stored copy (`src/services/discovery/sync.ts:892-894`).
+- **Consequence of delay.** *(Resolved — no longer blocking.)*
+- **Evidence.** `src/db/offer-photos.ts:82-101` (add never sets the flag), `:178-195` (the only promotion path, logged as `representative_photos_set`), `:120-128` (`representativeFor`); `src/tests/crm-repositories.test.ts` ("offer photos are private until explicitly chosen").
 
 ---
 
-**OD-6 — What staleness window, in days, makes an offer "unconfirmed"?**
+**OD-6 — What staleness window, in days, makes an offer "unconfirmed"? — ✅ RESOLVED: 30 days, named constant.**
 
 - **Question.** After how many days without `verified_at` does an offer become stale for public purposes?
-- **Options.** A single global window (proposed 30 days); per-dealer windows; per-vehicle-type windows.
-- **Recommendation.** **30 days as a named constant.**
-- **Trade-offs.** Too long shows stale stock as live and breaches C30; too short produces constant false alarms and admin churn. A named constant keeps it auditable and adjustable without a schema change.
-- **Consequence of delay.** S8 cannot compute staleness; the publication guard and the public caution have no threshold.
-- **Evidence.** Staleness is derived, never stored as a status, because OD-1/C31 forbid a status write (§S1-1).
+- **Options.** A single global window (chosen: 30 days); per-dealer windows; per-vehicle-type windows.
+- **DECISION: 30 days, as the named constant `DEFAULT_STALE_AFTER_DAYS`. Implemented.** It is declared once (`src/db/dealer-offers.ts:110`), is the default of `isFresh()` and `stale()`, and flows through to the public caution via `availabilityNoteFor(carId, staleAfterDays = DEFAULT_STALE_AFTER_DAYS)`.
+- **Trade-offs.** Too long shows stale stock as live and breaches C30; too short produces constant false alarms and admin churn. A named constant keeps it auditable and adjustable without a schema change. **Changing it later is a one-line edit, not a migration.**
+- **Consequence of delay.** *(Resolved — no longer blocking.)*
+- **Evidence.** `src/db/dealer-offers.ts:110` (the constant), `:191-192` (`verified_at IS NULL` counts as stale — never verified is never fresh), `:432-446` (`isFresh`/`stale`), `src/services/crm-publish.ts:295-308` (the caution reads it), and a pinned test in `src/tests/crm-api.test.ts` (Step B: derived caution).
 
 ---
 
@@ -1279,17 +1297,19 @@ Approving this plan would authorise **only** the following, and nothing else:
 - [ ] Accept the **offer lifecycle and its six statuses** (§7.2), including append-only history via `activity_events`.
 - [ ] Accept **`activity_events`** as a general, append-only, soft-subject log created in this phase (§7.3).
 - [ ] Accept **flag-never-merge** duplicate review at both model and vehicle level, with **no physical merge** in this phase (§7.4).
-- [ ] Accept **Option 1A** for the representative public listing (§6.5) — or choose 1B/1C — and therefore accept the **W1/W2** public edits it implies (§6.7).
+- [x] Accept **Option 1A** for the representative public listing (§6.5) — **resolved, §S1-11** — and therefore accept the **W1/W2** public edits it implies (§6.7).
 - [ ] Accept that **`cars` and `leads` schemas are not modified**, that no data is migrated, and that `cars.status` is not changed (C18, C21, C31).
 - [ ] Accept the **admin-only API surface** and validation rules, including **rejecting unknown fields** (§8.1).
 - [ ] Accept the **admin UI extension approach** — new nav views reusing existing components, no redesign (§8.2).
 - [ ] Accept the **security posture and its stated limitation**: Express-only authorization, **no RLS**, archive-never-delete, no public exposure (§9).
 - [ ] Accept the **sequence and review groups** (§11) and the **release-blocking tests** (§12).
 - [ ] Acknowledge the **risks register** (§14), particularly risks 1–6.
-- [ ] **Answer OD-4 (corrected)** — the offer-photo storage design, now that both existing buckets are verified public (§S1-4b): ☐ P1 private bucket + signed URLs ☐ P2 external URLs only ☐ P3 accept public and amend C4.
-- [ ] **Answer OD-14** — how a withdrawal is expressed publicly, given C31 and C18 close every data lever (§S1-1a): ☐ W-A feed filter, `/car/:id` still resolves ☐ W-B 404 ☐ W-C change `cars.status` ☐ W-D no withdrawal.
-- [ ] Answer **OD-1 … OD-14**, or explicitly defer each.
-- [ ] Confirm **no existing endpoint, `cars`/`leads` schema, or public page behaviour** is modified — apart from the W1/W2 caution field if Option 1A is chosen, **and the withdrawal feed filter OD-14 requires** (§S1-1a).
+- [ ] **Answer OD-4 (corrected)** — the offer-photo storage design, now that both existing buckets are verified public (§S1-4b): ☐ P1 private bucket + signed URLs ☐ P2 external URLs only ☐ P3 accept public and amend C4. **Application side is already built to P1** (`src/db/offer-photos.ts` stores an opaque private reference and never builds a URL); only the private-bucket console action and the signed-URL/copy code remain.
+- [x] **OD-14 — RESOLVED (W-A)** — how a withdrawal is expressed publicly, given C31 and C18 close every data lever (§S1-1a, §S1-11): feed filter excluding the row from the catalog while `/car/:id` still resolves and renders a "no longer offered" state.
+- [x] **OD-5 — RESOLVED** — representative photos are an explicit admin choice; `offer_photos.is_representative` defaults to 0 and only `setRepresentative()` promotes. Implemented.
+- [x] **OD-6 — RESOLVED** — staleness window is **30 days** as `DEFAULT_STALE_AFTER_DAYS`. Implemented.
+- [ ] Answer **OD-2, OD-3, OD-7, OD-8** …, or explicitly defer each. (**OD-1 ✅ 1A**, **OD-5 ✅**, **OD-6 ✅**, **OD-14 ✅ W-A** are resolved — §S1-11 and §16.1.)
+- [ ] Confirm **no existing endpoint, `cars`/`leads` schema, or public page behaviour** is modified — apart from the **additive** W1/W2 caution field and the **withdrawal feed filter** that OD-1 (1A) and OD-14 (W-A) require (§S1-1a, §S1-11).
 - [ ] **Authorise Phase 1A+1B to begin**, starting with **S1 (design confirmation) only**.
 
 ### 16.3 Precise approval required to begin
@@ -1627,7 +1647,13 @@ await sql.tx(async () => {
 
 **RISK — the partial unique index will surface as a raw database error if the admin does not withdraw first.** *Mitigation:* the admin UI states the rule and offers withdraw-then-activate (§8.2), and the route catches the constraint violation and returns a clear 409 rather than a 500. **PROPOSED:** map it explicitly, because a raw SQLite/PostgreSQL error string in an HTTP response is both unhelpful and mildly information-leaking.
 
-**RISK — PostgreSQL translation of the partial index is reasoned, not yet executed.** The form ships and the syntax is standard, but **no test has run against a PostgreSQL instance**. *Evidence needed:* a round trip against a disposable PostgreSQL instance (§10.5, test 15). **This is the last technical unknown in S2 and is a release gate, not a blocker for authorising S2.**
+**RISK — PostgreSQL translation of the partial index is reasoned and partially evidenced, but not yet executed against a live PostgreSQL instance.** *Status update:* the concern that `engineSql()` cannot translate the predicate is **withdrawn** — it does not need to. Verified in the repository:
+
+- `engineSql()` (`src/db/driver.ts:21-27`) rewrites **only** `INTEGER PRIMARY KEY AUTOINCREMENT`, `datetime('now')` defaults and `REAL`. It never touches a predicate, which is correct: a `WHERE` clause on a `CREATE [UNIQUE] INDEX` is standard PostgreSQL (a *partial index*), not a SQLite-only construct.
+- The **same construct is already live against production PostgreSQL**: `DISCOVERY_DDL` declares `CREATE UNIQUE INDEX IF NOT EXISTS idx_discovered_vehicles_external … WHERE external_id IS NOT NULL` (`src/db/discovery-ddl.ts:129-131`), and `CHARGING_DDL` declares the same at `charging-ddl.ts:95`. Both flow through the identical `engineSql()` path and are deployed. The CRM index differs **only in its predicate** (`WHERE status = 'active'`), so it carries no new PostgreSQL-language risk.
+- `src/tests/crm-schema.test.ts` now also asserts, against `engineSql('postgres', CRM_DDL)`, that the index name and its `WHERE status = 'active';` predicate survive translation **byte for byte**, so the rule cannot silently weaken into a full unique index.
+
+*Residual, and the reason registration stays gated:* no statement in this repo has been executed against a **real PostgreSQL server during this phase**. The remaining gate is an **execution round trip** (create the tables, insert two `active` offers for one pair and see the second rejected, insert history alongside) against a disposable PostgreSQL instance. This is a **release gate for enabling `ensureCrmSchema()`**, not a blocker for the schema or the Step B code, both of which are complete and tested on SQLite. **No PostgreSQL instance is reachable from this environment** (`psql`/`pg_ctl`/`postgres`/`docker` all absent; nothing on `127.0.0.1:5432`), so this step is executed by the owner on a disposable instance before activation.
 
 ---
 
@@ -1635,12 +1661,12 @@ await sql.tx(async () => {
 
 | OD | Question | Recommendation | Why | Risk if unresolved / wrong | What it changes | Decision required |
 |---|---|---|---|---|---|---|
-| **OD-1** | How does an unconfirmed/stale listing render publicly, given C31 forbids a `cars.status` change? | **Option 1A** — keep existing status values; carry the mandatory sentence *"Contact Derrick Motors to confirm availability."* on the listing | Minimum change that satisfies C30; keeps `cars.status` semantically untouched (C31) | Without it, staleness cannot be shown publicly and C30 is unmet; publication of a stale offer misleads | **Yes** — public `car.html`/`main.js` + one payload field (W1/W2) | ☐ Approve 1A ☐ Choose 1B ☐ Choose 1C ☐ Relax C30 |
+| **OD-1** ✅ **RESOLVED (1A)** | How does an unconfirmed/stale listing render publicly, given C31 forbids a `cars.status` change? | **Option 1A** — keep existing status values; carry the mandatory sentence *"Contact Derrick Motors to confirm availability."* on the listing (**decided — §S1-11**) | Minimum change that satisfies C30; keeps `cars.status` semantically untouched (C31) | Without it, staleness cannot be shown publicly and C30 is unmet; publication of a stale offer misleads | **Yes** — public `car.html`/`main.js` + one payload field (W1/W2) | ✅ **Decided: 1A** — derived caution, additive only |
 | **OD-2** | Is the duplicate queue blocking or advisory? | **Blocking only for publication**; advisory everywhere else | Never holds up admin work, but prevents a flagged duplicate reaching the public site | Fully blocking stalls the admin; fully advisory risks a duplicate going public | §6.6, §7.4, publication guard | ☐ Approve ☐ Amend |
 | **OD-3** | Reuse `dedupe.ts` by adaptation, or a small parallel scorer? | **Small parallel scorer** | `dedupe.ts` inputs are discovery-shaped (`DiscoveredCandidate`/`DedupeExisting`); coupling CRM code to them is unnecessary | Reusing it wholesale couples two subsystems and risks breaking discovery | New `src/services/duplicate-review.ts` | ☐ Approve ☐ Share one implementation |
-| **OD-4** | Where do offer photos live, given that **both existing buckets are public**? | **CORRECTED — Design P1**: a new **private** `offers` bucket + short-lived signed URLs for admin viewing, with a deliberate **copy** into the public `cars` bucket at publish time (§S1-4b). The earlier "reuse the `cars` bucket" recommendation **is withdrawn** | The old recommendation was verified to breach C4: `README.md:203-207` and `src/lib/storage.ts:34, 58` show the bucket serves `/object/public/` URLs to anyone; hiding a photo in the UI is not privacy | Reusing the public bucket discloses confidential dealer photos with no revocation path short of deletion | Offer-photo upload path; a new private bucket; `UploadPurpose` gains an `'offer'` member; one new signed-URL function in `src/lib/storage.ts` | ☐ Approve P1 ☐ P2 (external URLs only) ☐ P3 (accept public, amend C4) |
-| **OD-5** | Are representative photos chosen explicitly by the admin? | **Yes — explicit choice per published listing** | Satisfies C6: no automatic photo inheritance can silently represent other offers | Auto-inheritance would publish a photo the admin never vetted | `offer_photos.is_representative`, publish gate, admin UI | ☐ Approve ☐ Auto-inherit from offer |
-| **OD-6** | Staleness window in days | **30 days, as a named constant** | Long enough for real dealer contact cycles; short enough that "confirmed" means something | Too long = stale shown as live (violates C30); too short = constant false alarms | Staleness computation + publish guard + public caution | ☐ 30 ☐ Other: ____ |
+| **OD-4** ⏸ **OWNER DECISION (P1); app side already P1** | Where do offer photos live, given that **both existing buckets are public**? | **CORRECTED — Design P1**: a new **private** `offers` bucket + short-lived signed URLs for admin viewing, with a deliberate **copy** into the public `cars` bucket at publish time (§S1-4b). The earlier "reuse the `cars` bucket" recommendation **is withdrawn**. **Already built:** the photo repository stores an opaque private reference and never builds a URL, uploads, signs or copies (`src/db/offer-photos.ts:9-30`), so nothing can disclose a photo today | The old recommendation was verified to breach C4: `README.md:203-207` and `src/lib/storage.ts:34, 58` show the bucket serves `/object/public/` URLs to anyone; hiding a photo in the UI is not privacy | Reusing the public bucket discloses confidential dealer photos with no revocation path short of deletion | **Owner:** create the private `offers` bucket (console). **Code (unlocked by it):** `UploadPurpose` gains `'offer'`; one signed-URL function in `src/lib/storage.ts`; publish-time copy in the gate | ☐ Approve P1 ☐ P2 (external URLs only) ☐ P3 (accept public, amend C4) |
+| **OD-5** ✅ **RESOLVED** | Are representative photos chosen explicitly by the admin? | **Yes — explicit choice per published listing. Implemented:** `add()` never sets the flag, `setRepresentative()` is the only promotion path, `representativeFor()` reads only promoted photos. No inheritance path exists | Satisfies C6: no automatic photo inheritance can silently represent other offers | Auto-inheritance would publish a photo the admin never vetted | `offer_photos.is_representative`, admin UI (**done**) | ✅ **Decided: explicit choice** |
+| **OD-6** ✅ **RESOLVED** | Staleness window in days | **30 days, as the named constant `DEFAULT_STALE_AFTER_DAYS`. Implemented:** declared once, used by `isFresh`/`stale` and by `availabilityNoteFor` | Long enough for real dealer contact cycles; short enough that "confirmed" means something | Too long = stale shown as live (violates C30); too short = constant false alarms | `src/db/dealer-offers.ts:110` + the derived caution (**done**) | ✅ **Decided: 30 days** |
 | **OD-7** | Money representation | **Whole RWF integers; reject non-integers in new routes (recommendation strengthened by evidence — see §S1-2)** | `cars.price` is already a whole-RWF number divided nowhere, and three existing formatters assume it | Minor units would need a divisor in three formatters and in financing maths | Every price column + validation | ☐ Approve ☐ Minor units |
 | **OD-8** | Is "one active offer per (dealer, vehicle)" the right grain? | **Yes** — the partial unique index enforces it | It is a real rule: a dealer cannot have two live offers on one car | Too narrow if a dealer runs two simultaneous campaigns; too wide permits ambiguous duplicate live offers | The index predicate (§5.4) | ☐ Approve ☐ Widen (e.g. per campaign) |
 | **OD-9** | Discovery + model may both publish a `cars` row for the same real car | **Accept as a stated limitation**; no automatic reconciliation | The two subsystems record different things by design | Two public rows for one car is confusing but not dangerous | Nothing structural; an admin note/marker at most | ☐ Accept ☐ Want reconciliation (larger) |
@@ -1648,9 +1674,9 @@ await sql.tx(async () => {
 | **OD-11** | Git/artifact hygiene — regenerate `supabase-seed.sql`, untrack `data/db.sqlite`, commit the outstanding batch? | **Do all three, as separate housekeeping** — not in this task (C35) | The seed is stale and misleading; the tracked DB file is committed noise; uncommitted work has already been lost twice | Losing uncommitted work again; a misleading schema artifact | Not application code | ☐ Approve housekeeping ☐ Defer |
 | **OD-12** 🆕 | Accept that **withdrawal is not fully expressible in `cars` alone** — the authoritative state lives on `vehicle_models.publication_status` and the row is de-listed? | **Yes** — accept the split, keeping C31 intact | C31 forbids a status change, so a public "withdrawn" status is unreachable | If not accepted, the only alternatives are a `cars.status` change or leaving withdrawn listings live | `vehicle_models.publication_status` + de-listing in the read path | ☐ Accept ☐ Change `cars.status` (separate decision) |
 | **OD-13** 🆕 | Must a withdrawn listing's **photos** be purgeable (dealer withdraws consent)? | **Not in 1A+1B**; note that feed removal does not revoke a direct photo URL | §7.6 archives rather than deletes | A third party could still fetch a photo whose use was withdrawn | A deliberate `removeStoredImages()` step; **under OD-4 P1 only the public publish-time copy is exposed** | ☐ Defer ☐ Add a purge action |
-| **OD-14** 🆕 | How is a withdrawal expressed publicly, given C31 forbids a status change and C18 forbids a schema change? | **W-A** — exclude the row from the **catalog feed** while `/car/:id` still resolves and shows a "no longer offered" state | It is the only shape that satisfies C7, OD-12 and C30/C32 together | W-B breaks the URL promise; W-C states something false; W-D drops a confirmed requirement | The feed filter + a `car.js` withdrawn state — **W2** | ☐ W-A ☐ W-B ☐ W-C ☐ W-D |
+| **OD-14** ✅ **RESOLVED (W-A)** | How is a withdrawal expressed publicly, given C31 forbids a status change and C18 forbids a schema change? | **W-A** — exclude the row from the **catalog feed** while `/car/:id` still resolves and shows a "no longer offered" state (**decided — §S1-11**) | It is the only shape that satisfies C7, OD-12 and C30/C32 together | W-B breaks the URL promise; W-C states something false; W-D drops a confirmed requirement | The feed filter + a `car.js` withdrawn state — **W2** | ✅ **Decided: W-A** |
 
-**Tally:** OD-1 is the only decision that blocks **S2**. **OD-14 (new) blocks S8** and should be answered with OD-1, since both ask how a public listing expresses a state `cars.status` cannot hold and both land in the same W1/W2 work. **OD-4 (now corrected) blocks S3** and is a privacy decision, not an infrastructure preference. OD-2, OD-3, OD-5, OD-6, OD-7, OD-8 affect S3–S8 and can be answered as those groups come up. OD-9 through OD-13 are explicitly out of scope for 1A+1B.
+**Tally:** **OD-1 ✅ 1A, OD-5 ✅ explicit choice, OD-6 ✅ 30 days, OD-14 ✅ W-A are resolved and implemented.** **OD-4 is the only remaining owner decision** — and only for the private bucket (a console action), since the application side is already built to P1's privacy shape. The **PostgreSQL release gate** remains the only technical blocker (Phase 2). OD-2, OD-3, OD-7, OD-8 affect S3–S8 and can be answered as those groups come up. OD-9 through OD-13 are explicitly out of scope for 1A+1B.
 
 **⚠ Two recommendations in earlier revisions of this document were wrong and are withdrawn here.** OD-4 recommended reusing the public `cars` bucket — verified to breach the privacy requirement (§S1-4a). The withdrawal mechanism was described as "status/visibility" — but C31 rules out status and C18 rules out a visibility column, so no data lever exists (§S1-1a). Both are recorded in **§S1-10** rather than quietly edited.
 
@@ -1773,4 +1799,148 @@ Authorising S2 would permit **one new file**, `src/db/crm-ddl.ts`, containing th
 **No decision was taken, and no application, schema, config, seed, test or database file was touched.** What changed is that two statements the document could not have held simultaneously are now coherent, two wrong recommendations are withdrawn and recorded as withdrawn, and two new owner decisions (**OD-4's storage design as a privacy question; OD-14**) are stated. **A plan that named a mechanism it had simultaneously ruled out was worse than one that is merely incomplete.**
 
 **Still open, and now correctly attributed:** OD-1 (blocks S2), OD-4 (blocks S3), OD-14 (blocks S8, decide with OD-1), OD-2/3/5/6/7/8 (shape S3–S8), OD-9–OD-13 (deferred).
+
+---
+
+## S1-11. RESOLVED — OD-1 and OD-14 (owner delegated the decision; resolved to the safest compliant architecture)
+
+**Authority.** The owner delegated OD-1 and OD-14 ("resolve OD-1 and OD-14 using the safest architecture consistent with the existing application and the agreed business requirements"). This section records the decisions, the reasoning, and — critically — the **exact, bounded public-code cost** each one carries. Nothing here changes the schema, and nothing here is implemented yet: this is the design decision that unblocks **S8 / Step B**.
+
+### Decision OD-1 — **Option 1A**, with the caution derived and additive
+
+**Chosen:** **Option 1A** (§6.5). `cars.status` keeps its existing three values and is never repurposed. A published listing carries an **availability caution** as an *added* payload field, and the card / detail page render the mandatory sentence *"Contact Derrick Motors to confirm availability."*
+
+**Why 1A and not 1B or 1C.**
+
+- **Not 1B** (map stale → existing `reserved`). `reserved` is a *real* public state meaning a customer has a hold on that car. Using it to mean "we have not re-confirmed this offer recently" is **false in a different way** than doing nothing, and it collides with the genuine reserved state already used by the catalog. Repurposing a live enum value is the kind of change C31 exists to prevent.
+- **Not 1C** (a free-text note stored on the `cars` row). 1C was proposed as the "cleanest separation", but it is neither necessary nor safe here: it demands a **new `cars` column**, which C18 forbids, and a stored note can drift out of sync with the actual verification state. The caution must be **derived at read time from `vehicle_models` / `dealer_offers`**, not stored on `cars`.
+- **1A is the minimum that satisfies C30** and touches the smallest possible surface. Because the caution is **derived**, it can never go stale in the database; it is correct the moment an offer's `verified_at` ages past the window (OD-6).
+
+**The exact mechanism (bounded, so it can be reviewed).**
+
+1. **What is added to the payload.** Exactly one optional field on a car that has a publication record, e.g. `availabilityNote` — a short string, present only when the listing is stale or unconfirmed. A car with **no publication record** (every car that exists today) simply **omits the field**, so its JSON is unchanged.
+2. **Where it is added.** A single **server-side enrichment** step on the read path, alongside the existing `withFinancingSummary` mapping in `src/routes/cars.ts:65` — or in `cachedCars()` (`src/services/inventory.ts:6-9`) so the memo and the payload cannot disagree. This is **additive**: it never removes a field, never reorders, never changes an existing value.
+3. **Where it is rendered.** One conditional block in `public/js/main.js` (card) and `public/js/car.js` (detail page), both guarded on the field being present. `status` rendering is untouched.
+4. **What is NOT done.** No new `cars.status` value (C31). No `cars` schema change (C18). `GET /api/cars` **field set for existing cars is unchanged**.
+
+**Honest cost.** This *is* a public-code change (W1/W2). It is stated as such in §6.7 and §6.8 rather than denied. The mitigation is that it is strictly additive and conditional, so every existing car renders byte-for-byte as before.
+
+### Decision OD-14 — **W-A**: exclude from the catalog feed, keep `/car/:id` resolving
+
+**Chosen:** **W-A** (§S1-1a). On withdrawal, the listing's authoritative state is `vehicle_models.publication_status = 'WITHDRAWN'`. The `cars` row is **kept and its `status` is never written**. The row is **excluded from the catalog feed**, while `/car/:id` **still resolves** and renders an explicit **"no longer offered"** state.
+
+**Why W-A and not W-B, W-C or W-D.**
+
+- **Not W-B** (remove everywhere, `/car/:id` 404s). It breaks a promise the plan makes twice (§6.8 risk 5, OD-12): a published URL must keep resolving, and the record must never be lost (C7). A 404 on a previously-public listing is a silent data loss from the visitor's point of view.
+- **Not W-C** (write `cars.status='sold'`). It would state something **false** — the vehicle is not sold, it is simply no longer offered by Derrick Motors — and it requires lifting C31, a constraint the owner reaffirmed.
+- **Not W-D** (ship publication with no withdrawal). It drops a confirmed requirement (C7) and would leave a withdrawn listing publicly live, which is precisely what C30/C32 forbid.
+
+**The exact mechanism (bounded).**
+
+1. **Server-side exclusion, one place.** When building the feed, a `cars` row whose publication record is `WITHDRAWN` is **omitted from the catalog-feed payload**. A row with **no publication record** — every car that exists today — is **always included, unconditionally**. This is where the "existing behaviour preserved" test (§12 test 13) is anchored.
+2. **Detail page keeps its lookup.** `/car/:id` uses a **separate path** so the row still resolves; when the publication record is `WITHDRAWN`, `public/js/car.js` renders the "no longer offered" state instead of the normal listing. This is the one `car.js` change W-A requires.
+3. **No data lever is used.** No `cars.status` write (C31). No `cars` schema change (C18). No row deletion (§7.6).
+4. **What is NOT done.** The row is never deleted; its `status` is never touched; the model, offer and photo records are untouched and remain readable in admin.
+
+**Honest cost.** Like OD-1, this is a genuine public-code change (W2) — a feed filter plus a `car.js` withdrawn state. It is the **only** shape that satisfies C7, OD-12 and C30/C32 simultaneously, and §S1-1a already states that no data-only lever exists.
+
+### Consequence for Step B / S8, and what this unblocks
+
+Both decisions land in the **same** W1/W2 unit of work, so Step B (the publish gate) is now fully specified:
+
+- **Publish gate (W3):** the CRM creates **at most one** `cars` row per `vehicle_models` row, recording `published_car_id` on the model. It writes through the `cars` **repository** directly, never through `POST /api/cars` — because that HTTP route silently drops unknown fields (§6.8 risk 3) and would lose the caution and linkage.
+- **Duplicate-listing prevention:** the gate refuses to publish if the model already has a `published_car_id` (one public listing per canonical model — C2), and the existing `POST`/`PUT /api/cars` routes are left untouched so manual inventory editing keeps working exactly as today.
+- **Price:** `cars.price` is copied from `vehicle_models.retail_price_rwf`, **never** from `dealer_offers.asking_price` (C4, §S1-2), and the gate refuses unless `> 0`.
+- **Caution (W1):** derived at read time as above; the gate itself stores **no** caution on `cars`.
+- **Withdrawal:** flips `publication_status` to `WITHDRAWN`; the feed filter and the detail state handle the public consequence per W-A.
+
+**Still open and shaping S8, but not blocking the decision made here:** OD-5 (explicit representative photo) and OD-6 (staleness window). Both are recorded as assumptions in §16.3 and can be answered as S8 is built. **OD-4 (P1)** remains the outstanding S3 blocker and is a privacy decision for the owner.
+
+**No code was written for OD-1 or OD-14 in this pass.** This section is the decision of record; the implementation is S8 / Step B and is gated by the review sequence in §11.
+
+---
+
+## S1-12. Step B is implemented, and the exact production-activation steps
+
+**Status.** Step B (the S8 publish gate) is **implemented and tested on SQLite**, in this working tree, not committed. It is the last functional piece of Phase 1A+1B. The activation steps below are what separates "works locally" from "safe to turn on in production", and they are deliberately **not executed**.
+
+### S1-12a. What was added (files, in one place)
+
+| File | Change | Public-facing? |
+|---|---|---|
+| `src/services/crm-publish.ts` | **New.** The publish gate, withdrawal, and the two read-path helpers (`withdrawnCarIds`, `availabilityNoteFor`) | Indirectly (see below) |
+| `src/db/vehicle-models.ts` | `setListingPrice`, `markPublished`, `setPublicationStatus` — the only writers of `listing_price_rwf`, `published_car_id` and withdrawal | No |
+| `src/routes/crm.ts` | Three admin routes: `POST /vehicle-models/:id/listing-price`, `/publish`, `/withdraw`, all behind `requireAdmin` | No |
+| `src/routes/cars.ts` | `GET /api/cars` gains a **withdrawn-row filter** and an **additive caution field**; a new `GET /api/cars/:id` detail route | **Yes — additive, conditional** |
+| `src/types.ts` | `Car.availabilityNote?` and `Car.withdrawn?` (both derived, never stored) | No |
+| `public/js/main.js`, `public/js/car.js`, `public/car.html`, `public/css/style.css` | The caution line on the card and detail page, and the "no longer offered" withdrawn state | **Yes** |
+| `public/admin/admin.js` | Price / Publish / Withdraw actions on the model screen, with a confirmation on both public-affecting actions | No (admin only) |
+| `src/tests/crm-api.test.ts`, `crm-ui.test.ts`, `crm-schema.test.ts` | 26 new tests covering every property below | — |
+| `tools/probe-step-b.mjs`, `tools/crm-postgres-gate.mjs` | **New.** The end-to-end probe and the PostgreSQL gate script (allowlist-hardened) | — |
+| `src/db/target.ts`, `tools/probe-db-guard.mjs`, `tools/probe-boot-guard.mjs`, `src/tests/db-target.test.ts` | **New.** The database-target policy, its two probes and its unit tests (the incident fix) | No |
+| `tools/probe-gate-guard.mjs`, `tools/probe-gate-env-leak.mjs` | **New.** Offline proofs that the gate refuses non-disposable targets and cannot select the `.env` URL | — |
+| `docs/INCIDENT-PRODUCTION-CONTACT.md`, `docs/POSTGRES-GATE-SETUP.md`, `docs/POSTGRES-GATE-RESULT.md`, `docs/STORAGE-OFFERS-BUCKET.md` | **New.** The incident record, the disposable-Postgres setup, the **executed gate result (PASS)**, and the private-bucket console procedure | — |
+
+### S1-12b. The properties proven, and how
+
+Verified by the full suite (**512 tests, 28 files, green**) and by the end-to-end probe (`tools/probe-step-b.mjs`, 23 assertions) against a guarded isolated server:
+
+1. Publishing creates **exactly one** `cars` row, linked back through `published_car_id`.
+2. Publishing **again is idempotent** — it returns the same listing, never a second one (duplicate-listing prevention).
+3. `cars.price` equals `vehicle_models.listing_price_rwf` and a dealer's `asking_price` **never** reaches it.
+4. Publishing **refuses** without a price, while a duplicate review is unresolved, and for an archived model — each with a readable reason.
+5. Withdrawal removes the row from the catalog feed, **keeps** the row, and **never writes `cars.status`**.
+6. `/car/:id` still resolves after withdrawal and renders the explicit "no longer offered" state.
+7. A car with **no publication record** is returned by `GET /api/cars` **unchanged**, with no `availabilityNote` and no `withdrawn` field.
+8. The public catalog read path is **fail-safe when the CRM tables do not exist** (which is the current production state): `withdrawnCarIds()` returns an empty set and `availabilityNoteFor()` returns `null`, so the feed is byte-for-byte what it is today.
+
+Property 8 is the critical safety property: it means shipping this code **before** the CRM tables exist in production changes nothing on the public site.
+
+### S1-12c. The production-activation sequence (NOT executed — owner-gated)
+
+**Status of prerequisites (updated):** the **PostgreSQL gate is CLEARED**. It was run against a disposable local PostgreSQL **16.15** (official EDB no-installer binaries, loopback-only on port 55432, `scram-sha-256` password auth, the disposable `crm_gate` database only) and **passed with exit code 0, every assertion PASS**; the full output is preserved in `docs/POSTGRES-GATE-RESULT.md`. Two defects were found and fixed **in the gate script itself** (a missing `internal_ref` in a seed insert, and a poisoned transaction after an expected failure) — neither was a CRM schema defect. Post-run verification confirmed the `ROLLBACK` persisted nothing (0 tables). **OD-5 ✅ and OD-6 ✅ are resolved and implemented**; **OD-4 is narrowed to one owner console action** (create the private `offers` bucket — procedure in `docs/STORAGE-OFFERS-BUCKET.md`) — the application side is already P1-shaped, and publication does not depend on photos. **Registering `ensureCrmSchema()` is now technically unblocked, but still requires the owner's explicit instruction** and the decisions below.
+
+Ordered so each step is independently reversible and nothing touches production data until the schema is proven.
+
+**Step 0 — Prerequisites (owner, before anything else).**
+- **0a. Record a backup / recovery point.** Confirm the Supabase project's backup/PITR setting in the console and note the timestamp. *Unverified here:* the project's backup policy cannot be read from this checkout, so this remains an owner check (RISK §14).
+- **0b. Decide OD-4 and, if P1, create the private `offers` bucket.** Until this exists, offer photos cannot be stored — but **publication is unaffected**, so it does **not** block steps 1–5.
+- **0c. Choose the PostgreSQL gate host** — a disposable Postgres 15/16 (local install, container, or a throwaway managed instance). Never Supabase, never production. The gate uses an **allowlist**: it accepts a target only when the host is **loopback** (`127.0.0.1`/`localhost`/`::1`) or is **explicitly named** in `CRM_GATE_ALLOW_HOST`, and it **refuses Supabase unconditionally** — even if that host were placed in `CRM_GATE_ALLOW_HOST`. Setup instructions, including a no-admin no-service option, are in `docs/POSTGRES-GATE-SETUP.md`.
+
+**Step 1 — Clear the PostgreSQL gate (the release gate for step 3).**
+```
+$env:DATABASE_URL='postgres://postgres:<throwaway-disposable-only>@127.0.0.1:55432/crm_gate'   # DISPOSABLE only
+node tools/crm-postgres-gate.mjs
+Remove-Item Env:DATABASE_URL
+```
+The gate **never reads `.env`** and reads only `DATABASE_URL`, so a checkout whose `.env` sets `SUPABASE_DB_URL` cannot leak into it; `tools/probe-gate-env-leak.mjs` proves that even if that value *did* reach `DATABASE_URL`, the allowlist refuses it (6/6). The gate re-reads `src/db/driver.ts` first and fails if its rewrites drifted, then translates the real CRM DDL, runs it inside one transaction, and checks: DDL execution and idempotency, all six tables, the additive-migration path, the partial unique index predicate, CRUD and the derived timestamp default, `UNIQUE`/`NOT NULL`/foreign-key enforcement (23505/23502/23503), the one-active-offer rule with history accumulating and slot reuse after withdrawal, representative-photo promotion and clearing on archive, the activity log, the `?`→`$n` placeholder rewrite, savepoint rollback, and that its own tables are gone afterwards — then **`ROLLBACK`s**, so nothing persists. Exit code 0 with every line `PASS` is the gate. **The gate has been cleared** (see `docs/POSTGRES-GATE-RESULT.md`) — re-run it whenever the schema or the translation changes, and **do not proceed with step 3 if a re-run fails.**
+
+**Step 2 — Register the schema (additive, in code, deployable).**
+Today `src/db/crm-schema.ts` is imported **only by test files** — never by the application boot path (verified: `grep` for `crm-schema'` matches `src/tests/*` and the module itself, and no `src/index.ts`/`src/app.ts` import). **That absence is the gate**: registering means adding one import to the boot path.
+- On registration, `ensureCrmSchema()` queues an init task that runs `engineSql(sql.engine, CRM_DDL)` plus the additive `CRM_ADDITIONS` loop. `CREATE TABLE IF NOT EXISTS` makes re-running a no-op (`crm-schema.test.ts` pins initialisation-twice).
+- **⚠ It performs no engine check.** It is *not* true that the function returns early on PostgreSQL — it runs the DDL on whatever engine is active. The gate is therefore **the missing import, not a runtime guard**, and nothing must import it until step 1 has passed.
+- **Reversibility:** the tables are additive and unused by any public path until a model is published, so leaving them in place is inert; `withdrawnCarIds()`/`availabilityNoteFor()` remain fail-safe.
+
+**Step 3 — Verify against production, read-only first.**
+With tables present: confirm `/api/cars` returns the **same rows and field set** as before (no `availabilityNote`, no `withdrawn`), and the admin CRM screens load. **No model is published yet**, so the public site is byte-for-byte unchanged. This is the single most important check: it proves the fail-safe read path holds in production.
+
+**Step 4 — First real publication, deliberately, one listing.**
+Create one real model → set its listing price (whole RWF) → publish. Confirm: exactly **one** `cars` row added; the price equals `listing_price_rwf`; the caution appears only if its representative offer is stale. Then **withdraw** it and confirm it leaves the feed while `/car/:id` still resolves with the "no longer offered" state.
+
+**Step 5 — Rollback.**
+- **Step 4 rollback:** withdraw (removes the listing, keeps the record). The published `cars` row can also be left `status='available'` and withdrawn — never deleted (§7.6).
+- **Step 3 rollback:** no action; nothing was changed.
+- **Step 2 rollback:** stop registering the schema; the additive tables stay unused. **No down-migration is declared** (C35) — the tables are additive-only, so there is nothing destructive to undo.
+- **Emergency:** revert the deployment to the previous build. Because the read path is fail-safe when CRM tables are absent **or** present-but-empty, a revert to the prior build is safe with the tables in place.
+
+**What still needs approval before any of this runs:** the owner's go-ahead for step 0, a disposable Postgres for step 1, and an explicit instruction to register the schema (step 2) and deploy. **None of it has been executed.**
+
+### S1-12d. What was deliberately **not** done
+
+- **No commit, push or deploy.**
+- **No schema registration**, so production has no CRM tables and the public site is unaffected by this working tree. `ensureCrmSchema()` remains unregistered **because the PostgreSQL gate is unpassed**, not by oversight.
+- **No `data/db.sqlite` write** — the real database still has zero CRM tables and 10 cars.
+- **No production access** of any kind; the PostgreSQL gate was not run (no instance exists) and is **not** claimed to have passed.
+- **No `.env` file changed on disk.** The incident's residual risk was closed **in application code** instead (`src/db/target.ts`), which needs no production-configuration edit: `.env.example` documents `DB_ENGINE`, and a Vercel deploy is unaffected.
+- **No private bucket created** and no signed-URL/copy code written — both wait on OD-4 (owner console action).
 

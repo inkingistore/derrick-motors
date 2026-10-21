@@ -1,7 +1,7 @@
 import { sql } from './connection';
 import { activity, DEFAULT_ACTOR } from './activity';
 import { buildSet, isArchived, toNumber, toRequiredNumber, toRequiredText, toEnum, toText } from './crm-rows';
-import { newPublicId } from '../services/crm-identity';
+import { newPublicId, normalizeName } from '../services/crm-identity';
 import { DEALER_STATUSES, type Dealer, type DealerStatus } from '../services/crm-types';
 
 /**
@@ -132,6 +132,35 @@ export const dealers = {
   async get(id: number): Promise<Dealer | null> {
     const row = await sql.get<Row>('SELECT * FROM dealers WHERE id = ?', [id]);
     return row ? parse(row) : null;
+  },
+
+  /**
+   * Dealers whose name normalises to the same value as `name` (plan §7.1).
+   *
+   * **Suggests only, never blocks and never merges.** The create form shows
+   * these beside the name field so a human can recognise a dealer they already
+   * have; the create itself proceeds regardless. This mirrors
+   * `vehicleModels.candidates` and is the dealer half of "prevent accidental
+   * duplicate records where appropriate" (C24–C26).
+   *
+   * `excludeId` lets the edit form ignore the record being edited. Archived
+   * dealers are included: re-adding a dealer you archived is exactly the kind of
+   * near-duplicate this warning exists to surface.
+   */
+  async candidates(name: string, options: { excludeId?: number | null; limit?: number } = {}): Promise<Dealer[]> {
+    const key = normalizeName(name);
+    if (!key) return [];
+
+    // A bounded scan with the comparison done in JS: dealers carry no stored
+    // name_key column, and adding one is a schema change this feature does not
+    // need. `sql.all` caps at the limit, so the scan is bounded either way.
+    const rows = await sql.all<Row>('SELECT * FROM dealers ORDER BY name ASC, id ASC LIMIT ?', [
+      capLimit(options.limit ?? 500),
+    ]);
+
+    return rows
+      .map(parse)
+      .filter((dealer) => dealer.id !== options.excludeId && normalizeName(dealer.name) === key);
   },
 
   async findByPublicId(publicId: string): Promise<Dealer | null> {

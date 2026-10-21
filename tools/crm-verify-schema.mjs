@@ -12,6 +12,17 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 
+// Guard: this tool writes DDL to a file. It must never be pointed at Postgres
+// (a server database cannot be opened with node:sqlite anyway, but a stray URL
+// should fail with a clear message rather than a confusing driver error).
+for (const key of ['DATABASE_URL', 'SUPABASE_DB_URL']) {
+  if ((process.env[key] || '').trim()) {
+    throw new Error(
+      `refusing to run: ${key} is set — this tool only creates CRM tables in an isolated SQLite file`
+    );
+  }
+}
+
 const dbPath = process.env.DB_PATH;
 if (!dbPath) throw new Error('DB_PATH must be set');
 
@@ -37,7 +48,16 @@ const additions = [...additionsMatch[1].matchAll(/\['([a-z_]+)',\s*'([a-z_]+)',\
   m[3],
 ]);
 
+// The core schema runs first, exactly as the app boots it, so the verification
+// database is a real application database plus the CRM tables — not just the CRM
+// tables. Step A's listing picker reads `cars` through `cachedCars()`, so a
+// CRM-only database would not exercise what the app actually does.
+const coreSource = readFileSync('src/db/schema.ts', 'utf8');
+const coreMatch = coreSource.match(/export const CORE_DDL = `([\s\S]*?)`;/);
+if (!coreMatch) throw new Error('CORE_DDL not found in src/db/schema.ts');
+
 const db = new DatabaseSync(dbPath);
+db.exec(coreMatch[1]);
 db.exec(match[1]);
 
 // Apply each additive column if the table lacks it — the same idempotent loop

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { PUBLIC_DIR, UPLOAD_DIR, HERO_UPLOAD_DIR } from './paths';
+import { PUBLIC_DIR, UPLOAD_DIR, HERO_UPLOAD_DIR, OFFER_UPLOAD_DIR } from './paths';
 
 /**
  * Image storage that works identically on every runtime:
@@ -15,11 +15,44 @@ import { PUBLIC_DIR, UPLOAD_DIR, HERO_UPLOAD_DIR } from './paths';
  * deletion is courtesy of `removeStoredImages()`.
  */
 
-export type UploadPurpose = 'car' | 'hero';
+export type UploadPurpose = 'car' | 'hero' | 'offer';
+
+/**
+ * The **private** bucket dealer offer photos live in (OD-4 / P1).
+ *
+ * Named once here so no other module needs a string literal, and so a private
+ * bucket cannot be confused with the two public ones. `cars` and `hero` are
+ * public by design (the website loads photos straight from their CDN URLs);
+ * `offers` is private and is only ever read through a short-lived signed URL.
+ *
+ * The bucket itself is created by the owner in the Supabase Console — see
+ * `docs/STORAGE-OFFERS-BUCKET.md`. Nothing in this module creates a bucket.
+ */
+export const OFFERS_BUCKET = 'offers';
+
+/** Which bucket an upload purpose writes to. Public: `car`, `hero`. Private: `offer`. */
+export function bucketFor(purpose: UploadPurpose): string {
+  switch (purpose) {
+    case 'hero':
+      return 'hero';
+    case 'offer':
+      return OFFERS_BUCKET;
+    case 'car':
+    default:
+      return 'cars';
+  }
+}
+
+/** True for a purpose whose bucket is private (OD-4 / P1). */
+export function isPrivatePurpose(purpose: UploadPurpose): boolean {
+  return purpose === 'offer';
+}
 
 interface RemoteStore {
   upload(name: string, buffer: Buffer, contentType: string): Promise<string>;
   remove(ref: string): Promise<void>;
+  sign(name: string, ttlSeconds: number): Promise<string | null>;
+  download(name: string): Promise<{ data: Buffer; contentType: string } | null>;
 }
 
 let cachedRemote: RemoteStore | null = null;
@@ -33,11 +66,56 @@ export function storageConfigured(): boolean {
 
 const OBJECT_RE = /\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/;
 
-/** Splits a Supabase object public URL into bucket + name, or null. */
+/**
+ * Splits a Supabase object **public** URL into bucket + name, or null.
+ *
+ * Deliberately recognises only the public form. A private object is addressed by
+ * a bucket-relative path and is parsed by `parsePrivateRef()` instead, so this
+ * function can never silently start treating a private reference as something
+ * the public site is allowed to fetch.
+ */
 export function parseSupabaseRef(ref: string): { bucket: string; name: string } | null {
   const m = ref.match(OBJECT_RE);
   if (!m) return null;
   return { bucket: decodeURIComponent(m[1]), name: decodeURIComponent(m[2]) };
+}
+
+/**
+ * Splits a **private** offer-photo reference of the form `<bucket>/<name>` into
+ * bucket + name, or null.
+ *
+ * Why a bucket-relative path rather than a URL: a URL minted for a private
+ * object expires, so storing one would store something that rots. A path is
+ * stable, and it is unambiguous about its own privacy — which is what lets
+ * `isOwnedPrivateRef()` be a separate question from `isOwnedImage()`.
+ *
+ * Only the `offers` bucket is accepted. A reference naming any other bucket is
+ * refused, so a private reference can never point at the public catalog.
+ */
+export function parsePrivateRef(ref: string): { bucket: string; name: string } | null {
+  if (!ref || typeof ref !== 'string') return null;
+  const trimmed = ref.trim();
+  if (!trimmed || /^https?:\/\//i.test(trimmed)) return null;
+
+  const slash = trimmed.indexOf('/');
+  if (slash <= 0 || slash === trimmed.length - 1) return null;
+
+  const bucket = trimmed.slice(0, slash);
+  const name = trimmed.slice(slash + 1);
+  if (bucket !== OFFERS_BUCKET) return null;
+  // Reject `..` traversal and names that are really another bucket prefix.
+  if (name.includes('..') || name.startsWith('/')) return null;
+
+  return { bucket, name };
+}
+
+/**
+ * True for a reference this deployment owns **privately**. Kept separate from
+ * `isOwnedImage()` on purpose: `isOwnedImage()` gates deletion of public URLs,
+ * and a private reference must never be treated as a public one.
+ */
+export function isOwnedPrivateRef(ref: string): boolean {
+  return parsePrivateRef(ref) !== null;
 }
 
 function remote(): RemoteStore {
@@ -50,18 +128,36 @@ function remote(): RemoteStore {
   });
   cachedRemote = {
     async upload(name, buffer, contentType) {
-      const bucket = name.startsWith('hero-') ? 'hero' : 'cars';
+      // The bucket comes from the name's purpose prefix, kept from the previous
+      // disk-based uploader so existing filenames and URLs are unchanged for
+      // anything that already stored one. `offer-` is the only private prefix.
+      const bucket = name.startsWith('hero-') ? 'hero' : name.startsWith('offer-') ? OFFERS_BUCKET : 'cars';
       const { error } = await client.storage
         .from(bucket)
         .upload(name, buffer, { contentType, upsert: false });
       if (error) throw new Error(`Supabase upload failed: ${error.message}`);
+      // A private object is addressed by a bucket-relative path, never a public
+      // URL — a public URL here would defeat the entire private-bucket design.
+      if (bucket === OFFERS_BUCKET) return `${OFFERS_BUCKET}/${name}`;
       return `${url.replace(/\/$/, '')}/storage/v1/object/public/${bucket}/${name}`;
     },
     async remove(ref) {
-      const parsed = parseSupabaseRef(ref);
+      const parsed = parseSupabaseRef(ref) || parsePrivateRef(ref);
       if (!parsed) return;
       const { error } = await client.storage.from(parsed.bucket).remove([parsed.name]);
       if (error) throw new Error(`Supabase remove failed: ${error.message}`);
+    },
+    async sign(name, ttlSeconds) {
+      const { data, error } = await client.storage.from(OFFERS_BUCKET).createSignedUrl(name, ttlSeconds);
+      if (error) throw new Error(`Supabase signing failed: ${error.message}`);
+      return data?.signedUrl ?? null;
+    },
+    async download(name) {
+      const { data, error } = await client.storage.from(OFFERS_BUCKET).download(name);
+      if (error) throw new Error(`Supabase download failed: ${error.message}`);
+      if (!data) return null;
+      const buffer = Buffer.from(await data.arrayBuffer());
+      return { data: buffer, contentType: data.type || 'application/octet-stream' };
     },
   };
   return cachedRemote;
@@ -78,6 +174,12 @@ export function isOwnedImage(ref: string): boolean {
  * Persists an uploaded image and returns its address. The filename scheme is
  * kept from the previous disk-based uploader so URLs remain indistinguishable
  * from before for anything that already stored one.
+ *
+ * A **private** purpose (`offer`) returns a bucket-relative reference
+ * (`offers/<name>`) and never a public path: not in Supabase, and not on local
+ * disk either. That is what keeps C4 true in development as well as production —
+ * a local offer photo is written under a private directory and served by no
+ * route, rather than landing in `public/images/`.
  */
 export async function storeUpload(
   file: { originalname: string; buffer: Buffer; mimetype: string },
@@ -92,6 +194,18 @@ export async function storeUpload(
     // back a URL that 404s on the next cold start. Surfacing the error lets the
     // admin see (and fix) a missing bucket or bad credential immediately.
     return remote().upload(name, file.buffer, file.mimetype || 'image/jpeg');
+  }
+
+  if (isPrivatePurpose(purpose)) {
+    // Local development: keep private bytes OUT of the served public tree.
+    const dir = OFFER_UPLOAD_DIR;
+    try {
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), file.buffer);
+      return `${OFFERS_BUCKET}/${name}`;
+    } catch (err) {
+      throw new Error(`Failed to store private image: ${(err as Error).message}`);
+    }
   }
 
   const dir = purpose === 'hero' ? HERO_UPLOAD_DIR : UPLOAD_DIR;
@@ -112,6 +226,85 @@ export async function storeUpload(
     } catch (e2) {
       throw new Error(`Failed to store image: ${(e2 as Error).message}`);
     }
+  }
+}
+
+/** The shortest signed-URL lifetime we will mint. */
+export const SIGNED_URL_MIN_TTL_SECONDS = 60;
+/** The longest signed-URL lifetime we will mint. */
+export const SIGNED_URL_MAX_TTL_SECONDS = 300;
+/** The default lifetime for an admin photo preview. */
+export const SIGNED_URL_DEFAULT_TTL_SECONDS = 120;
+
+/** True when `ttl` is a whole number of seconds inside the allowed window. */
+export function isAllowedSignedTtl(ttlSeconds: number): boolean {
+  return (
+    Number.isInteger(ttlSeconds) &&
+    ttlSeconds >= SIGNED_URL_MIN_TTL_SECONDS &&
+    ttlSeconds <= SIGNED_URL_MAX_TTL_SECONDS
+  );
+}
+
+/**
+ * Mints a **short-lived** signed URL for a private offer photo, or `null`.
+ *
+ * Returns `null` — never a public URL — when any of these holds:
+ *  - the reference is not a private `offers` reference;
+ *  - storage is not configured (a local run should show "no preview", not a
+ *    broken public link);
+ *  - the requested TTL is outside the allowed window.
+ *
+ * The caller must already have authorised the request; this function only says
+ * "here is a URL good for `ttl` seconds". It is the **only** way a private
+ * photo's bytes become reachable at all.
+ */
+export async function createSignedUrl(
+  ref: string,
+  ttlSeconds: number = SIGNED_URL_DEFAULT_TTL_SECONDS
+): Promise<string | null> {
+  const parsed = parsePrivateRef(ref);
+  if (!parsed) return null;
+  if (!isAllowedSignedTtl(ttlSeconds)) return null;
+  if (!storageConfigured()) return null;
+  try {
+    return await remote().sign(parsed.name, ttlSeconds);
+  } catch (err) {
+    console.error(`[storage] signing failed: ${(err as Error).message}`);
+    return null;
+  }
+}
+
+/**
+ * Reads a private object's bytes (used by the deliberate publish-time copy).
+ *
+ * Returns `null` when the reference is not private or storage is unconfigured;
+ * throws nothing on a missing object so a caller can degrade gracefully rather
+ * than fail a publication over a photo.
+ */
+export async function downloadPrivateObject(
+  ref: string
+): Promise<{ data: Buffer; contentType: string } | null> {
+  const parsed = parsePrivateRef(ref);
+  if (!parsed || !storageConfigured()) return null;
+  try {
+    return await remote().download(parsed.name);
+  } catch (err) {
+    console.error(`[storage] private download failed: ${(err as Error).message}`);
+    return null;
+  }
+}
+
+/**
+ * Deletes a private object. Kept separate from `removeStoredImage()` so a
+ * private reference is never routed through the public-ownership check.
+ */
+export async function removePrivateObject(ref: string): Promise<void> {
+  const parsed = parsePrivateRef(ref);
+  if (!parsed || !storageConfigured()) return;
+  try {
+    await remote().remove(ref);
+  } catch (err) {
+    console.error(`[storage] private remove failed: ${(err as Error).message}`);
   }
 }
 

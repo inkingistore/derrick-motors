@@ -4,6 +4,7 @@ import pg from 'pg';
 import fs from 'fs';
 import path from 'path';
 import { pgSslFor } from '../db/pg-driver';
+import { resolveDatabaseTarget } from '../db/target';
 import { DATA_DIR } from './paths';
 
 /**
@@ -56,9 +57,8 @@ export class FileStore extends session.Store {
 
 let sessionPool: pg.Pool | null = null;
 
-function pgSessionPool(): pg.Pool {
+function pgSessionPool(url: string): pg.Pool {
   if (sessionPool) return sessionPool;
-  const url = (process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '').trim();
   sessionPool = new pg.Pool({
     connectionString: url,
     max: 3,
@@ -70,17 +70,22 @@ function pgSessionPool(): pg.Pool {
 /**
  * Picks the right session store for the runtime.
  *
- * - `DATABASE_URL` / `SUPABASE_DB_URL` set -> connect-pg-simple on the shared
- *   Postgres (Supabase) database. Sessions survive cold starts, are shared
- *   across instances, and the table is created automatically.
+ * - The resolved target is Postgres -> connect-pg-simple on the same database.
+ *   Sessions survive cold starts, are shared across instances, and the table is
+ *   created automatically.
  * - otherwise -> FileStore (local development, unchanged).
+ *
+ * The engine comes from `resolveDatabaseTarget()`, so sessions obey exactly the
+ * same rule as the main driver: a local `.env` with a database URL but no
+ * explicit `DB_ENGINE` throws here too, instead of quietly writing admin session
+ * rows into production.
  */
 export function createSessionStore(dir: string): session.Store {
-  const url = (process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '').trim();
-  if (url) {
+  const target = resolveDatabaseTarget();
+  if (target.engine === 'postgres') {
     const PgStore = connectPgSimple(session);
     return new PgStore({
-      pool: pgSessionPool(),
+      pool: pgSessionPool(target.url as string),
       tableName: 'sessions',
       createTableIfMissing: true,
       // Keep the table tidy without hammering Postgres on every write.
@@ -89,8 +94,8 @@ export function createSessionStore(dir: string): session.Store {
   }
   if (process.env.NODE_ENV === 'production') {
     console.error(
-      '[sessions] DATABASE_URL/SUPABASE_DB_URL not set in production; falling back to FileStore (ephemeral). ' +
-        'Admin sessions will NOT survive cold starts/reloads. Set a Postgres URL to persist sessions.'
+      '[sessions] no Postgres target resolved in production; falling back to FileStore (ephemeral). ' +
+        'Admin sessions will NOT survive cold starts/reloads. Set DATABASE_URL and DB_ENGINE=postgres to persist sessions.'
     );
   }
   return new FileStore(dir ?? path.join(DATA_DIR, 'sessions'));

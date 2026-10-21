@@ -8,6 +8,7 @@ import { dealerOffers, OFFER_WRITABLE_FIELDS } from '../db/dealer-offers';
 import { offerPhotos } from '../db/offer-photos';
 import { activity, DEFAULT_ACTOR } from '../db/activity';
 import { cachedCars } from '../services/inventory';
+import { publishModel, withdrawModel } from '../services/crm-publish';
 import type { Car } from '../types';
 import {
   ACTIVITY_ACTIONS,
@@ -93,6 +94,17 @@ crmRouter.get(
     const status = optionalEnum(DEALER_STATUSES, req.query.status, 'status') ?? undefined;
     const includeArchived = req.query.includeArchived === 'true';
     res.json({ dealers: await dealers.list({ status, includeArchived }) });
+  })
+);
+
+/** Candidate suggestions. Registered before `/:id` so the literal path wins. */
+crmRouter.get(
+  '/dealers/candidates',
+  requireAdmin,
+  handle(async (req, res) => {
+    const name = requireText(req.query.name, 'name', 200);
+    const excludeId = optionalInt(req.query.excludeId, 'excludeId');
+    res.json({ candidates: await dealers.candidates(name, { excludeId }) });
   })
 );
 
@@ -297,6 +309,82 @@ crmRouter.put(
     );
     if (!updated) return void res.status(404).json({ error: 'Vehicle model not found' });
     res.json({ model: updated });
+  })
+);
+
+/**
+ * Sets the model's public listing price — the number the publish gate copies into
+ * `cars.price` (§S1-2). Never the dealer's `asking_price` (C4).
+ */
+crmRouter.post(
+  '/vehicle-models/:id/listing-price',
+  requireAdmin,
+  handle(async (req, res) => {
+    const id = idParam(req, res);
+    if (id === null) return;
+    const body = bodyOf(req.body);
+    rejectUnknownFields(body, ['listingPriceRwf']);
+
+    const price = body.listingPriceRwf === undefined ? null : nonNegativeInt(body.listingPriceRwf, 'listingPriceRwf');
+    const model = await vehicleModels.setListingPrice(id, price && price > 0 ? price : null, ACTOR);
+    if (!model) return void res.status(404).json({ error: 'Vehicle model not found' });
+    res.json({ model });
+  })
+);
+
+/**
+ * The S8 publish gate: creates the model's single public `cars` row.
+ *
+ * Refuses with a readable reason rather than guessing: an unresolved duplicate
+ * review, no listing price, an archived model, or no eligible category. Already
+ * published is idempotent — it returns the existing listing id, so a retry can
+ * never create a second public listing for one canonical model.
+ */
+crmRouter.post(
+  '/vehicle-models/:id/publish',
+  requireAdmin,
+  handle(async (req, res) => {
+    const id = idParam(req, res);
+    if (id === null) return;
+    const body = bodyOf(req.body);
+    rejectUnknownFields(body, ['priceRwf', 'category']);
+
+    const priceRwf = body.priceRwf === undefined ? undefined : nonNegativeInt(body.priceRwf, 'priceRwf');
+    const category = optionalText(body.category, 'category', 50) ?? undefined;
+
+    const result = await publishModel(id, { actor: ACTOR, priceRwf, category });
+    if (!result.ok) {
+      // A missing model is a 404; every other refusal is a rule, not a client
+      // syntax error, so it is a 409 the UI can show verbatim.
+      const status = result.error === 'Vehicle model not found' ? 404 : 409;
+      return void res.status(status).json({ error: result.error });
+    }
+    const model = await vehicleModels.get(id);
+    res.status(201).json({ carId: result.carId, model });
+  })
+);
+
+/**
+ * Withdraws a published model (OD-14, W-A).
+ *
+ * Keeps the `cars` row and never writes `cars.status` (C31). The authoritative
+ * state is `publication_status = 'WITHDRAWN'`; the read path excludes it from the
+ * catalog feed while `/car/:id` still resolves.
+ */
+crmRouter.post(
+  '/vehicle-models/:id/withdraw',
+  requireAdmin,
+  handle(async (req, res) => {
+    const id = idParam(req, res);
+    if (id === null) return;
+
+    const result = await withdrawModel(id, ACTOR);
+    if (!result.ok) {
+      const status = result.error === 'Vehicle model not found' ? 404 : 409;
+      return void res.status(status).json({ error: result.error });
+    }
+    const model = await vehicleModels.get(id);
+    res.json({ carId: result.carId, model });
   })
 );
 

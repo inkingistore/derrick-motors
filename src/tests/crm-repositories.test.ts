@@ -449,6 +449,45 @@ describe('offer photos are private until explicitly chosen', () => {
   });
 });
 
+describe('dealers warn about a duplicate name without ever blocking', () => {
+  const list = (rows: Array<{ name: string }>) => rows.map((d) => d.name);
+
+  it('suggests a dealer whose name differs only in case or spacing', async () => {
+    await dealers.create({ name: 'Kigali EV Traders' });
+    const found = await dealers.candidates('  kigali   ev traders ');
+    expect(list(found)).toEqual(['Kigali EV Traders']);
+  });
+
+  it('suggests nothing for a genuinely new name', async () => {
+    await dealers.create({ name: 'Kigali EV Traders' });
+    expect(await dealers.candidates('Musanze Auto')).toEqual([]);
+  });
+
+  it('never blocks the second create — both rows survive', async () => {
+    const first = await dealers.create({ name: 'Acme Motors' });
+    const second = await dealers.create({ name: 'Acme Motors' });
+    expect(second.id).not.toBe(first.id);
+    expect(list(await dealers.candidates('Acme Motors'))).toHaveLength(2);
+  });
+
+  it('can exclude the record being edited from its own warning', async () => {
+    const dealer = await dealers.create({ name: 'Acme Motors' });
+    const found = await dealers.candidates('Acme Motors', { excludeId: dealer.id });
+    expect(found).toEqual([]);
+  });
+
+  it('returns nothing for a blank name rather than every dealer', async () => {
+    await dealers.create({ name: 'Acme Motors' });
+    expect(await dealers.candidates('   ')).toEqual([]);
+  });
+
+  it('includes archived dealers, since re-adding one is the case it guards', async () => {
+    const dealer = await dealers.create({ name: 'Acme Motors' });
+    await dealers.archive(dealer.id, 'closed');
+    expect(list(await dealers.candidates('Acme Motors'))).toEqual(['Acme Motors']);
+  });
+});
+
 describe('dealer records are internal and archived, not deleted', () => {
   it('stores no login credential and no password field', async () => {
     const cols = await sql.columns('dealers');

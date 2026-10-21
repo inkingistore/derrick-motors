@@ -188,6 +188,11 @@
         var photos = 1 + (Array.isArray(c.gallery) ? c.gallery.length : 0);
         var photoChip = photos > 1 ? '<span class="car-photo-count"><i class="fas fa-camera"></i>' + photos + '</span>' : '';
         var href = '/car/' + encodeURIComponent(c.id);
+        // OD-1 (Option 1A): derived, additive. Present only when the listing's
+        // representative offer is not fresh; existing cars omit it entirely.
+        var caution = c.availabilityNote
+            ? '<div class="car-availability"><i class="fas fa-circle-info"></i> ' + DM.escapeHtml(c.availabilityNote) + '</div>'
+            : '';
 
         return '<a class="car-card reveal" href="' + href + '" data-id="' + DM.escapeHtml(c.id) + '" aria-label="Reba ' + DM.escapeHtml(c.name || 'imodoka') + '">' +
             '<div class="car-card-img">' +
@@ -204,6 +209,7 @@
                     '<div class="car-price">' + DM.fmtPrice(c.price) + ' <small>RWF</small></div>' +
                     '<div class="car-trust"><i class="fas fa-circle-check"></i> Igiciro kirimo imisoro</div>' +
                 '</div>' +
+                caution +
                 '<div class="car-card-cta"><span class="btn btn-view">Reba birambuye <i class="fas fa-arrow-right"></i></span></div>' +
             '</div>' +
         '</a>';

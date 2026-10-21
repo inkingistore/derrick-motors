@@ -52,7 +52,7 @@
         return '/contact?' + params.toString();
     }
 
-    function render(c) {
+    function renderCar(c) {
         document.title = (c.name || 'Imodoka') + ' — DERRICK Motors';
         var meta = document.querySelector('meta[name="description"]');
         if (meta) meta.setAttribute('content', (c.name || 'Imodoka') + ' ku ' + DM.fmtPrice(c.price) + ' RWF — DERRICK Motors, Kigali.');
@@ -131,15 +131,49 @@
         if (content) content.hidden = true;
     }
 
+    function showWithdrawn() {
+        if (missing) missing.hidden = true;
+        if (content) content.hidden = true;
+        var w = document.getElementById('pdWithdrawn');
+        if (w) w.hidden = false;
+    }
+
+    function render(c) {
+        // OD-1: a derived availability caution, shown only when present.
+        var noteEl = document.getElementById('pdAvailability');
+        if (noteEl) {
+            if (c.availabilityNote) {
+                noteEl.textContent = c.availabilityNote;
+                noteEl.hidden = false;
+            } else {
+                noteEl.hidden = true;
+            }
+        }
+        renderCar(c);
+    }
+
     fetch('/api/cars')
         .then(function (res) { return res.json(); })
         .then(function (data) {
             var id = carId();
             var cars = Array.isArray(data.cars) ? data.cars : [];
             var car = cars.find(function (c) { return String(c.id) === String(id); });
-            // Non-electric records are not publicly buyable inventory.
-            if (!car || !DM.isEligibleEV(car)) { showMissing(); return; }
-            render(car);
+            if (car) {
+                // Non-electric records are not publicly buyable inventory.
+                if (!DM.isEligibleEV(car)) { showMissing(); return; }
+                render(car);
+                return;
+            }
+            // Not in the catalog feed. It may be a withdrawn listing, whose row is
+            // kept and whose `/car/:id` URL must still resolve (OD-14, W-A).
+            return fetch('/api/cars/' + encodeURIComponent(id))
+                .then(function (res) { return res.ok ? res.json() : null; })
+                .then(function (detail) {
+                    var found = detail && detail.car;
+                    if (found && found.withdrawn) { showWithdrawn(); return; }
+                    if (found && DM.isEligibleEV(found)) { render(found); return; }
+                    showMissing();
+                });
         })
         .catch(function (err) {
             console.error('Failed to load car', err);

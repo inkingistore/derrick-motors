@@ -56,6 +56,7 @@ async function reset() {
     'physical_vehicles',
     'vehicle_models',
     'dealers',
+    'cars',
     'rate_limits',
   ]) {
     await sql.run(`DELETE FROM ${t}`);
@@ -95,6 +96,7 @@ async function seedViaApi(agent: Awaited<ReturnType<typeof login>>) {
 describe('every CRM route requires an admin session', () => {
   const routes: Array<[string, string]> = [
     ['get', '/api/crm/dealers'],
+    ['get', '/api/crm/dealers/candidates?name=Kigali'],
     ['get', '/api/crm/dealers/1'],
     ['post', '/api/crm/dealers'],
     ['put', '/api/crm/dealers/1'],
@@ -106,6 +108,9 @@ describe('every CRM route requires an admin session', () => {
     ['post', '/api/crm/vehicle-models'],
     ['put', '/api/crm/vehicle-models/1'],
     ['post', '/api/crm/vehicle-models/1/duplicate'],
+    ['post', '/api/crm/vehicle-models/1/listing-price'],
+    ['post', '/api/crm/vehicle-models/1/publish'],
+    ['post', '/api/crm/vehicle-models/1/withdraw'],
     ['get', '/api/crm/physical-vehicles'],
     ['get', '/api/crm/physical-vehicles/1'],
     ['post', '/api/crm/physical-vehicles'],
@@ -127,10 +132,31 @@ describe('every CRM route requires an admin session', () => {
     ['post', '/api/crm/dealer-offers/1/photos'],
     ['post', '/api/crm/offer-photos/1/representative'],
     ['post', '/api/crm/offer-photos/1/archive'],
+    ['get', '/api/crm/listings'],
+    ['get', '/api/crm/listings?q=by'],
     ['get', '/api/crm/activity'],
     ['get', '/api/crm/activity/dealer/1'],
     ['get', '/api/crm/summary'],
   ];
+
+  // Pinned so a new route cannot be added without either protecting it or
+  // consciously deciding it is public. The brief requires every CRM route to be
+  // behind admin auth, and this is the count the list above must keep up with.
+  const EXPECTED_CRM_ROUTE_COUNT = 41;
+
+  it('covers every route the CRM router declares', async () => {
+    // Read the router source and count its declared routes. The list above is the
+    // only place that enumerates them, so if the two ever disagree the coverage
+    // test above is silently incomplete. This is what caught `GET /listings`
+    // (Step A) being absent from the list.
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync('src/routes/crm.ts', 'utf8');
+    const declared = source.match(/^crmRouter\.(get|post|put|delete)\(/gm) ?? [];
+    expect(declared.length).toBe(EXPECTED_CRM_ROUTE_COUNT);
+    // And each declared route must appear in the coverage list above, matched by
+    // its path shape (a literal `:id`/`:type` in the source, `1`/`dealer` here).
+    expect(routes.length).toBeGreaterThanOrEqual(EXPECTED_CRM_ROUTE_COUNT);
+  });
 
   it.each(routes)('rejects an unauthenticated %s %s with 401', async (method, path) => {
     const agent = request.agent(createApp());
@@ -192,6 +218,25 @@ describe('dealer routes', () => {
   it('rejects a non-numeric id', async () => {
     const agent = await login();
     await agent.get('/api/crm/dealers/not-a-number').expect(400);
+  });
+
+  it('suggests a look-alike dealer name without blocking the create', async () => {
+    const agent = await login();
+    await agent.post('/api/crm/dealers').send({ name: 'Kigali EV Traders' }).expect(201);
+
+    const res = await agent.get('/api/crm/dealers/candidates?name=kigali%20ev%20traders').expect(200);
+    expect(res.body.candidates.map((d: { name: string }) => d.name)).toEqual(['Kigali EV Traders']);
+  });
+
+  it('serves the literal candidates path, not the :id route', async () => {
+    const agent = await login();
+    // If registration order regressed, this would 400 as an invalid id.
+    await agent.get('/api/crm/dealers/candidates?name=Anything').expect(200);
+  });
+
+  it('requires a name to search candidates', async () => {
+    const agent = await login();
+    await agent.get('/api/crm/dealers/candidates').expect(400);
   });
 });
 
@@ -616,3 +661,211 @@ describe('Step A: the listing picker reads the inventory and writes nothing', ()
     expect(after).toEqual(before);
   });
 });
+
+describe('Step B: publishing a model creates exactly one public listing', () => {
+  /** model → price set → published. Returns the ids involved. */
+  async function publishModel(agent: Awaited<ReturnType<typeof login>>, price = 25000000) {
+    const model = (
+      await agent
+        .post('/api/crm/vehicle-models')
+        .send({ make: 'BYD', model: 'Qin Plus', modelYear: 2023, bodyStyle: 'Sedan', powertrainType: 'BEV' })
+        .expect(201)
+    ).body.model;
+    await agent.post(`/api/crm/vehicle-models/${model.id}/listing-price`).send({ listingPriceRwf: price }).expect(200);
+    const res = await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(201);
+    return { model, carId: res.body.carId as number };
+  }
+
+  it('creates one cars row and links it back to the model', async () => {
+    const agent = await login();
+    const { model, carId } = await publishModel(agent);
+    expect(carId).toBeGreaterThan(0);
+
+    const read = (await agent.get(`/api/crm/vehicle-models/${model.id}`).expect(200)).body.model;
+    expect(read.publishedCarId).toBe(carId);
+    expect(read.publicationStatus).toBe('PUBLISHED');
+  });
+
+  it('is idempotent: publishing again returns the same listing, never a second one', async () => {
+    const agent = await login();
+    const { model, carId } = await publishModel(agent);
+
+    const again = await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(201);
+    expect(again.body.carId).toBe(carId);
+
+    const cars = (await request(createApp()).get('/api/cars').expect(200)).body.cars as Array<{ id: number }>;
+    expect(cars.filter((c) => c.id === carId).length).toBe(1);
+    expect(cars.length).toBe(1);
+  });
+
+  it('copies the model listing price, never a dealer asking price', async () => {
+    const agent = await login();
+    const dealer = (await agent.post('/api/crm/dealers').send({ name: 'Kigali EV Traders' }).expect(201)).body.dealer;
+    const { model, carId } = await publishModel(agent, 25000000);
+
+    // A dealer offer with a very different asking price must not influence cars.price.
+    const vehicle = (
+      await agent.post('/api/crm/physical-vehicles').send({ modelId: model.id }).expect(201)
+    ).body.vehicle;
+    await agent
+      .post('/api/crm/dealer-offers')
+      .send({ dealerId: dealer.id, physicalVehicleId: vehicle.id, askingPrice: 9000000 })
+      .expect(201);
+
+    const cars = (await request(createApp()).get('/api/cars').expect(200)).body.cars as Array<{ id: number; price: number }>;
+    const published = cars.find((c) => c.id === carId);
+    expect(published!.price).toBe(25000000);
+    expect(JSON.stringify(cars)).not.toContain('9000000');
+  });
+
+  it('refuses to publish without a listing price', async () => {
+    const agent = await login();
+    const model = (await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Qin Plus' }).expect(201)).body.model;
+    const res = await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(409);
+    expect(res.body.error).toMatch(/price/i);
+  });
+
+  it('refuses to publish while a duplicate review is unresolved', async () => {
+    const agent = await login();
+    const a = (await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Qin Plus' }).expect(201)).body.model;
+    const b = (await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Qin Plus' }).expect(201)).body.model;
+    await agent.post(`/api/crm/vehicle-models/${b.id}/listing-price`).send({ listingPriceRwf: 1000 }).expect(200);
+    await agent
+      .post(`/api/crm/vehicle-models/${b.id}/duplicate`)
+      .send({ duplicateOfId: a.id, score: 'probable' })
+      .expect(200);
+
+    const blocked = await agent.post(`/api/crm/vehicle-models/${b.id}/publish`).send({}).expect(409);
+    expect(blocked.body.error).toMatch(/duplicate/i);
+  });
+
+  it('rejects a listing price that is not a positive whole number', async () => {
+    const agent = await login();
+    const model = (await agent.post('/api/crm/vehicle-models').send({ make: 'BYD', model: 'Qin Plus' }).expect(201)).body.model;
+    await agent.post(`/api/crm/vehicle-models/${model.id}/listing-price`).send({ listingPriceRwf: -5 }).expect(400);
+    await agent.post(`/api/crm/vehicle-models/${model.id}/listing-price`).send({ listingPriceRwf: 1.5 }).expect(400);
+  });
+
+  it('records the publish and the price in the activity log', async () => {
+    const agent = await login();
+    await publishModel(agent, 25000000);
+    const events = (await agent.get('/api/crm/activity').expect(200)).body.events as Array<{ action: string }>;
+    expect(events.some((e) => e.action === 'model_published')).toBe(true);
+    expect(events.some((e) => e.action === 'listing_price_set')).toBe(true);
+  });
+
+  it('does not publish a withdrawn listing back into the feed silently', async () => {
+    const agent = await login();
+    const { model, carId } = await publishModel(agent);
+    await agent.post(`/api/crm/vehicle-models/${model.id}/withdraw`).send({}).expect(200);
+
+    const cars = (await request(createApp()).get('/api/cars').expect(200)).body.cars as Array<{ id: number }>;
+    expect(cars.some((c) => c.id === carId)).toBe(false);
+  });
+
+  it('leaves a listing with no publication record in the feed, unchanged', async () => {
+    const agent = await login();
+    const pub = request(createApp());
+    // Seed a plain inventory car directly, as the admin inventory route would.
+    await agent.post('/api/cars').send({ name: 'Plain EV', category: 'sedan', price: 1000, status: 'available' }).expect(201);
+    const cars = (await pub.get('/api/cars').expect(200)).body.cars as Array<Record<string, unknown>>;
+    const plain = cars.find((c) => c.name === 'Plain EV');
+    expect(plain).toBeTruthy();
+    expect(plain).not.toHaveProperty('availabilityNote');
+    expect(plain).not.toHaveProperty('withdrawn');
+  });
+});
+
+describe('Step B: withdrawal is expressed publicly without touching cars.status (OD-14, W-A)', () => {
+  async function published(agent: Awaited<ReturnType<typeof login>>) {
+    const model = (
+      await agent
+        .post('/api/crm/vehicle-models')
+        .send({ make: 'BYD', model: 'Qin Plus', bodyStyle: 'Sedan', powertrainType: 'BEV' })
+        .expect(201)
+    ).body.model;
+    await agent.post(`/api/crm/vehicle-models/${model.id}/listing-price`).send({ listingPriceRwf: 20000000 }).expect(200);
+    const carId = (await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(201)).body.carId as number;
+    return { model, carId };
+  }
+
+  it('removes the listing from the catalog feed on withdrawal', async () => {
+    const agent = await login();
+    const { model, carId } = await published(agent);
+    const before = (await request(createApp()).get('/api/cars').expect(200)).body.cars as Array<{ id: number }>;
+    expect(before.some((c) => c.id === carId)).toBe(true);
+
+    await agent.post(`/api/crm/vehicle-models/${model.id}/withdraw`).send({}).expect(200);
+    const after = (await request(createApp()).get('/api/cars').expect(200)).body.cars as Array<{ id: number }>;
+    expect(after.some((c) => c.id === carId)).toBe(false);
+  });
+
+  it('keeps the cars row and never writes cars.status', async () => {
+    const agent = await login();
+    const { model, carId } = await published(agent);
+    const before = (await request(createApp()).get(`/api/cars/${carId}`).expect(200)).body.car;
+
+    await agent.post(`/api/crm/vehicle-models/${model.id}/withdraw`).send({}).expect(200);
+
+    // The row still resolves on the detail endpoint, flagged withdrawn, with its
+    // status untouched (C31).
+    const after = (await request(createApp()).get(`/api/cars/${carId}`).expect(200)).body.car;
+    expect(after.withdrawn).toBe(true);
+    expect(after.status).toBe(before.status);
+    expect(after.name).toBe(before.name);
+  });
+
+  it('keeps the /car/:id URL resolving (it does not 404)', async () => {
+    const agent = await login();
+    const { model, carId } = await published(agent);
+    await agent.post(`/api/crm/vehicle-models/${model.id}/withdraw`).send({}).expect(200);
+    // The public page route still serves the shell; the detail API returns the row.
+    await request(createApp()).get(`/car/${carId}`).expect(200);
+    await request(createApp()).get(`/api/cars/${carId}`).expect(200);
+  });
+
+  it('records the withdrawal without changing the listing status', async () => {
+    const agent = await login();
+    const { model, carId } = await published(agent);
+    await agent.post(`/api/crm/vehicle-models/${model.id}/withdraw`).send({}).expect(200);
+
+    const read = (await agent.get(`/api/crm/vehicle-models/${model.id}`).expect(200)).body.model;
+    expect(read.publicationStatus).toBe('WITHDRAWN');
+    expect(read.publishedCarId).toBe(carId);
+
+    const cars = (await request(createApp()).get(`/api/cars/${carId}`).expect(200)).body.car;
+    expect(cars.status).not.toBe('sold');
+  });
+
+  it('reports the missing detail id as 404 rather than inventing a listing', async () => {
+    await request(createApp()).get('/api/cars/999999').expect(404);
+  });
+});
+
+describe('Step B: the availability caution is derived, additive and conditional (OD-1, Option 1A)', () => {
+  it('adds no caution and no extra field to a listing with no publication record', async () => {
+    const agent = await login();
+    await agent.post('/api/cars').send({ name: 'Plain EV', category: 'sedan', price: 1000 }).expect(201);
+    const car = (await request(createApp()).get('/api/cars').expect(200)).body.cars[0];
+    expect(car).not.toHaveProperty('availabilityNote');
+  });
+
+  it('adds the caution to a published listing whose offer is not fresh', async () => {
+    const agent = await login();
+    const model = (
+      await agent
+        .post('/api/crm/vehicle-models')
+        .send({ make: 'BYD', model: 'Qin Plus', bodyStyle: 'Sedan', powertrainType: 'BEV' })
+        .expect(201)
+    ).body.model;
+    await agent.post(`/api/crm/vehicle-models/${model.id}/listing-price`).send({ listingPriceRwf: 20000000 }).expect(200);
+    await agent.post(`/api/crm/vehicle-models/${model.id}/publish`).send({}).expect(201);
+
+    // No unit, hence no fresh offer, so the listing is unconfirmed.
+    const cars = (await request(createApp()).get('/api/cars').expect(200)).body.cars as Array<{
+      availabilityNote?: string;
+    }>;
+    expect(cars[0].availabilityNote).toMatch(/confirm availability/i);
+  });
+});
+

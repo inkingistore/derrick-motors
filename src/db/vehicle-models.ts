@@ -333,6 +333,103 @@ export const vehicleModels = {
   },
 
   /**
+   * Records the administrator's public listing price for a model (§S1-2).
+   *
+   * This is the **only** writer of `listing_price_rwf`, mirroring the discovery
+   * rule that only an explicit admin price call writes `retail_price_rwf`
+   * (`src/db/discovery.ts:579`). A dealer's `asking_price` is never consulted, and
+   * **never reaches this column** (C4).
+   */
+  async setListingPrice(id: number, priceRwf: number | null, actor = DEFAULT_ACTOR): Promise<VehicleModel | null> {
+    const current = await this.get(id);
+    if (!current) return null;
+    if (priceRwf !== null && (!Number.isInteger(priceRwf) || priceRwf <= 0)) {
+      throw new Error('listing price must be a positive whole number of RWF');
+    }
+    if (current.listingPriceRwf === priceRwf) return current;
+
+    await sql.run(
+      "UPDATE vehicle_models SET listing_price_rwf = ?, updated_at = datetime('now') WHERE id = ?",
+      [priceRwf, id]
+    );
+    await activity.log({
+      subjectType: 'vehicle_model',
+      subjectId: id,
+      actor,
+      action: 'listing_price_set',
+      fromState: current.listingPriceRwf == null ? null : String(current.listingPriceRwf),
+      toState: priceRwf == null ? null : String(priceRwf),
+      detail: { listingPriceRwf: priceRwf },
+    });
+
+    return this.get(id);
+  },
+
+  /**
+   * Records that the model is now on the public site and which `cars` row is its
+   * listing. Written only by the S8 publish gate (`src/services/crm-publish.ts`).
+   *
+   * This is the **only** place `published_car_id` is set. It is a plain integer,
+   * deliberately not a foreign key: `cars` is a JSON-document table, and a
+   * publication decision must never cascade into deleting a public row (§7.6).
+   */
+  async markPublished(id: number, carId: number, actor = DEFAULT_ACTOR): Promise<VehicleModel | null> {
+    const current = await this.get(id);
+    if (!current) return null;
+
+    await sql.run(
+      `UPDATE vehicle_models
+          SET publication_status = 'PUBLISHED', published_car_id = ?, approved_by = ?, approved_at = datetime('now'),
+              updated_at = datetime('now')
+        WHERE id = ?`,
+      [carId, actor, id]
+    );
+    await activity.log({
+      subjectType: 'vehicle_model',
+      subjectId: id,
+      actor,
+      action: 'model_published',
+      fromState: current.publicationStatus,
+      toState: 'PUBLISHED',
+      detail: { carId },
+    });
+
+    return this.get(id);
+  },
+
+  /**
+   * Moves `publication_status` without touching `cars` (C31).
+   *
+   * Used by withdrawal (OD-14, W-A): the authoritative public state is here, the
+   * `cars` row is kept, and its `status` is never written.
+   */
+  async setPublicationStatus(
+    id: number,
+    status: PublicationStatus,
+    actor = DEFAULT_ACTOR
+  ): Promise<VehicleModel | null> {
+    const current = await this.get(id);
+    if (!current) return null;
+    if (current.publicationStatus === status) return current;
+
+    await sql.run(
+      "UPDATE vehicle_models SET publication_status = ?, updated_at = datetime('now') WHERE id = ?",
+      [status, id]
+    );
+    await activity.log({
+      subjectType: 'vehicle_model',
+      subjectId: id,
+      actor,
+      action: 'model_updated',
+      fromState: current.publicationStatus,
+      toState: status,
+      detail: { field: 'publication_status' },
+    });
+
+    return this.get(id);
+  },
+
+  /**
    * Records a duplicate **flag**: "these look alike, a human must decide".
    *
    * Deliberately named `flag`, not `merge`. At model level there is no merge

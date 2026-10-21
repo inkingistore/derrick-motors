@@ -279,13 +279,15 @@ describe('form safety', () => {
     expect(js).toContain('whole number of RWF');
   });
 
-  it('does not auto-activate, publish or merge anything', () => {
+  it('does not auto-activate or merge anything, and publishes only on an explicit click', () => {
     const js = readAdmin('admin.js');
     const crm = js.slice(js.indexOf('CRM (internal dealers'));
     // Activation only ever comes from a click handler bound to a button.
     expect(crm).toContain("data-offer-activate");
-    // No automatic publish call exists anywhere.
-    expect(crm).not.toContain('/publish');
+    // Publishing exists now (Step B) but only behind an explicit button and a
+    // confirmation; there is no automatic publish path.
+    expect(crm).toContain('data-model-publish');
+    expect(crm).toContain('window.confirm(`Publish');
     expect(crm).not.toContain('autoMerge');
   });
 });
@@ -341,3 +343,76 @@ describe('Step A: choosing an existing website listing', () => {
     expect(crm).toContain('escapeHtml(car.name)');
   });
 });
+
+describe('Step B: publishing and withdrawing from the model screen', () => {
+  it('offers publish and withdraw actions wired to the real routes', () => {
+    const js = readAdmin('admin.js');
+    expect(js).toContain('data-model-publish');
+    expect(js).toContain('data-model-withdraw');
+    expect(js).toContain('/api/crm/vehicle-models/${id}/publish');
+    expect(js).toContain('/api/crm/vehicle-models/${id}/withdraw');
+  });
+
+  it('sets the listing price through its own route, never a dealer asking price', () => {
+    const js = readAdmin('admin.js');
+    expect(js).toContain('data-model-price');
+    expect(js).toContain('/api/crm/vehicle-models/${m.id}/listing-price');
+    expect(js).toContain('listingPriceRwf');
+    expect(js).toMatch(/dealer's asking price is never used/);
+  });
+
+  it('disables Publish until a price is set and no duplicate review is pending', () => {
+    const js = readAdmin('admin.js');
+    expect(js).toContain('const canPublish = !published && !flagged && Boolean(m.listingPriceRwf)');
+  });
+
+  it('shows the linked listing id once published', () => {
+    const js = readAdmin('admin.js');
+    expect(js).toContain('listing #${m.publishedCarId}');
+  });
+
+  it('confirms before a public-facing publish or withdraw', () => {
+    const js = readAdmin('admin.js');
+    expect(js).toContain('Publish "${crmModelLabel(m)}" as a public website listing?');
+    expect(js).toContain('Withdraw the public listing for');
+  });
+
+  it('never calls the public inventory write routes from the publish action', () => {
+    const js = readAdmin('admin.js');
+    const start = js.indexOf('async function crmPublishModel');
+    const publish = js.slice(start, start + 1200);
+    expect(publish).not.toContain("api('/api/cars'");
+    expect(publish).not.toContain('/api/cars/');
+  });
+});
+
+describe('the dealer form warns about a duplicate name without blocking', () => {
+  it('queries the candidate route as the name is typed', () => {
+    const js = readAdmin('admin.js');
+    expect(js).toContain('/api/crm/dealers/candidates?name=');
+    expect(js).toContain('crmWarnDuplicateDealerName');
+  });
+
+  it('states that saving is still allowed, so the warning never reads as a block', () => {
+    const js = readAdmin('admin.js');
+    const start = js.indexOf('function crmWarnDuplicateDealerName');
+    const helper = js.slice(start, start + 1800);
+    expect(helper).toMatch(/You can still save/);
+    expect(helper).toMatch(/nothing is merged/);
+  });
+
+  it('escapes each suggested dealer name', () => {
+    const js = readAdmin('admin.js');
+    const start = js.indexOf('function crmWarnDuplicateDealerName');
+    const helper = js.slice(start, start + 1800);
+    expect(helper).toMatch(/escapeHtml\(x\.name\)/);
+  });
+
+  it('stays silent when the lookup fails rather than blocking the form', () => {
+    const js = readAdmin('admin.js');
+    const start = js.indexOf('function crmWarnDuplicateDealerName');
+    const helper = js.slice(start, start + 1800);
+    expect(helper).toMatch(/catch \{\s*warning\.hidden = true/);
+  });
+});
+

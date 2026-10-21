@@ -75,6 +75,18 @@ export interface Car {
   source_url?: string;
   tempId?: string;
   financing?: CarFinancing;
+  /**
+   * Derived, read-only, never stored (OD-1, Option 1A). Present only when the
+   * listing's representative offer is not fresh; existing cars omit it.
+   */
+  availabilityNote?: string;
+  /**
+   * Derived, read-only, never stored (OD-14, W-A). Present only on the detail
+   * lookup for a listing whose model has been withdrawn. The catalog feed omits
+   * such a row entirely; the detail page uses this to render "no longer offered".
+   * A car with no publication record never carries it.
+   */
+  withdrawn?: boolean;
 }
 
 export interface Lead {

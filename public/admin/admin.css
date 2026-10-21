@@ -627,6 +627,11 @@ textarea { resize: vertical; }
   color: var(--text-muted);
   border: 1px solid var(--border-2);
 }
+
+/* A subject value is a stored token (`dealer_offer`), not prose. Capitalising
+   each word is correct here; `text-transform: capitalize` would leave the
+   underscore and render `Dealer_offer`, so the underscores are spaced instead. */
+.crm-pill-token { text-transform: none; }
 .crm-pill-ok { background: color-mix(in srgb, #2ecc71 18%, transparent); color: #7ee2a8; border-color: transparent; }
 .crm-pill-warn { background: color-mix(in srgb, #f1c40f 18%, transparent); color: #f5d76e; border-color: transparent; }
 .crm-pill-muted { opacity: .7; }

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { sql } from '../db/connection';
 import { engineSql } from '../db/driver';
 import { CRM_DDL, CRM_ADDITIONS } from '../db/crm-ddl';
+import { DISCOVERY_DDL } from '../db/discovery-ddl';
 import '../db/crm-schema';
 // Registering the other subsystems too, so the "untouched" assertion is made
 // against a database that genuinely has their tables in it.
@@ -245,6 +246,24 @@ describe('DDL stays inside the verified translation subset', () => {
     for (const f of forbidden) {
       expect(CRM_DDL).not.toMatch(f);
     }
+  });
+
+  it('keeps the partial unique index predicate intact for Postgres', () => {
+    const pg = engineSql('postgres', CRM_DDL);
+    // The one-active-offer rule is enforced by a PARTIAL unique index. A partial
+    // index is valid Postgres and the predicate must survive translation byte for
+    // byte: `engineSql()` rewrites reserved words, never predicates. If it ever
+    // started mangling this, the rule would silently weaken to a full unique
+    // index (history could no longer accumulate).
+    expect(pg).toContain('CREATE UNIQUE INDEX IF NOT EXISTS ux_dealer_offers_one_active');
+    expect(pg).toContain("WHERE status = 'active';");
+
+    // The same construct — a partial unique index translated by this exact
+    // function — is already deployed for discovery and charging against
+    // production Postgres (`WHERE external_id IS NOT NULL`). The CRM index differs
+    // only in its predicate, so it carries no new PostgreSQL risk of its own.
+    const discoveryPg = engineSql('postgres', DISCOVERY_DDL);
+    expect(discoveryPg).toMatch(/CREATE UNIQUE INDEX[^;]*WHERE[^;]*;/i);
   });
 
   it('declares no down-migration and no rewrite of existing tables', () => {

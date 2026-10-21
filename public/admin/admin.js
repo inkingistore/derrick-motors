@@ -3285,6 +3285,7 @@ function openCrmDealerForm(id = null) {
         <div class="form-group">
             <label for="crmDName">Name <span class="req">*</span></label>
             <input type="text" id="crmDName" maxlength="200" value="${escapeHtml(d?.name || '')}" required>
+            <div id="crmDNameWarning" class="muted small" hidden></div>
         </div>
         <div class="form-group">
             <label for="crmDLegal">Legal name</label>
@@ -3355,6 +3356,54 @@ function openCrmDealerForm(id = null) {
         }
         await loadCrmDealers();
     });
+
+    // Non-blocking duplicate-name warning (plan §7.1). It only ever informs:
+    // the save above proceeds whether or not a look-alike is shown.
+    crmWarnDuplicateDealerName($('#crmDName'), $('#crmDNameWarning'), d?.id ?? null);
+}
+
+/**
+ * Attaches a live, informational duplicate-name warning to a dealer name field.
+ *
+ * Suggests only — never blocks the save and never merges. A failed lookup is
+ * silent: a warning feature must not become a reason a form cannot be used.
+ */
+function crmWarnDuplicateDealerName(input, warning, excludeId) {
+    if (!input || !warning) return;
+    let timer = null;
+
+    const check = async () => {
+        const name = input.value.trim();
+        if (!name) {
+            warning.hidden = true;
+            warning.textContent = '';
+            return;
+        }
+        try {
+            const data = await api(
+                `/api/crm/dealers/candidates?name=${encodeURIComponent(name)}` +
+                    (excludeId ? `&excludeId=${encodeURIComponent(excludeId)}` : '')
+            );
+            const matches = data.candidates || [];
+            if (!matches.length) {
+                warning.hidden = true;
+                warning.textContent = '';
+                return;
+            }
+            warning.innerHTML = `<i class="fas fa-triangle-exclamation"></i> ${matches.length} dealer${
+                matches.length === 1 ? '' : 's'
+            } already use this name: ${matches.map((x) => escapeHtml(x.name)).join(', ')}. You can still save — nothing is merged.`;
+            warning.hidden = false;
+        } catch {
+            warning.hidden = true;
+        }
+    };
+
+    input.addEventListener('input', () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(check, 350);
+    });
+    input.addEventListener('blur', check);
 }
 
 /* ===== Vehicle models ===== */
@@ -3409,18 +3458,29 @@ function renderCrmModels() {
                 m.powertrainType ? escapeHtml(m.powertrainType) : '',
             ].filter(Boolean).join(' · ');
             const flagged = m.duplicateOfId !== null && m.duplicateDecision === null;
+            const published = Boolean(m.publishedCarId);
+            const priceLabel = m.listingPriceRwf ? formatRWF(m.listingPriceRwf) : 'no price set';
+            // The two gates the publish route enforces, shown here so the admin
+            // sees why a button is unavailable before clicking it.
+            const canPublish = !published && !flagged && Boolean(m.listingPriceRwf);
+            const publishBtn = published
+                ? `<button type="button" class="btn-ghost" data-model-withdraw="${m.id}"><i class="fas fa-eye-slash"></i> Withdraw</button>`
+                : `<button type="button" class="btn-ghost" data-model-publish="${m.id}" ${canPublish ? '' : 'disabled'}><i class="fas fa-upload"></i> Publish</button>`;
             return `<div class="crm-row">
                 <div class="crm-row-main">
                     <div class="crm-row-title">${escapeHtml(crmModelLabel(m))}
                         ${crmPill(m.reviewStatus, crmToneForStatus(m.reviewStatus))}
                         ${crmPill(m.publicationStatus)}
                         ${flagged ? crmPill('possible duplicate', 'warn') : ''}
+                        ${published ? crmPill(`listing #${m.publishedCarId}`, 'ok') : ''}
                     </div>
                     <div class="crm-row-sub">
-                        ${specs ? specs + ' · ' : ''}<code>${escapeHtml(m.publicId)}</code>
+                        ${specs ? specs + ' · ' : ''}<strong>${escapeHtml(priceLabel)}</strong> · <code>${escapeHtml(m.publicId)}</code>
                     </div>
                 </div>
                 <div class="crm-row-actions">
+                    <button type="button" class="btn-ghost" data-model-price="${m.id}"><i class="fas fa-tag"></i> Price</button>
+                    ${publishBtn}
                     <button type="button" class="btn-ghost" data-model-candidates="${m.id}"><i class="fas fa-clone"></i> Candidates</button>
                     <button type="button" class="btn-ghost" data-model-edit="${m.id}"><i class="fas fa-pen"></i> Edit</button>
                 </div>
@@ -3434,6 +3494,84 @@ function renderCrmModels() {
     box.querySelectorAll('[data-model-candidates]').forEach((b) =>
         b.addEventListener('click', () => crmShowModelCandidates(Number(b.dataset.modelCandidates)))
     );
+    box.querySelectorAll('[data-model-price]').forEach((b) =>
+        b.addEventListener('click', () => crmOpenModelPrice(Number(b.dataset.modelPrice)))
+    );
+    box.querySelectorAll('[data-model-publish]').forEach((b) =>
+        b.addEventListener('click', () => crmPublishModel(Number(b.dataset.modelPublish)))
+    );
+    box.querySelectorAll('[data-model-withdraw]').forEach((b) =>
+        b.addEventListener('click', () => crmWithdrawModel(Number(b.dataset.modelWithdraw)))
+    );
+}
+
+/**
+ * Sets the model's public listing price — the number the publish gate copies into
+ * the public listing. It is the administrator's own number, never a dealer's
+ * asking price (which stays private).
+ */
+function crmOpenModelPrice(id) {
+    const m = crmCache.models.find((x) => x.id === id);
+    if (!m) return;
+    const body = `
+        <div class="crm-form-grid">
+            <div class="form-group">
+                <label for="crmMPrice">Listing price (RWF)</label>
+                <input type="number" id="crmMPrice" min="1" step="1" value="${m.listingPriceRwf ?? ''}" placeholder="e.g. 25000000">
+                <small class="muted">Whole Rwandan francs. This is the Derrick Motors price shown publicly; a dealer's asking price is never used.</small>
+            </div>
+        </div>
+    `;
+    openCrmModal('Listing price — ' + crmModelLabel(m), body, async () => {
+        const raw = $('#crmMPrice').value.trim();
+        const price = raw === '' ? null : Number(raw);
+        if (price !== null && (!Number.isInteger(price) || price <= 0)) {
+            throw new Error('Enter a whole number greater than zero, or leave it blank to clear.');
+        }
+        await api(`/api/crm/vehicle-models/${m.id}/listing-price`, {
+            method: 'POST',
+            body: JSON.stringify({ listingPriceRwf: price }),
+        });
+        showToast('Listing price saved');
+        await loadCrmModels();
+    });
+}
+
+/**
+ * Publishes the model as its single public listing.
+ *
+ * The server is the source of truth for every refusal; this only surfaces the
+ * reason. Publishing is idempotent server-side, so a double click cannot create
+ * two listings.
+ */
+async function crmPublishModel(id) {
+    const m = crmCache.models.find((x) => x.id === id);
+    if (!m) return;
+    if (!window.confirm(`Publish "${crmModelLabel(m)}" as a public website listing?`)) return;
+    try {
+        const res = await api(`/api/crm/vehicle-models/${id}/publish`, { method: 'POST', body: '{}' });
+        showToast(`Published as website listing #${res.carId}`);
+        await loadCrmModels();
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
+
+/**
+ * Withdraws a published listing (OD-14, W-A). The website listing is removed from
+ * the public catalog but its page still resolves and its record is kept.
+ */
+async function crmWithdrawModel(id) {
+    const m = crmCache.models.find((x) => x.id === id);
+    if (!m) return;
+    if (!window.confirm(`Withdraw the public listing for "${crmModelLabel(m)}"?\n\nThe record is kept and /car/${m.publishedCarId} still resolves, but the listing leaves the catalog.`)) return;
+    try {
+        await api(`/api/crm/vehicle-models/${id}/withdraw`, { method: 'POST', body: '{}' });
+        showToast('Listing withdrawn');
+        await loadCrmModels();
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
 }
 
 /**
@@ -4359,6 +4497,11 @@ function crmActionLabel(action) {
     return String(action || '').replace(/_/g, ' ');
 }
 
+/** A subject token (`dealer_offer`) shown as words, without the underscore. */
+function crmSubjectLabel(subject) {
+    return String(subject || '').replace(/_/g, ' ');
+}
+
 function renderCrmActivity() {
     const box = $('#crmActivity');
     if (!box) return;
@@ -4388,7 +4531,7 @@ function renderCrmActivity() {
             }
             return `<div class="crm-row crm-row-tight">
                 <div class="crm-row-main">
-                    <div class="crm-row-title">${escapeHtml(crmActionLabel(e.action))} ${crmPill(e.subjectType, 'muted')}</div>
+                    <div class="crm-row-title">${escapeHtml(crmActionLabel(e.action))} ${crmPill(crmSubjectLabel(e.subjectType), 'muted')}</div>
                     <div class="crm-row-sub">#${e.subjectId} · ${crmTimestamp(e.createdAt)} · by ${escapeHtml(e.actor || 'admin')}</div>
                     ${detail ? `<div class="crm-row-note"><code>${escapeHtml(detail)}</code></div>` : ''}
                 </div>

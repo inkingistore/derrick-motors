@@ -3,6 +3,7 @@ import { db } from '../db';
 import { requireAdmin } from '../middleware/require-admin';
 import { invalidateCarCache } from '../services/inventory';
 import { isOwnedImage, removeStoredImages } from '../lib/storage';
+import { availabilityNoteFor, withdrawnCarIds } from '../services/crm-publish';
 import {
   FinancingValidationError,
   normalizeFinancing,
@@ -62,7 +63,53 @@ function textFields(body: Record<string, unknown>): Partial<Record<(typeof TEXT_
 
 carsRouter.get('/', async (_req, res) => {
   const cars = await db.cars.all();
-  res.json({ cars: cars.map(withFinancingSummary) });
+  // OD-14 (W-A): a listing whose model has been withdrawn leaves the catalog
+  // feed, but its row is kept and its `status` is never written (C31). A car with
+  // no publication record is never in this set, so every pre-existing listing is
+  // returned exactly as before.
+  const withdrawn = await withdrawnCarIds();
+  const visible = withdrawn.size ? cars.filter((car) => !withdrawn.has(car.id)) : cars;
+
+  // OD-1 (Option 1A): attach the derived availability caution where the listing's
+  // representative offer is not fresh. Additive and conditional — a car with no
+  // publication record omits the field, so existing cars render unchanged.
+  const withCaution = await Promise.all(
+    visible.map(async (car) => {
+      const note = await availabilityNoteFor(car.id);
+      return withFinancingSummary(note ? { ...car, availabilityNote: note } : car);
+    })
+  );
+
+  res.json({ cars: withCaution });
+});
+
+/**
+ * A single listing by id.
+ *
+ * Exists so `/car/:id` keeps resolving for a withdrawn listing (OD-14, W-A): the
+ * catalog feed excludes it, but the detail page must still render an explicit "no
+ * longer offered" state rather than 404. Returns the car with a `withdrawn` flag
+ * when its model is withdrawn; a car with no publication record is never flagged.
+ */
+carsRouter.get('/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'Invalid id' });
+  }
+  const car = await db.cars.get(id);
+  if (!car) {
+    return res.status(404).json({ error: 'Car not found' });
+  }
+
+  const withdrawn = await withdrawnCarIds();
+  const isWithdrawn = withdrawn.has(car.id);
+  const note = await availabilityNoteFor(car.id);
+  const payload = withFinancingSummary({
+    ...car,
+    ...(isWithdrawn ? { withdrawn: true } : {}),
+    ...(note ? { availabilityNote: note } : {}),
+  });
+  res.json({ car: payload });
 });
 
 carsRouter.post('/', requireAdmin, async (req, res) => {
