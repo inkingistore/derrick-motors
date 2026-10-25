@@ -19,6 +19,38 @@
             "schedule": "0 2 * * *"
         }
     ],
+    "redirects": [
+        {
+            "source": "/index.html",
+            "destination": "/",
+            "permanent": true
+        },
+        {
+            "source": "/charging.html",
+            "destination": "/charging",
+            "permanent": true
+        },
+        {
+            "source": "/financing.html",
+            "destination": "/financing",
+            "permanent": true
+        },
+        {
+            "source": "/contact.html",
+            "destination": "/contact",
+            "permanent": true
+        },
+        {
+            "source": "/amabwiriza.html",
+            "destination": "/amabwiriza",
+            "permanent": true
+        },
+        {
+            "source": "/car.html",
+            "destination": "/car",
+            "permanent": true
+        }
+    ],
     "rewrites": [
         {
             "destination": "/api/index",

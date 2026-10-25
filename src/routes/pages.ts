@@ -71,6 +71,19 @@ async function carPage(req: Request, res: Response, next: NextFunction): Promise
   }
 }
 
+/**
+ * Vercel serves the static `*.html` files before the app, so the `.html`
+ * redirect in `app.ts` only runs locally. The `vercel.json` redirect therefore
+ * sends `/car.html` to `/car`, keeping the query string; this turns
+ * `/car?id=13` into the canonical `/car/13` (and a bare `/car` into the
+ * inventory). Both requests are permanent, so a legacy link still lands on the
+ * same vehicle.
+ */
+pagesRouter.get('/car', (req, res) => {
+  const id = String((req.query as Record<string, unknown>).id ?? '').trim();
+  res.redirect(301, /^[1-9]\d*$/.test(id) ? `/car/${id}` : '/#inventory');
+});
+
 pagesRouter.get('/car/:id', carPage);
 
 for (const [route, file] of Object.entries(PAGES)) {

@@ -40,6 +40,20 @@ describe('dedicated public pages (clean URLs)', () => {
     });
   }
 
+  // Vercel redirects `/car.html` to `/car` (query preserved); this is the
+  // second hop that turns the legacy vehicle link into its canonical URL.
+  it('GET /car?id=13 redirects to /car/13', async () => {
+    const res = await request(app).get('/car?id=13');
+    expect(res.status).toBe(301);
+    expect(res.headers.location).toBe('/car/13');
+  });
+
+  it('GET /car without an id redirects to the inventory', async () => {
+    const res = await request(app).get('/car');
+    expect(res.status).toBe(301);
+    expect(res.headers.location).toBe('/#inventory');
+  });
+
   it('the homepage links to the dedicated pages', async () => {
     const res = await request(app).get('/');
     expect(res.status).toBe(200);
