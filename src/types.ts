@@ -73,6 +73,20 @@ export interface Car {
   notesExtra?: string;
   keywords?: string;
   source_url?: string;
+  /** Original currency of the source price (e.g., 'CNY', 'USD', 'RWF'). Null if unknown. */
+  source_currency?: string | null;
+  /** Whether the primary image and gallery have been downloaded and stored locally. */
+  images_stored?: boolean;
+  /** AI enrichment suggestions pending admin review. Never overwrites verified fields. */
+  ai_suggestions?: {
+    categoryGuess?: string;
+    fuelGuess?: string;
+    transmissionGuess?: string;
+    description?: string;
+    notes?: string;
+    keywords?: string;
+    suggestedAt: string;
+  };
   tempId?: string;
   financing?: CarFinancing;
   /**

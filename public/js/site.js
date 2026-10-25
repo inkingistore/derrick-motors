@@ -268,6 +268,7 @@
                     '<div>' +
                         '<h4>Imodoka</h4>' +
                         '<ul>' +
+                            '<li><a href="/electric-cars-rwanda">Imodoka z\'amashanyarazi</a></li>' +
                             '<li><a href="/#inventory">Imodoka zihari</a></li>' +
                             '<li><a href="/charging">EV Charging</a></li>' +
                             '<li><a href="/contact">Test Drive</a></li>' +

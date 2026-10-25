@@ -11,9 +11,10 @@
 // rejects the whole install if any URL 404s, which is what previously left the
 // site serving a stale, long-lived cache.
 
-const CACHE_NAME = 'derrick-motors-v6';
+const CACHE_NAME = 'derrick-motors-v7';
 const PRECACHE = [
   '/',
+  '/electric-cars-rwanda',
   '/charging',
   '/contact',
   '/financing',

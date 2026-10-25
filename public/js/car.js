@@ -98,7 +98,7 @@
 
         document.getElementById('pdCrumbs').innerHTML =
             '<a href="/">Ahabanza</a><i class="fas fa-chevron-right"></i>' +
-            '<a href="/#inventory">Imodoka</a><i class="fas fa-chevron-right"></i>' +
+            '<a href="/electric-cars-rwanda">Imodoka z\'amashanyarazi</a><i class="fas fa-chevron-right"></i>' +
             '<span>' + DM.escapeHtml(c.name || '') + '</span>';
 
         document.getElementById('pdCat').textContent = DM.catLabel(c.category);

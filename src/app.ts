@@ -36,6 +36,7 @@ const LEGACY_PAGE_REDIRECTS: Record<string, string> = {
   '/financing.html': '/financing',
   '/contact.html': '/contact',
   '/amabwiriza.html': '/amabwiriza',
+  '/ev-hub.html': '/electric-cars-rwanda',
 };
 
 export function createApp(): Express {

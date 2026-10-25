@@ -954,6 +954,8 @@ section[id] { scroll-margin-top: 84px; }
 .inv-sort select:hover { border-color: var(--accent); }
 
 .inv-count { font-size: 13px; color: var(--muted); letter-spacing: .04em; margin-bottom: 18px; }
+.inv-hub-note { font-size: 13px; margin: -6px 0 18px; }
+.inv-hub-note a { color: var(--accent); }
 .inv-more { display: flex; justify-content: center; margin-top: 34px; }
 
 /* ---- Card extras ---- */

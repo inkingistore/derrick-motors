@@ -1,6 +1,7 @@
 import type { DiscoverySourceAdapter, SearchCapability } from '../types';
 import { PAGE_SOURCES } from './page-sources';
 import { partnerFeedAdapter } from './partner-feed';
+import { manualScrapeAdapter } from './manual-scrape';
 
 /**
  * Source registry.
@@ -15,6 +16,7 @@ import { partnerFeedAdapter } from './partner-feed';
 export const DISCOVERY_PROVIDERS: DiscoverySourceAdapter[] = [
   ...PAGE_SOURCES,
   partnerFeedAdapter,
+  manualScrapeAdapter,
 ];
 
 export function getProvider(key: string): DiscoverySourceAdapter | null {

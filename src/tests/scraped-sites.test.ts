@@ -86,24 +86,28 @@ describe('remembering the website cars came from', () => {
     expect(hosts).toEqual(['dealer.example.rw', 'carsm.com']);
   });
 
-  it('remembers nothing when a URL is unusable, without failing the import', async () => {
+  it('rejects items with unusable URLs and does not create drafts', async () => {
     const agent = await login();
 
     const res = await agent.post('/api/scrape/import').send({ items: [carFrom('not-a-url')] }).expect(201);
-    expect(res.body.imported).toBe(1);
+    // Discovery import rejects the invalid URL, so no drafts are created
+    expect(res.body.drafts).toBe(0);
+    expect(res.body.summary.invalid).toBe(1);
 
     const sites = (await agent.get('/api/scrape/sites').expect(200)).body.sites;
     expect(sites).toHaveLength(0);
   });
 
-  it('remembers nothing when no car could be imported', async () => {
+  it('rejects items with missing name and does not create drafts', async () => {
     const agent = await login();
 
     const res = await agent
       .post('/api/scrape/import')
       .send({ items: [{ name: '', price: 1, url: 'https://carsm.com/1' }] })
       .expect(201);
-    expect(res.body.imported).toBe(0);
+    // Discovery import rejects the item with no name
+    expect(res.body.drafts).toBe(0);
+    expect(res.body.summary.invalid).toBe(1);
 
     const sites = (await agent.get('/api/scrape/sites').expect(200)).body.sites;
     expect(sites).toHaveLength(0);

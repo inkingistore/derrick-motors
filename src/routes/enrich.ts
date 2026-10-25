@@ -8,6 +8,7 @@ import { config } from '../config';
 export const enrichRouter = Router();
 
 // AI-enrich one or more cars (fill description, notes, keywords, category, fuel, transmission).
+// AI output is stored as suggestions for admin review — it never overwrites verified fields.
 enrichRouter.post('/', requireAdmin, async (req, res) => {
   const { cars } = req.body || {};
   const ids = Array.isArray(cars) && cars.length
@@ -24,18 +25,53 @@ enrichRouter.post('/', requireAdmin, async (req, res) => {
       results.map(async (r) => {
         if (r.error || !r.enriched) return { id: r.car.id, ok: false, error: r.error || 'No output' };
         const current = await db.cars.get(r.car.id);
-        if (current) {
-          const e = r.enriched;
-          if (e.description) current.notes = String(e.description);
-          if (e.notes && !current.notesExtra) current.notesExtra = String(e.notes);
-          if (e.keywords) current.keywords = String(e.keywords);
-          if (e.categoryGuess) current.category = String(e.categoryGuess);
-          if (e.fuelGuess) current.fuel = String(e.fuelGuess);
-          if (e.transmissionGuess) current.transmission = String(e.transmissionGuess);
+        if (!current) return { id: r.car.id, ok: false, error: 'Car not found' };
+
+        // Skip enrichment for published/approved cars to protect verified data
+        if (current.status === 'sold' || current.status === 'reserved') {
+          return { id: r.car.id, ok: false, error: 'Car is sold or reserved; enrichment skipped' };
+        }
+
+        const e = r.enriched;
+        const suggestions: typeof current.ai_suggestions = {
+          suggestedAt: new Date().toISOString(),
+        };
+        let hasSuggestions = false;
+
+        // Only add suggestions for fields that have AI output
+        // These are stored separately and do NOT overwrite the verified fields
+        if (e.description) {
+          suggestions.description = String(e.description);
+          hasSuggestions = true;
+        }
+        if (e.notes) {
+          suggestions.notes = String(e.notes);
+          hasSuggestions = true;
+        }
+        if (e.keywords) {
+          suggestions.keywords = String(e.keywords);
+          hasSuggestions = true;
+        }
+        if (e.categoryGuess) {
+          suggestions.categoryGuess = String(e.categoryGuess);
+          hasSuggestions = true;
+        }
+        if (e.fuelGuess) {
+          suggestions.fuelGuess = String(e.fuelGuess);
+          hasSuggestions = true;
+        }
+        if (e.transmissionGuess) {
+          suggestions.transmissionGuess = String(e.transmissionGuess);
+          hasSuggestions = true;
+        }
+
+        if (hasSuggestions) {
+          current.ai_suggestions = suggestions;
           await db.cars.update(r.car.id, current);
           updated++;
         }
-        return { id: r.car.id, ok: true };
+
+        return { id: r.car.id, ok: true, suggestions: hasSuggestions };
       })
     );
     invalidateCarCache();

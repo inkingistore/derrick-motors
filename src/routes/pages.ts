@@ -4,7 +4,17 @@ import path from 'path';
 import { PUBLIC_DIR } from '../lib/paths';
 import { db, dbReady } from '../db';
 import { withdrawnCarIds } from '../services/crm-publish';
-import { carMeta, isElectric, notFoundMeta, renderCarPage } from '../services/seo';
+import {
+  carMeta,
+  EV_HUB_PATH,
+  evHubMeta,
+  isElectric,
+  isIndexable,
+  notFoundMeta,
+  renderCarPage,
+  renderEvHubPage,
+} from '../services/seo';
+import type { Car } from '../types';
 
 /**
  * Clean URLs for the public site's dedicated pages.
@@ -43,6 +53,62 @@ function carShellHtml(): string {
   return carShell;
 }
 
+let evHubShell: string | null = null;
+
+/** The static electric-car hub shell; the inventory itself is injected below. */
+function evHubShellHtml(): string {
+  if (evHubShell === null) {
+    evHubShell = fs.readFileSync(path.join(PUBLIC_DIR, 'ev-hub.html'), 'utf8');
+  }
+  return evHubShell;
+}
+
+/** Up to three other public cars, preferring the same category and brand. */
+async function relatedCars(car: Car, withdrawn: Set<number>): Promise<Car[]> {
+  const all = await db.cars.all();
+  const score = (candidate: Car): number =>
+    (candidate.category && candidate.category === car.category ? 2 : 0) +
+    (candidate.brand && candidate.brand === car.brand ? 1 : 0);
+
+  return all
+    .filter((candidate) => candidate.id !== car.id && isIndexable(candidate) && !withdrawn.has(candidate.id))
+    .sort(
+      (a, b) =>
+        score(b) - score(a) ||
+        Number(b.year ?? 0) - Number(a.year ?? 0) ||
+        a.id - b.id
+    )
+    .slice(0, 3);
+}
+
+/**
+ * `/electric-cars-rwanda`
+ *
+ * The crawlable inventory landing page. The intro, buying steps and FAQ are in
+ * the shell; this fills the current listings and their ItemList/FAQ structured
+ * data. Only indexable cars are shown, so a sold or withdrawn listing never
+ * reappears here after it leaves the catalog.
+ */
+async function evHubPage(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  try {
+    await dbReady;
+    const withdrawn = await withdrawnCarIds();
+    const cars = (await db.cars.all())
+      .filter((car) => isIndexable(car) && !withdrawn.has(car.id))
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.featured)) - Number(Boolean(a.featured)) ||
+          Number(b.year ?? 0) - Number(a.year ?? 0) ||
+          a.id - b.id
+      );
+
+    res.type('html').send(renderEvHubPage(evHubShellHtml(), evHubMeta(cars), cars));
+  } catch (err) {
+    next(err);
+  }
+}
+
 /**
  * `/car/:id`
  *
@@ -64,8 +130,15 @@ async function carPage(req: Request, res: Response, next: NextFunction): Promise
       return;
     }
 
-    const withdrawn = (await withdrawnCarIds()).has(car.id);
-    res.status(200).type('html').send(renderCarPage(carShellHtml(), carMeta(car, { withdrawn })));
+    const withdrawnIds = await withdrawnCarIds();
+    const withdrawn = withdrawnIds.has(car.id);
+    const related = withdrawn ? [] : await relatedCars(car, withdrawnIds);
+    res.status(200).type('html').send(
+      renderCarPage(carShellHtml(), carMeta(car, { withdrawn }), {
+        car,
+        related,
+      })
+    );
   } catch (err) {
     next(err);
   }
@@ -79,6 +152,8 @@ async function carPage(req: Request, res: Response, next: NextFunction): Promise
  * inventory). Both requests are permanent, so a legacy link still lands on the
  * same vehicle.
  */
+pagesRouter.get(EV_HUB_PATH, evHubPage);
+
 pagesRouter.get('/car', (req, res) => {
   const id = String((req.query as Record<string, unknown>).id ?? '').trim();
   res.redirect(301, /^[1-9]\d*$/.test(id) ? `/car/${id}` : '/#inventory');

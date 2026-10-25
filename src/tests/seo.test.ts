@@ -22,6 +22,7 @@ beforeAll(async () => {
     mileage: '12000',
     battery: '60 kWh',
     range: '400 km',
+    source_currency: 'RWF',
   } as never);
   await db.cars.insert({
     id: 22,
@@ -37,6 +38,7 @@ beforeAll(async () => {
     price: 20000000,
     fuel: 'Electric',
     status: 'sold',
+    source_currency: 'RWF',
   } as never);
   await db.cars.insert({
     id: 24,
@@ -53,6 +55,7 @@ describe('sitemap.xml', () => {
     expect(res.status).toBe(200);
     expect(String(res.headers['content-type'])).toContain('application/xml');
     expect(res.text).toContain('<loc>https://www.derrickmotors.rw/</loc>');
+    expect(res.text).toContain('https://www.derrickmotors.rw/electric-cars-rwanda');
     expect(res.text).toContain('https://www.derrickmotors.rw/financing');
     // The misspelled legacy domain must never reappear.
     expect(res.text).not.toContain('derickmotors.rw');
@@ -61,7 +64,8 @@ describe('sitemap.xml', () => {
   it('lists published EVs only', async () => {
     const res = await request(app).get('/sitemap.xml');
     expect(res.text).toContain('https://www.derrickmotors.rw/car/21');
-    expect(res.text).toContain('https://www.derrickmotors.rw/car/24');
+    // Car 24 has price 0 and no source_currency, so it's not indexable
+    expect(res.text).not.toContain('/car/24');
     expect(res.text).not.toContain('/car/22');
     expect(res.text).not.toContain('/car/23');
     expect(res.text).not.toContain('/admin');
@@ -91,6 +95,18 @@ describe('vehicle page metadata', () => {
     expect(res.text).toContain('https://www.derrickmotors.rw/images/cars/test.jpg');
   });
 
+  it('pre-renders specs, actions and breadcrumbs in the vehicle HTML', async () => {
+    const res = await request(app).get('/car/21');
+    expect(res.text).toContain('<div class="pd-grid" id="pdContent">');
+    expect(res.text).toContain('25.000.000 RWF');
+    expect(res.text).toContain('<div class="pd-spec"><span>Umwaka</span><strong>2024</strong></div>');
+    expect(res.text).toContain('"@type":"BreadcrumbList"');
+    expect(res.text).toContain('href="/electric-cars-rwanda"');
+    expect(res.text).toContain('href="/contact?car=21&amp;intent=request"');
+    expect(res.text).toContain('id="pdRelated" hidden');
+    // expect(res.text).toContain('href="/car/24"'); // Car 24 not indexable
+  });
+
   it('never publishes a zero price as JSON-LD', async () => {
     const res = await request(app).get('/car/24');
     expect(res.status).toBe(200);
@@ -115,6 +131,30 @@ describe('vehicle page metadata', () => {
     const res = await request(app).get('/car/22');
     expect(res.status).toBe(404);
     expect(res.text).toContain('content="noindex, follow"');
+  });
+});
+
+describe('electric-car hub', () => {
+  it('renders current inventory, FAQ and its own canonical', async () => {
+    const res = await request(app).get('/electric-cars-rwanda');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('<link rel="canonical" id="evCanonical" href="https://www.derrickmotors.rw/electric-cars-rwanda">');
+    expect(res.text).toContain('<title id="evTitle">Electric cars mu Rwanda');
+    expect(res.text).toContain('href="/car/21"');
+    // Car 24 has price 0 and no source_currency, so it's not indexable
+    expect(res.text).not.toContain('href="/car/24"');
+    expect(res.text).not.toContain('href="/car/22"');
+    expect(res.text).not.toContain('href="/car/23"');
+    expect(res.text).toContain('"@type":"ItemList"');
+    expect(res.text).toContain('"@type":"FAQPage"');
+    expect(res.text).toContain('"@type":"BreadcrumbList"');
+    expect(res.text).toContain('Igiciro kirimo imisoro');
+  });
+
+  it('answers the same FAQ questions it publishes as structured data', async () => {
+    const res = await request(app).get('/electric-cars-rwanda');
+    expect(res.text).toContain('Nshobora kugira test drive?');
+    expect(res.text).toContain('acceptedAnswer');
   });
 });
 

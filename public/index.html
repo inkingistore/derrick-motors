@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="rw">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -24,22 +24,43 @@
     <script type="application/ld+json">
     {
         "@context": "https://schema.org",
-        "@type": "AutoDealer",
-        "name": "DERRICK Motors",
-        "url": "https://www.derrickmotors.rw/",
-        "logo": "https://www.derrickmotors.rw/images/logo-mark.png",
-        "image": "https://www.derrickmotors.rw/images/og-image.png",
-        "telephone": "+250796882681",
-        "address": {
-            "@type": "PostalAddress",
-            "addressLocality": "Kigali",
-            "addressRegion": "Kicukiro",
-            "addressCountry": "RW"
-        },
-        "openingHours": "Mo-Sa 08:00-18:00",
-        "priceRange": "RWF",
-        "areaServed": "Rwanda",
-        "description": "Electric vehicles in Rwanda, with clear vehicle information, charging guidance, and available payment options."
+        "@graph": [
+            {
+                "@type": "WebSite",
+                "@id": "https://www.derrickmotors.rw/#website",
+                "url": "https://www.derrickmotors.rw/",
+                "name": "DERRICK Motors",
+                "inLanguage": "rw",
+                "publisher": { "@id": "https://www.derrickmotors.rw/#dealer" }
+            },
+            {
+                "@type": "AutoDealer",
+                "@id": "https://www.derrickmotors.rw/#dealer",
+                "name": "DERRICK Motors",
+                "url": "https://www.derrickmotors.rw/",
+                "logo": "https://www.derrickmotors.rw/images/logo-mark.png",
+                "image": "https://www.derrickmotors.rw/images/og-image.png",
+                "telephone": "+250796882681",
+                "email": "info@derrickmotors.rw",
+                "address": {
+                    "@type": "PostalAddress",
+                    "addressLocality": "Kigali",
+                    "addressRegion": "Kicukiro",
+                    "addressCountry": "RW"
+                },
+                "openingHours": "Mo-Sa 08:00-18:00",
+                "areaServed": "Rwanda",
+                "sameAs": ["https://www.tiktok.com/@derrick_motors"],
+                "contactPoint": {
+                    "@type": "ContactPoint",
+                    "telephone": "+250796882681",
+                    "contactType": "sales",
+                    "areaServed": "RW",
+                    "availableLanguage": ["rw", "en"]
+                },
+                "description": "Electric vehicles in Rwanda, with clear vehicle information, charging guidance, and available payment options."
+            }
+        ]
     }
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -146,6 +167,7 @@
             </div>
 
             <div class="inv-count" id="invCount" aria-live="polite"></div>
+            <p class="inv-hub-note"><a href="/electric-cars-rwanda">Reba ibisobanuro byose ku modoka z'amashanyarazi <i class="fas fa-arrow-right" aria-hidden="true"></i></a></p>
             <div class="cars-grid" id="carsGrid"></div>
             <div class="empty-state" id="emptyState" style="display:none">
                 <i class="fas fa-car" aria-hidden="true"></i>

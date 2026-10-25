@@ -46,6 +46,11 @@
             "permanent": true
         },
         {
+            "source": "/ev-hub.html",
+            "destination": "/electric-cars-rwanda",
+            "permanent": true
+        },
+        {
             "source": "/car.html",
             "destination": "/car",
             "permanent": true

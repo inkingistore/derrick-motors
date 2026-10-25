@@ -28,6 +28,7 @@ describe('dedicated public pages (clean URLs)', () => {
     ['/financing', 'CHOOSE HOW'],
     ['/contact', 'contactForm'],
     ['/amabwiriza', 'privacy'],
+    ['/electric-cars-rwanda', 'evInventory'],
     ['/car/13', 'pdMainImg'],
   ];
 
