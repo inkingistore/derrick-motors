@@ -24,7 +24,10 @@ export const db = {
   charging,
 };
 
-const ROOT = path.resolve(__dirname, '../..');
+// The repository root. `src/db.ts` compiles to `dist/db.js`, so one level up is
+// the checkout in both cases (and never the folder above the checkout, which is
+// where the original `../..` pointed).
+const ROOT = path.resolve(__dirname, '..');
 
 /**
  * One-time import of the original JSON files (cars/leads/settings) into the

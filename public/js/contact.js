@@ -38,7 +38,7 @@
             cars.forEach(function (c) {
                 var o = document.createElement('option');
                 o.value = String(c.id);
-                o.textContent = (c.name || 'Vehicle') + ' · ' + DM.fmtPrice(c.price) + ' RWF';
+                o.textContent = (c.name || 'Vehicle') + ' · ' + (DM.hasPrice(c.price) ? DM.fmtPrice(c.price) + ' RWF' : 'Saba igiciro');
                 carInterest.appendChild(o);
             });
             if (carParam) {

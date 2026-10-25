@@ -57,6 +57,12 @@
         return String(Number(n) || 0).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     }
 
+    // A listing without a positive price is shown as "price on request"; it is
+    // never displayed as "0 RWF", which would be a false price claim.
+    function hasPrice(n) {
+        return Number(n) > 0;
+    }
+
     var CAT_LABELS = {
         city: 'Umujyi',
         sedan: 'Sedan',
@@ -333,6 +339,7 @@
         waLink: waLink,
         escapeHtml: escapeHtml,
         fmtPrice: fmtPrice,
+        hasPrice: hasPrice,
         catLabel: catLabel,
         isEligibleEV: isEligibleEV,
         primaryImage: primaryImage,

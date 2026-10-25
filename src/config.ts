@@ -1,8 +1,20 @@
 import 'dotenv/config';
 
+/**
+ * The canonical public origin.
+ *
+ * Every sitemap entry, canonical tag and `og:url` uses this host. The apex
+ * (`derrickmotors.rw`) 308-redirects to `www.derrickmotors.rw`, so pointing at
+ * the apex would make every indexed URL a redirect. Override with `SITE_URL`
+ * for a preview deployment if needed; trailing slashes are stripped so joining
+ * a path is always `SITE_URL + path`.
+ */
+const SITE_URL = (process.env.SITE_URL || 'https://www.derrickmotors.rw').trim().replace(/\/+$/, '');
+
 export const config = {
   port: Number(process.env.PORT || 3000),
   nodeEnv: process.env.NODE_ENV || 'development',
+  siteUrl: SITE_URL,
   adminPassword: (process.env.ADMIN_PASSWORD || '').trim(),
   sessionSecret: process.env.SESSION_SECRET || 'derick-motors-dev-secret',
   aiProvider: (process.env.AI_PROVIDER || 'gemini').toLowerCase(),
@@ -52,7 +64,7 @@ export const config = {
     maxRecordsPerRun: Number(process.env.CHARGING_MAX_RECORDS || 2000),
     userAgent:
       process.env.CHARGING_USER_AGENT ||
-      'DerrickMotors-ChargingSync/1.0 (+https://derickmotors.rw)',
+      'DerrickMotors-ChargingSync/1.0 (+https://www.derrickmotors.rw)',
 
     ocpi: {
       baseUrl: (process.env.CHARGING_OCPI_BASE_URL || '').trim(),
@@ -128,7 +140,7 @@ export const config = {
     minRequestIntervalMs: Number(process.env.DISCOVERY_MIN_REQUEST_INTERVAL_MS || 2000),
     userAgent:
       process.env.DISCOVERY_USER_AGENT ||
-      'DerrickMotors-DiscoveryBot/1.0 (+https://derickmotors.rw; catalog-research)',
+      'DerrickMotors-DiscoveryBot/1.0 (+https://www.derrickmotors.rw; catalog-research)',
 
     /**
      * Which powertrain classes the primary catalog accepts.

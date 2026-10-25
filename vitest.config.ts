@@ -24,6 +24,10 @@ export default defineConfig({
       SUPABASE_DB_URL: '',
       SUPABASE_URL: '',
       SUPABASE_SERVICE_ROLE_KEY: '',
+      // Same guard for paid AI providers: a test must never spend a real key
+      // from .env or reach the network. The chat route reports "unavailable".
+      GEMINI_API_KEY: '',
+      OPENAI_API_KEY: '',
     },
     fileParallelism: false,
     include: ['src/tests/**/*.test.ts'],

@@ -19,6 +19,13 @@ import { CUSTOMER_ADDITIONS, CUSTOMER_DDL } from './customer-ddl';
  * create the customer tables — that is the same gated, unauthorised step the CRM
  * schema holds back (`crm-schema.ts`). This module is imported explicitly by the
  * isolated tests today; wiring it into startup is a separate, authorised change.
+ *
+ * **Dependency: the shared activity log.** A Customer change is appended to the
+ * one `activity_events` table, which `CRM_DDL` owns — the Customer foundation
+ * deliberately does not open a second log. So activating the Customer schema goes
+ * together with the CRM schema; enabling it alone would leave `customers.create()`
+ * writing to a table that does not exist. This is a documented coupling, not an
+ * accident, and no DDL is duplicated here to hide it.
  */
 let registered = false;
 export function ensureCustomerSchema(): void {

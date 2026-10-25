@@ -52,12 +52,49 @@
         return '/contact?' + params.toString();
     }
 
+    // The canonical host is whatever the server injected into the page (from
+    // SITE_URL), so a preview deployment does not advertise the live www host.
+    var SITE_ORIGIN = (function () {
+        var link = document.getElementById('pdCanonical');
+        try {
+            return new URL(link.href, window.location.href).origin;
+        } catch (e) {
+            return 'https://www.derrickmotors.rw';
+        }
+    })();
+
+    function absImage(src) {
+        var s = String(src || '');
+        if (!s || /^data:/i.test(s)) return SITE_ORIGIN + '/images/og-image.png';
+        if (/^https?:\/\//i.test(s)) return s;
+        if (s.indexOf('//') === 0) return 'https:' + s;
+        return SITE_ORIGIN + (s.charAt(0) === '/' ? s : '/' + s);
+    }
+
+    function setMeta(attr, name, value) {
+        var el = document.querySelector('meta[' + attr + '="' + name + '"]');
+        if (el) el.setAttribute('content', value);
+    }
+
     function renderCar(c) {
-        document.title = (c.name || 'Imodoka') + ' — DERRICK Motors';
-        var meta = document.querySelector('meta[name="description"]');
-        if (meta) meta.setAttribute('content', (c.name || 'Imodoka') + ' ku ' + DM.fmtPrice(c.price) + ' RWF — DERRICK Motors, Kigali.');
+        var priceLabel = DM.hasPrice(c.price) ? DM.fmtPrice(c.price) + ' RWF' : 'Saba igiciro';
+        var title = (c.name || 'Imodoka') + ' — DERRICK Motors';
+        var description = (c.name || 'Imodoka') + ' — ' + priceLabel + '. Electric ' +
+            DM.catLabel(c.category) + " i Kigali: reba amafoto, ibipimo n'uburyo bwo kuyigura. DERRICK Motors.";
+        var canonical = SITE_ORIGIN + '/car/' + encodeURIComponent(c.id);
+        var image = absImage(DM.primaryImage(c));
+
+        document.title = title;
+        setMeta('name', 'description', description);
+        setMeta('name', 'twitter:title', title);
+        setMeta('name', 'twitter:description', description);
+        setMeta('name', 'twitter:image', image);
+        setMeta('property', 'og:title', title);
+        setMeta('property', 'og:description', description);
+        setMeta('property', 'og:url', canonical);
+        setMeta('property', 'og:image', image);
         var canon = document.getElementById('pdCanonical');
-        if (canon) canon.setAttribute('href', 'https://derickmotors.rw/car/' + c.id);
+        if (canon) canon.setAttribute('href', canonical);
 
         document.getElementById('pdCrumbs').innerHTML =
             '<a href="/">Ahabanza</a><i class="fas fa-chevron-right"></i>' +
@@ -66,7 +103,9 @@
 
         document.getElementById('pdCat').textContent = DM.catLabel(c.category);
         document.getElementById('pdName').textContent = c.name || '';
-        document.getElementById('pdPrice').innerHTML = DM.fmtPrice(c.price) + ' RWF <small>· ' + DM.escapeHtml(DM.catLabel(c.category)) + '</small>';
+        document.getElementById('pdPrice').innerHTML = DM.escapeHtml(priceLabel) + ' <small>· ' + DM.escapeHtml(DM.catLabel(c.category)) + '</small>';
+        var trust = document.querySelector('.pd-trust');
+        if (trust) trust.style.display = DM.hasPrice(c.price) ? '' : 'none';
 
         document.getElementById('pdSpecs').innerHTML = Object.keys(SPEC_LABELS)
             .filter(function (k) { return c[k] !== undefined && c[k] !== null && c[k] !== ''; })
@@ -111,7 +150,7 @@
         // Actions
         document.getElementById('pdRequest').setAttribute('href', requestUrl(c, 'request'));
         document.getElementById('pdTestDrive').setAttribute('href', requestUrl(c, 'testdrive'));
-        document.getElementById('pdWhatsApp').setAttribute('href', DM.waLink('Muraho DERRICK Motors! Nifuza ' + (c.name || 'iyi modoka') + ' ku ' + DM.fmtPrice(c.price) + ' RWF.'));
+        document.getElementById('pdWhatsApp').setAttribute('href', DM.waLink('Muraho DERRICK Motors! Nifuza ' + (c.name || 'iyi modoka') + ' (' + priceLabel + ').'));
 
         if (c.status === 'reserved') {
             var req = document.getElementById('pdRequest');

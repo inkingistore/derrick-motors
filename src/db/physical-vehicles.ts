@@ -13,6 +13,9 @@ import {
   type PhysicalVehicle,
 } from '../services/crm-types';
 
+/** Engine-portable "now" (`datetime('now')` on SQLite, `now()` on Postgres). */
+const NOW = sql.nowExpr;
+
 /**
  * Individual physical vehicles — one row per real car (C26, C27).
  *
@@ -249,7 +252,7 @@ export const physicalVehicles = {
     const { sql: setSql, values } = buildSet(snake, columns);
     if (!setSql) return current;
 
-    await sql.run(`UPDATE physical_vehicles SET ${setSql}, updated_at = datetime('now') WHERE id = ?`, [...values, id]);
+    await sql.run(`UPDATE physical_vehicles SET ${setSql}, updated_at = ${NOW} WHERE id = ?`, [...values, id]);
     await activity.log({
       subjectType: 'physical_vehicle',
       subjectId: id,
@@ -359,7 +362,7 @@ export const physicalVehicles = {
 
     await sql.run(
       `UPDATE physical_vehicles
-          SET duplicate_of_id = ?, duplicate_score = ?, updated_at = datetime('now')
+          SET duplicate_of_id = ?, duplicate_score = ?, updated_at = ${NOW}
         WHERE id = ?`,
       [duplicateOfId, score, id]
     );
@@ -385,9 +388,9 @@ export const physicalVehicles = {
 
     await sql.run(
       `UPDATE physical_vehicles
-          SET duplicate_decision = ?, duplicate_decided_by = ?, duplicate_decided_at = datetime('now'),
+          SET duplicate_decision = ?, duplicate_decided_by = ?, duplicate_decided_at = ${NOW},
               duplicate_of_id = CASE WHEN ? = 'distinct' THEN NULL ELSE duplicate_of_id END,
-              updated_at = datetime('now')
+              updated_at = ${NOW}
         WHERE id = ?`,
       [decision, actor, decision, id]
     );
@@ -411,7 +414,7 @@ export const physicalVehicles = {
     if (isArchived(current.archivedAt)) return current;
 
     await sql.run(
-      "UPDATE physical_vehicles SET archived_at = datetime('now'), updated_at = datetime('now') WHERE id = ?",
+      `UPDATE physical_vehicles SET archived_at = ${NOW}, updated_at = ${NOW} WHERE id = ?`,
       [id]
     );
     await activity.log({

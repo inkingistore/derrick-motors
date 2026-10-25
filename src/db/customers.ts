@@ -5,13 +5,21 @@ import { buildSet, isArchived, toNumber, toRequiredNumber, toRequiredText, toEnu
 import { newPublicId, normalizeName } from '../services/crm-identity';
 import { ValidationError } from '../services/crm-validation';
 import {
-  CUSTOMER_SETTABLE_STATUSES,
   CUSTOMER_STATUSES,
   type Customer,
   type CustomerLeadLink,
   type CustomerSettableStatus,
   type CustomerStatus,
 } from '../services/customer-types';
+
+/**
+ * SQL expression for "now" — `datetime('now')` on SQLite,
+ * `to_char(now(), …)` on Postgres. Interpolated rather than written as
+ * `datetime('now')` so the repository is engine-portable: the DDL translator in
+ * `driver.ts` only rewrites DDL, never DML (the portable pattern `charging.ts`
+ * and `discovery.ts` already use).
+ */
+const NOW = sql.nowExpr;
 
 /**
  * Customers — the canonical customer profile (owner decision: Option A).
@@ -183,24 +191,52 @@ export const customers = {
   },
 
   /**
-   * Customers whose name normalises to the same value as `name`.
+   * Near-duplicate customers for a create/edit form.
    *
-   * **Suggests only, never blocks and never merges.** The create form shows
-   * these beside the name field so a human can recognise someone they already
-   * have; the create itself proceeds regardless. Same shape as
-   * `dealers.candidates` and `vehicleModels.candidates` — the "prevent accidental
-   * duplicate records where appropriate" half of C24-C26.
+   * **Suggests only, never blocks and never merges.** Two matching criteria are
+   * used, both conservative:
+   *
+   *  - **Normalised name equality** — the same criterion `dealers.candidates`
+   *    and `vehicleModels.candidates` use. A shared name is common and proves
+   *    nothing on its own.
+   *  - **Exact phone equality**, when a phone is supplied. A phone number is the
+   *    most reliable identifier available without inventing a normalisation
+   *    policy, so an exact match is worth showing even when the name differs
+   *    ("Alice" vs "A. Uwase").
+   *
+   * Neither is a constraint: `create()` still proceeds, and nothing here merges
+   * people (C24-C26). The comparison for phone is exact string equality on the
+   * stored value — no digit-stripping or country-code folding, because that is a
+   * business rule this foundation does not decide.
    *
    * Archived customers are included: re-adding someone you archived is exactly
    * the near-duplicate this warning exists to surface.
    */
-  async candidates(name: string, options: { excludeId?: number | null; limit?: number } = {}): Promise<Customer[]> {
+  async candidates(
+    name: string,
+    options: { excludeId?: number | null; phone?: string | null; limit?: number } = {}
+  ): Promise<Customer[]> {
     const key = normalizeName(name);
-    if (!key) return [];
+    const phone = typeof options.phone === 'string' && options.phone.trim() ? options.phone.trim() : null;
+    if (!key && !phone) return [];
+
+    const where: string[] = [];
+    const params: string[] = [];
+    if (key) {
+      where.push('name_key = ?');
+      params.push(key);
+    }
+    if (phone) {
+      where.push('phone = ?');
+      params.push(phone);
+    }
 
     const rows = await sql.all<Row>(
-      'SELECT * FROM customers WHERE name_key = ? ORDER BY name ASC, id ASC LIMIT ?',
-      [key, capLimit(options.limit ?? 50)]
+      `SELECT * FROM customers
+        WHERE ${where.join(' OR ')}
+        ORDER BY name ASC, id ASC
+        LIMIT ?`,
+      [...params, capLimit(options.limit ?? 50)]
     );
 
     return rows.map(parse).filter((customer) => customer.id !== options.excludeId);
@@ -273,7 +309,7 @@ export const customers = {
       after[field] = snake[key];
     }
 
-    await sql.run(`UPDATE customers SET ${setSql}, updated_at = datetime('now') WHERE id = ?`, [...values, id]);
+    await sql.run(`UPDATE customers SET ${setSql}, updated_at = ${NOW} WHERE id = ?`, [...values, id]);
 
     await activity.log({
       subjectType: 'customer',
@@ -292,7 +328,7 @@ export const customers = {
     if (!current) return null;
     if (current.status === status) return current;
 
-    await sql.run("UPDATE customers SET status = ?, updated_at = datetime('now') WHERE id = ?", [status, id]);
+    await sql.run(`UPDATE customers SET status = ?, updated_at = ${NOW} WHERE id = ?`, [status, id]);
     await activity.log({
       subjectType: 'customer',
       subjectId: id,
@@ -317,7 +353,7 @@ export const customers = {
     if (isArchived(current.archivedAt)) return current;
 
     await sql.run(
-      `UPDATE customers SET status = 'archived', archived_at = datetime('now'), updated_at = datetime('now')
+      `UPDATE customers SET status = 'archived', archived_at = ${NOW}, updated_at = ${NOW}
         WHERE id = ?`,
       [id]
     );

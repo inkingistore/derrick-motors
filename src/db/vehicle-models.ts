@@ -15,6 +15,9 @@ import {
   type VehicleModel,
 } from '../services/crm-types';
 
+/** Engine-portable "now" (`datetime('now')` on SQLite, `now()` on Postgres). */
+const NOW = sql.nowExpr;
+
 /**
  * Canonical vehicle models (C2, C24-C26).
  *
@@ -353,7 +356,7 @@ export const vehicleModels = {
     const { sql: setSql, values } = buildSet(snake, columns);
     if (!setSql) return current;
 
-    await sql.run(`UPDATE vehicle_models SET ${setSql}, updated_at = datetime('now') WHERE id = ?`, [...values, id]);
+    await sql.run(`UPDATE vehicle_models SET ${setSql}, updated_at = ${NOW} WHERE id = ?`, [...values, id]);
     await activity.log({
       subjectType: 'vehicle_model',
       subjectId: id,
@@ -370,7 +373,7 @@ export const vehicleModels = {
     if (!current) return null;
     if (current.reviewStatus === status) return current;
 
-    await sql.run("UPDATE vehicle_models SET review_status = ?, updated_at = datetime('now') WHERE id = ?", [status, id]);
+    await sql.run(`UPDATE vehicle_models SET review_status = ?, updated_at = ${NOW} WHERE id = ?`, [status, id]);
     await activity.log({
       subjectType: 'vehicle_model',
       subjectId: id,
@@ -401,7 +404,7 @@ export const vehicleModels = {
     if (current.listingPriceRwf === priceRwf) return current;
 
     await sql.run(
-      "UPDATE vehicle_models SET listing_price_rwf = ?, updated_at = datetime('now') WHERE id = ?",
+      `UPDATE vehicle_models SET listing_price_rwf = ?, updated_at = ${NOW} WHERE id = ?`,
       [priceRwf, id]
     );
     await activity.log({
@@ -431,8 +434,8 @@ export const vehicleModels = {
 
     await sql.run(
       `UPDATE vehicle_models
-          SET publication_status = 'PUBLISHED', published_car_id = ?, approved_by = ?, approved_at = datetime('now'),
-              updated_at = datetime('now')
+          SET publication_status = 'PUBLISHED', published_car_id = ?, approved_by = ?, approved_at = ${NOW},
+              updated_at = ${NOW}
         WHERE id = ?`,
       [carId, actor, id]
     );
@@ -465,7 +468,7 @@ export const vehicleModels = {
     if (current.publicationStatus === status) return current;
 
     await sql.run(
-      "UPDATE vehicle_models SET publication_status = ?, updated_at = datetime('now') WHERE id = ?",
+      `UPDATE vehicle_models SET publication_status = ?, updated_at = ${NOW} WHERE id = ?`,
       [status, id]
     );
     await activity.log({
@@ -500,7 +503,7 @@ export const vehicleModels = {
 
     await sql.run(
       `UPDATE vehicle_models
-          SET duplicate_of_id = ?, duplicate_score = ?, updated_at = datetime('now')
+          SET duplicate_of_id = ?, duplicate_score = ?, updated_at = ${NOW}
         WHERE id = ?`,
       [duplicateOfId, score, id]
     );
@@ -532,9 +535,9 @@ export const vehicleModels = {
 
     await sql.run(
       `UPDATE vehicle_models
-          SET duplicate_decision = ?, duplicate_decided_by = ?, duplicate_decided_at = datetime('now'),
+          SET duplicate_decision = ?, duplicate_decided_by = ?, duplicate_decided_at = ${NOW},
               duplicate_of_id = CASE WHEN ? = 'distinct' THEN NULL ELSE duplicate_of_id END,
-              updated_at = datetime('now')
+              updated_at = ${NOW}
         WHERE id = ?`,
       [decision, actor, decision, id]
     );

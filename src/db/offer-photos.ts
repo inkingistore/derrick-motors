@@ -3,6 +3,9 @@ import { activity, DEFAULT_ACTOR } from './activity';
 import { isArchived, toBool, toNumber, toRequiredNumber, toRequiredText, toText } from './crm-rows';
 import type { OfferPhoto } from '../services/crm-types';
 
+/** Engine-portable "now" (`datetime('now')` on SQLite, `now()` on Postgres). */
+const NOW = sql.nowExpr;
+
 /**
  * Photos attached to a dealer's offer (C4, C6, C28, OD-4).
  *
@@ -201,7 +204,7 @@ export const offerPhotos = {
     if (isArchived(current.archivedAt)) return current;
 
     await sql.run(
-      "UPDATE offer_photos SET archived_at = datetime('now'), is_representative = 0 WHERE id = ?",
+      `UPDATE offer_photos SET archived_at = ${NOW}, is_representative = 0 WHERE id = ?`,
       [id]
     );
     await activity.log({

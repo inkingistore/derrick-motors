@@ -10,6 +10,9 @@ import {
   type OfferStatus,
 } from '../services/crm-types';
 
+/** Engine-portable "now" (`datetime('now')` on SQLite, `now()` on Postgres). */
+const NOW = sql.nowExpr;
+
 /**
  * A dealer's offer of a specific physical vehicle (C27-C29).
  *
@@ -189,8 +192,16 @@ export const dealerOffers = {
     }
     if (query.staleBeforeDays !== undefined) {
       // `verified_at IS NULL` counts as stale: never verified is never fresh.
-      where.push("(verified_at IS NULL OR verified_at < datetime('now', ?))");
-      params.push(`-${Math.max(0, Math.floor(query.staleBeforeDays))} days`);
+      // The cutoff is computed here rather than with SQLite's `datetime('now', ?)`
+      // interval modifier, which Postgres does not have. Both engines store the
+      // timestamp as `YYYY-MM-DD HH:MM:SS`, so a text comparison is portable.
+      const days = Math.max(0, Math.floor(query.staleBeforeDays));
+      const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 19)
+        .replace('T', ' ');
+      where.push('(verified_at IS NULL OR verified_at < ?)');
+      params.push(cutoff);
     }
 
     params.push(capLimit(query.limit));
@@ -248,7 +259,7 @@ export const dealerOffers = {
     const { sql: setSql, values } = buildSet(snake, columns);
     if (!setSql) return current;
 
-    await sql.run(`UPDATE dealer_offers SET ${setSql}, updated_at = datetime('now') WHERE id = ?`, [...values, id]);
+    await sql.run(`UPDATE dealer_offers SET ${setSql}, updated_at = ${NOW} WHERE id = ?`, [...values, id]);
     await activity.log({
       subjectType: 'dealer_offer',
       subjectId: id,
@@ -273,7 +284,7 @@ export const dealerOffers = {
     if (current.askingPrice === askingPrice) return current;
 
     await sql.run(
-      "UPDATE dealer_offers SET asking_price = ?, updated_at = datetime('now') WHERE id = ?",
+      `UPDATE dealer_offers SET asking_price = ?, updated_at = ${NOW} WHERE id = ?`,
       [askingPrice, id]
     );
     await activity.log({
@@ -297,7 +308,7 @@ export const dealerOffers = {
     if (current.availability === availability) return current;
 
     await sql.run(
-      "UPDATE dealer_offers SET availability = ?, updated_at = datetime('now') WHERE id = ?",
+      `UPDATE dealer_offers SET availability = ?, updated_at = ${NOW} WHERE id = ?`,
       [availability, id]
     );
     await activity.log({
@@ -318,7 +329,7 @@ export const dealerOffers = {
     if (!current) return null;
 
     await sql.run(
-      "UPDATE dealer_offers SET verified_at = datetime('now'), verified_by = ?, updated_at = datetime('now') WHERE id = ?",
+      `UPDATE dealer_offers SET verified_at = ${NOW}, verified_by = ?, updated_at = ${NOW} WHERE id = ?`,
       [actor, id]
     );
     await activity.log({
@@ -363,7 +374,7 @@ export const dealerOffers = {
 
     await sql.run(
       `UPDATE dealer_offers
-          SET status = 'withdrawn', availability = 'withdrawn', superseded_by_id = ?, updated_at = datetime('now')
+          SET status = 'withdrawn', availability = 'withdrawn', superseded_by_id = ?, updated_at = ${NOW}
         WHERE id = ?`,
       [options.supersededById ?? current.supersededById, id]
     );
@@ -390,7 +401,7 @@ export const dealerOffers = {
     if (current.status === 'archived') return current;
 
     await sql.run(
-      "UPDATE dealer_offers SET status = 'archived', archived_at = datetime('now'), updated_at = datetime('now') WHERE id = ?",
+      `UPDATE dealer_offers SET status = 'archived', archived_at = ${NOW}, updated_at = ${NOW} WHERE id = ?`,
       [id]
     );
     await activity.log({
@@ -412,7 +423,7 @@ export const dealerOffers = {
     if (!current) return null;
     if (current.status === status) return current;
 
-    await sql.run("UPDATE dealer_offers SET status = ?, updated_at = datetime('now') WHERE id = ?", [status, id]);
+    await sql.run(`UPDATE dealer_offers SET status = ?, updated_at = ${NOW} WHERE id = ?`, [status, id]);
     await activity.log({
       subjectType: 'dealer_offer',
       subjectId: id,

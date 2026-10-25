@@ -11,15 +11,13 @@
 // rejects the whole install if any URL 404s, which is what previously left the
 // site serving a stale, long-lived cache.
 
-const CACHE_NAME = 'derrick-motors-v5';
+const CACHE_NAME = 'derrick-motors-v6';
 const PRECACHE = [
   '/',
-  '/index.html',
-  '/car.html',
-  '/charging.html',
-  '/contact.html',
-  '/financing.html',
-  '/amabwiriza.html',
+  '/charging',
+  '/contact',
+  '/financing',
+  '/amabwiriza',
   '/css/style.css',
   '/css/viewer.css',
   '/js/site.js',
@@ -73,7 +71,7 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
           return response;
         })
-        .catch(() => caches.match(request).then((hit) => hit || caches.match('/index.html')))
+        .catch(() => caches.match(request).then((hit) => hit || caches.match('/')))
     );
     return;
   }

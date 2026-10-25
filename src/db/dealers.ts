@@ -4,6 +4,9 @@ import { buildSet, isArchived, toNumber, toRequiredNumber, toRequiredText, toEnu
 import { newPublicId, normalizeName } from '../services/crm-identity';
 import { DEALER_STATUSES, type Dealer, type DealerStatus } from '../services/crm-types';
 
+/** Engine-portable "now" (`datetime('now')` on SQLite, `now()` on Postgres). */
+const NOW = sql.nowExpr;
+
 /**
  * Dealers (C1, C4, C27).
  *
@@ -216,7 +219,7 @@ export const dealers = {
       after[field] = snake[key];
     }
 
-    await sql.run(`UPDATE dealers SET ${setSql}, updated_at = datetime('now') WHERE id = ?`, [...values, id]);
+    await sql.run(`UPDATE dealers SET ${setSql}, updated_at = ${NOW} WHERE id = ?`, [...values, id]);
 
     await activity.log({
       subjectType: 'dealer',
@@ -235,7 +238,7 @@ export const dealers = {
     if (!current) return null;
     if (current.status === status) return current;
 
-    await sql.run("UPDATE dealers SET status = ?, updated_at = datetime('now') WHERE id = ?", [status, id]);
+    await sql.run(`UPDATE dealers SET status = ?, updated_at = ${NOW} WHERE id = ?`, [status, id]);
     await activity.log({
       subjectType: 'dealer',
       subjectId: id,
@@ -260,7 +263,7 @@ export const dealers = {
     if (isArchived(current.archivedAt)) return current;
 
     await sql.run(
-      `UPDATE dealers SET status = 'inactive', archived_at = datetime('now'), updated_at = datetime('now')
+      `UPDATE dealers SET status = 'inactive', archived_at = ${NOW}, updated_at = ${NOW}
         WHERE id = ?`,
       [id]
     );

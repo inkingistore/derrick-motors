@@ -1,9 +1,12 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import * as whatsapp from '../services/whatsapp';
 import { agentReply } from '../services/agent';
 import type { AgentMessage } from '../services/ai-agent';
 
 export const whatsappRouter = Router();
+
+/** Log the unsigned-webhook warning once, not on every delivery. */
+let warnedUnsigned = false;
 
 const waHistory = new Map<string, AgentMessage[]>();
 const WA_HISTORY_MAX = 40;
@@ -27,6 +30,22 @@ whatsappRouter.get('/webhook', (req, res) => {
 
 // Incoming WhatsApp messages.
 whatsappRouter.post('/webhook', async (req, res) => {
+  // Authenticate the delivery before touching it. Meta signs the exact request
+  // body with the app secret; `app.ts` keeps those raw bytes on the request.
+  if (whatsapp.signatureConfigured()) {
+    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+    if (!whatsapp.verifySignature(rawBody, req.headers['x-hub-signature-256'])) {
+      return res.status(403).json({ error: 'Invalid signature' });
+    }
+  } else if (whatsapp.isConfigured() && !warnedUnsigned) {
+    warnedUnsigned = true;
+    console.warn(
+      '[WhatsApp] WA_APP_SECRET is not set: webhook signature verification is DISABLED. ' +
+        'Add the Meta app secret to reject forged deliveries.'
+    );
+  }
+
+  // Meta wants a fast 200; the reply is sent asynchronously afterwards.
   res.status(200).json({ ok: true });
   try {
     const results = await whatsapp.handleWebhook(req.body, waAgentReply);

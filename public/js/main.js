@@ -206,8 +206,8 @@
                 '<h3 class="car-name">' + DM.escapeHtml(c.name || '') + '</h3>' +
                 '<div class="car-specs">' + specsHtml(c) + '</div>' +
                 '<div class="car-price-meta">' +
-                    '<div class="car-price">' + DM.fmtPrice(c.price) + ' <small>RWF</small></div>' +
-                    '<div class="car-trust"><i class="fas fa-circle-check"></i> Igiciro kirimo imisoro</div>' +
+                    '<div class="car-price">' + (DM.hasPrice(c.price) ? DM.fmtPrice(c.price) + ' <small>RWF</small>' : 'Saba igiciro') + '</div>' +
+                    (DM.hasPrice(c.price) ? '<div class="car-trust"><i class="fas fa-circle-check"></i> Igiciro kirimo imisoro</div>' : '') +
                 '</div>' +
                 caution +
                 '<div class="car-card-cta"><span class="btn btn-view">Reba birambuye <i class="fas fa-arrow-right"></i></span></div>' +

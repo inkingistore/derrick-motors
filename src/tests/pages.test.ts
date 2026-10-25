@@ -1,12 +1,25 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../app';
+import { db } from '../db';
 import type { Express } from 'express';
 
 let app: Express;
 
 beforeAll(async () => {
   app = await createApp();
+  // The test database starts empty; the vehicle page needs one real listing.
+  await db.cars.insert({
+    id: 13,
+    name: 'BYD Atto 3',
+    category: 'suv',
+    price: 42000000,
+    year: 2024,
+    location: 'Kigali',
+    fuel: 'Electric',
+    battery: '60.5 kWh',
+    range: '420 km',
+  } as never);
 });
 
 describe('dedicated public pages (clean URLs)', () => {

@@ -256,11 +256,14 @@
       })
       .catch(function (e) {
         typing.remove();
-        if (e && e.code === "assistant_busy") {
-          // Every AI model is rate-limited: give the visitor the phone number
-          // instead of a dead chat box.
+        if (e && (e.code === "assistant_busy" || e.code === "assistant_unavailable")) {
+          // The assistant cannot answer (all models rate-limited, or no API key
+          // on this deploy): give the visitor the phone number instead of a
+          // dead chat box.
           addMsg(
-            "Our assistant is busy right now, so replies are paused. Message us on WhatsApp or call and a human will help straight away.",
+            e.code === "assistant_unavailable"
+              ? "Our assistant is not available right now. Message us on WhatsApp or call and a human will help straight away."
+              : "Our assistant is busy right now, so replies are paused. Message us on WhatsApp or call and a human will help straight away.",
             "bot"
           );
           addWaButton();

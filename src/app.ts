@@ -22,7 +22,21 @@ import { settingsRouter, categoriesRouter } from './routes/settings';
 import { healthRouter } from './routes/health';
 import { adminPageRouter } from './routes/admin-page';
 import { pagesRouter } from './routes/pages';
+import { seoRouter } from './routes/seo';
 import { dbReady } from './db';
+
+/**
+ * The old `.html` addresses are the same content as the clean URLs. A 301 tells
+ * search engines which URL is canonical instead of indexing both. `/car.html`
+ * without an id has no content of its own, so it goes to the inventory.
+ */
+const LEGACY_PAGE_REDIRECTS: Record<string, string> = {
+  '/index.html': '/',
+  '/charging.html': '/charging',
+  '/financing.html': '/financing',
+  '/contact.html': '/contact',
+  '/amabwiriza.html': '/amabwiriza',
+};
 
 export function createApp(): Express {
   ensureDirs();
@@ -76,8 +90,16 @@ export function createApp(): Express {
   // Request logging
   app.use(morgan('combined'));
 
-  // Parse JSON and URL-encoded bodies
-  app.use(express.json());
+  // Parse JSON and URL-encoded bodies. The raw bytes are kept for the WhatsApp
+  // webhook, whose `X-Hub-Signature-256` is an HMAC over exactly those bytes.
+  app.use(
+    express.json({
+      limit: '512kb',
+      verify: (req, _res, buf) => {
+        (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true }));
 
   // Admin sessions (stateless signed cookies — no server-side store).
@@ -115,6 +137,24 @@ export function createApp(): Express {
     '/images/hero',
     express.static(HERO_UPLOAD_DIR, { maxAge: '7d', fallthrough: true })
   );
+
+  // Canonicalise the legacy `.html` addresses (308/301 are permanent; GET/HEAD
+  // only, so an API-style POST to one of these paths is not silently rewritten).
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    if (req.path === '/car.html') {
+      const id = String((req.query as Record<string, unknown>).id ?? '').trim();
+      return res.redirect(301, /^[1-9]\d*$/.test(id) ? `/car/${id}` : '/#inventory');
+    }
+    const target = LEGACY_PAGE_REDIRECTS[req.path];
+    if (!target) return next();
+    res.redirect(301, target);
+  });
+
+  // Sitemap and robots.txt are generated (the sitemap includes live inventory
+  // and both must use the canonical www host). Mounted before the static dir so
+  // a leftover file can never shadow them.
+  app.use('/', seoRouter);
 
   // Serve static files
   app.use(

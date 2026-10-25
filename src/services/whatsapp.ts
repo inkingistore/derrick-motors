@@ -1,11 +1,17 @@
 // AI WhatsApp assistant — Meta WhatsApp Cloud API.
 // Reuses the same AI brain as the website chat widget, but over WhatsApp.
 
+import crypto from 'node:crypto';
+
 // eslint-disable-next-line prefer-const
 const WA_VERSION = (process.env.WA_API_VERSION || '').trim() || 'v21.0';
 const NUMBER_ID = (process.env.WA_PHONE_NUMBER_ID || '').trim();
 const ACCESS_TOKEN = (process.env.WA_ACCESS_TOKEN || '').trim();
 const VERIFY_TOKEN = (process.env.WA_VERIFY_TOKEN || '').trim();
+/** Meta app secret, used only to authenticate inbound webhook deliveries. */
+function appSecret(): string {
+  return (process.env.WA_APP_SECRET || '').trim();
+}
 
 export function isConfigured(): boolean {
   return Boolean(NUMBER_ID && ACCESS_TOKEN && VERIFY_TOKEN);
@@ -16,7 +22,31 @@ export function missingConfig(): string[] {
   if (!NUMBER_ID) missing.push('WA_PHONE_NUMBER_ID');
   if (!ACCESS_TOKEN) missing.push('WA_ACCESS_TOKEN');
   if (!VERIFY_TOKEN) missing.push('WA_VERIFY_TOKEN');
+  if (!appSecret()) missing.push('WA_APP_SECRET');
   return missing;
+}
+
+/** True when the webhook can authenticate Meta's `X-Hub-Signature-256` header. */
+export function signatureConfigured(): boolean {
+  return Boolean(appSecret());
+}
+
+/**
+ * Verifies Meta's HMAC-SHA256 webhook signature over the *raw* request bytes.
+ *
+ * Without this check anyone who learns the webhook URL could POST fabricated
+ * messages, each of which would start an AI reply and send a WhatsApp message.
+ * Returns false (never throws) for a missing/short/malformed header.
+ */
+export function verifySignature(rawBody: Buffer | undefined, header: unknown): boolean {
+  const secret = appSecret();
+  if (!secret || !rawBody || !rawBody.length) return false;
+  const provided = String(header || '').trim();
+  if (!provided.toLowerCase().startsWith('sha256=')) return false;
+  const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(provided.slice(7).toLowerCase(), 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 // Meta's webhook verification: GET /webhook?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...

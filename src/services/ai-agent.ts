@@ -18,6 +18,16 @@ export interface ToolDef {
 }
 export type RunTool = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 
+/**
+ * True when the selected provider has the credential it needs. Checked before
+ * a chat request so a missing key is reported as "assistant unavailable"
+ * instead of surfacing as a generic 500.
+ */
+export function isConfigured(provider = config.aiProvider): boolean {
+  if (provider === 'openai') return Boolean((process.env.OPENAI_API_KEY || '').trim());
+  return Boolean((process.env.GEMINI_API_KEY || '').trim());
+}
+
 function businessInfo(env: Record<string, string | undefined>) {
   return {
     name: env.BUSINESS_NAME || 'DERRICK Motors',
