@@ -3,10 +3,10 @@ import type {
   DiscoverySourceAdapter,
   SearchCapability,
   SourceSnapshot,
-} from '../types';
-import { configError, emptySnapshot, externalIdFrom, stringList } from './shared';
-import { assembleCandidate } from '../normalize';
-import type { ScrapedCar } from '../../../services/scraper';
+} from '../types.js';
+import { emptySnapshot, externalIdFrom } from './shared.js';
+import { assembleCandidate } from '../normalize.js';
+import type { ScrapedCar } from '../../../services/scraper.js';
 
 /**
  * Manual Scrape Import Adapter.
@@ -82,18 +82,22 @@ export const manualScrapeAdapter: DiscoverySourceAdapter = {
       if (candidates.length >= options.maxRecords) break;
 
       try {
-        const { fetchText } = await import('../../../lib/fetch-html');
-        const html = await fetchText(url);
+        const { fetchText } = await import('../../../lib/fetch-html.js');
+        const fetchResult = await fetchText(url);
+        const html = fetchResult.text ?? '';
+        if (!fetchResult.ok) {
+          throw new Error(fetchResult.error ?? 'Fetch failed');
+        }
         httpRequests += 1;
 
-        const { extractVehiclesFromPage } = await import('../structured');
+        const { extractVehiclesFromPage } = await import('../structured.js');
         const fields = extractVehiclesFromPage(html, url);
 
         for (const loose of fields) {
           if (candidates.length >= options.maxRecords) break;
 
           const resolvedUrl = loose.url ? new URL(loose.url, url).href : url;
-          const images = loose.images.map((u) => new URL(u, url).href).filter((u) => /^https?:/i.test(u));
+          const images = loose.images.map((u: string) => new URL(u, url).href).filter((u: string) => /^https?:/i.test(u));
 
           const { candidate } = assembleCandidate({
             sourceKey: 'manual-scrape',
@@ -116,7 +120,7 @@ export const manualScrapeAdapter: DiscoverySourceAdapter = {
             interiorColor: loose.interiorColor,
             seats: loose.seats,
             drivetrain: loose.drivetrain,
-            condition: loose.condition,
+            condition: null,
             charging: loose.charging,
             price: loose.price,
             priceText: loose.priceText,
@@ -202,14 +206,14 @@ export function scrapedCarToCandidate(scraped: ScrapedCar): ReturnType<typeof as
     interiorColor: null,
     seats: null,
     drivetrain: null,
-    condition: scraped.condition,
+    condition: null,
     charging: null,
     price: scraped.price,
     priceText: scraped.currency ? `${scraped.price} ${scraped.currency}` : String(scraped.price),
     powertrainText,
     availabilityText: null,
     vin: null,
-    images: images.map((u) => new URL(u, url).href).filter((u) => /^https?:/i.test(u)),
+    images: images.map((u: string) => new URL(u, url).href).filter((u: string) => /^https?:/i.test(u)),
   });
 
   return { candidate, language: 'en' };

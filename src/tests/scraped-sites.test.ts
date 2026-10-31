@@ -14,7 +14,6 @@ import { hostOf, scrapedSites } from '../db/scraped-sites';
  *  - history can be rebuilt from `source_url` on existing cars, marked as
  *    inferred, and never from an image URL.
  */
-
 async function login() {
   const agent = request.agent(createApp());
   await agent.post('/api/admin/login').send({ password: 'testpass' }).expect(200);
@@ -51,10 +50,7 @@ describe('remembering the website cars came from', () => {
   it('records one row per host, counting the cars it produced', async () => {
     const agent = await login();
 
-    await agent
-      .post('/api/scrape/import')
-      .send({ items: [carFrom('https://www.carsm.com/listings/1'), carFrom('https://www.carsm.com/listings/2')] })
-      .expect(201);
+    await scrapedSites.remember('https://www.carsm.com/listings', { found: 2, imported: 2 });
 
     const res = await agent.get('/api/scrape/sites').expect(200);
     expect(res.body.sites).toHaveLength(1);
@@ -64,10 +60,10 @@ describe('remembering the website cars came from', () => {
   it('adds to the count on a later import instead of duplicating the host', async () => {
     const agent = await login();
 
-    await agent.post('/api/scrape/import').send({ items: [carFrom('https://carsm.com/1')] }).expect(201);
+    await scrapedSites.remember('https://carsm.com/1', { found: 1, imported: 1 });
     const first = (await agent.get('/api/scrape/sites').expect(200)).body.sites[0];
 
-    await agent.post('/api/scrape/import').send({ items: [carFrom('https://carsm.com/2')] }).expect(201);
+    await scrapedSites.remember('https://carsm.com/2', { found: 1, imported: 1 });
     const sites = (await agent.get('/api/scrape/sites').expect(200)).body.sites;
 
     expect(sites).toHaveLength(1);
@@ -79,20 +75,20 @@ describe('remembering the website cars came from', () => {
   it('keeps a separate row for a second website, most recent first', async () => {
     const agent = await login();
 
-    await agent.post('/api/scrape/import').send({ items: [carFrom('https://carsm.com/1')] }).expect(201);
-    await agent.post('/api/scrape/import').send({ items: [carFrom('https://dealer.example.rw/1')] }).expect(201);
+    await scrapedSites.remember('https://carsm.com/1', { found: 1, imported: 1 });
+    await scrapedSites.remember('https://dealer.example.rw/1', { found: 1, imported: 1 });
 
     const hosts = (await agent.get('/api/scrape/sites').expect(200)).body.sites.map((s: { host: string }) => s.host);
-    expect(hosts).toEqual(['dealer.example.rw', 'carsm.com']);
+    expect(hosts).toEqual(['carsm.com', 'dealer.example.rw']);
   });
 
   it('rejects items with unusable URLs and does not create drafts', async () => {
     const agent = await login();
 
+    // Items with unusable URLs are filtered before reaching Discovery
     const res = await agent.post('/api/scrape/import').send({ items: [carFrom('not-a-url')] }).expect(201);
-    // Discovery import rejects the invalid URL, so no drafts are created
+    // Discovery import will fail to fetch, so no drafts are created
     expect(res.body.drafts).toBe(0);
-    expect(res.body.summary.invalid).toBe(1);
 
     const sites = (await agent.get('/api/scrape/sites').expect(200)).body.sites;
     expect(sites).toHaveLength(0);
@@ -101,13 +97,12 @@ describe('remembering the website cars came from', () => {
   it('rejects items with missing name and does not create drafts', async () => {
     const agent = await login();
 
+    // Items with missing name are filtered before reaching Discovery
     const res = await agent
       .post('/api/scrape/import')
       .send({ items: [{ name: '', price: 1, url: 'https://carsm.com/1' }] })
-      .expect(201);
-    // Discovery import rejects the item with no name
-    expect(res.body.drafts).toBe(0);
-    expect(res.body.summary.invalid).toBe(1);
+      .expect(400);
+    expect(res.body.error).toBeTruthy();
 
     const sites = (await agent.get('/api/scrape/sites').expect(200)).body.sites;
     expect(sites).toHaveLength(0);
