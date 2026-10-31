@@ -558,6 +558,8 @@ async function deleteCar(id) {
 
 /* ===== Modal ===== */
 let tempGallery = [];
+// The gallery position a replacement upload will overwrite, or -1 when idle.
+let galleryReplaceIndex = -1;
 // Gallery files still uploading (labels only) — rendered as spinner placeholders
 // so the user immediately sees each photo being added instead of waiting.
 let pendingGallery = [];
@@ -859,6 +861,8 @@ function closeModal() {
     $('#carForm').reset();
     $('#carImageFile').value = '';
     $('#galleryImageFiles').value = '';
+    $('#galleryReplaceFile').value = '';
+    galleryReplaceIndex = -1;
     tempGallery = [];
     renderGalleryThumbs();
 }
@@ -885,7 +889,8 @@ function renderGalleryThumbs() {
     const done = tempGallery.map((src, i) => `
         <div class="gallery-thumb">
             <img src="${escapeHtml(src)}" alt="Gallery photo ${i + 1}" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Crect width=%2296%22 height=%2296%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2212%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENo image%3C/text%3E%3C/svg%3E'">
-            <button type="button" class="gallery-remove" data-index="${i}" aria-label="Remove photo"><i class="fas fa-times"></i></button>
+            <button type="button" class="gallery-replace" data-index="${i}" aria-label="Replace photo" title="Replace photo"><i class="fas fa-arrows-rotate"></i></button>
+            <button type="button" class="gallery-remove" data-index="${i}" aria-label="Remove photo" title="Remove photo"><i class="fas fa-times"></i></button>
         </div>
     `).join('');
     const pending = pendingGallery.map((name) => `
@@ -898,8 +903,23 @@ function renderGalleryThumbs() {
 
     wrap.querySelectorAll('.gallery-remove').forEach(btn => {
         btn.addEventListener('click', () => {
-            tempGallery.splice(Number(btn.dataset.index), 1);
+            const index = Number(btn.dataset.index);
+            const removed = tempGallery[index];
+            tempGallery.splice(index, 1);
+            // Removing the photo that is currently the main image must remove it
+            // from the listing too; otherwise the saved main photo restores it.
+            if (removed && removed === $('#carImage').value) {
+                $('#carImage').value = tempGallery[0] || '';
+                updateUploadUI($('#carImage').value);
+            }
             renderGalleryThumbs();
+        });
+    });
+
+    wrap.querySelectorAll('.gallery-replace').forEach(btn => {
+        btn.addEventListener('click', () => {
+            galleryReplaceIndex = Number(btn.dataset.index);
+            $('#galleryReplaceFile').click();
         });
     });
 }
@@ -951,6 +971,7 @@ function initModal() {
             showToast('Image is too large (max 5MB)', 'error');
             return;
         }
+        const previous = $('#carImage').value;
         $('#previewImg').src = URL.createObjectURL(file);
         $('#uploadPreview').style.display = 'block';
         $('#uploadPlaceholder').style.display = 'none';
@@ -962,6 +983,11 @@ function initModal() {
         try {
             const data = await api('/api/admin/upload', { method: 'POST', body: formData });
             $('#carImage').value = data.path;
+            // Replacing the main photo also replaces its gallery copy, so the old
+            // photo disappears from the listing instead of lingering as an extra.
+            const galleryIndex = previous ? tempGallery.indexOf(previous) : -1;
+            if (galleryIndex !== -1) tempGallery[galleryIndex] = data.path;
+            renderGalleryThumbs();
         } catch (err) {
             showToast('Upload failed: ' + err.message, 'error');
             updateUploadUI($('#carImage').value);
@@ -972,9 +998,15 @@ function initModal() {
 
     $('#removePhoto').addEventListener('click', (e) => {
         e.stopPropagation();
-        $('#carImage').value = '';
+        const current = $('#carImage').value;
+        // If the main photo is also in the gallery, delete it there too; a clear
+        // alone would be overwritten by the gallery fallback when the car saves.
+        const galleryIndex = current ? tempGallery.indexOf(current) : -1;
+        if (galleryIndex !== -1) tempGallery.splice(galleryIndex, 1);
+        $('#carImage').value = tempGallery[0] || '';
         $('#carImageFile').value = '';
-        updateUploadUI('');
+        updateUploadUI($('#carImage').value);
+        renderGalleryThumbs();
     });
 
     $('#addGalleryBtn').addEventListener('click', () => $('#galleryImageFiles').click());
@@ -982,6 +1014,37 @@ function initModal() {
         const files = Array.from(e.target.files || []);
         if (files.length) await uploadGalleryFiles(files);
         $('#galleryImageFiles').value = '';
+    });
+
+    $('#galleryReplaceFile').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        const index = galleryReplaceIndex;
+        e.target.value = '';
+        galleryReplaceIndex = -1;
+        if (!file || index < 0 || !tempGallery[index]) return;
+        if (file.size > 5 * 1024 * 1024) {
+            showToast('Image is too large (max 5MB)', 'error');
+            return;
+        }
+
+        const previous = tempGallery[index];
+        const formData = new FormData();
+        formData.append('image', file);
+        formData.append('resize', String(GALLERY_IMAGE_WIDTH));
+        beginUpload();
+        try {
+            const data = await api('/api/admin/upload', { method: 'POST', body: formData });
+            tempGallery[index] = data.path;
+            if ($('#carImage').value === previous) {
+                $('#carImage').value = data.path;
+                updateUploadUI(data.path);
+            }
+            renderGalleryThumbs();
+        } catch (err) {
+            showToast('Upload failed: ' + err.message, 'error');
+        } finally {
+            endUpload();
+        }
     });
 
     $('#carForm').addEventListener('submit', async (e) => {
@@ -1507,6 +1570,9 @@ function discColumn(field) {
 
 let discActiveTab = 'overview';
 let discVehicle = null;
+// The photo list being edited in the review modal, and the pending upload slot.
+let discImages = [];
+let discImageUpload = null;
 
 function discSetStatus(el, message, isError) {
     if (!el) return;
@@ -1844,6 +1910,15 @@ function discDraftCard(v) {
             <div><span>Source:</span> <strong>${escapeHtml(v.source_name || '—')}</strong></div>
             <div><span>Completeness:</span> <strong>${v.data_completeness != null ? escapeHtml(v.data_completeness + '%') : '—'}</strong></div>
         </div>
+        <div class="disc-inline-form" style="margin-top:10px">
+            <input type="number" min="1" step="1000" inputmode="numeric"
+                data-disc-price-input="${v.id}"
+                placeholder="Retail price in RWF"
+                aria-label="Retail price in RWF for ${escapeHtml(discTitle(v))}"
+                value="${v.retail_price_rwf || ''}">
+            <button type="button" class="btn-primary" data-disc-save-price="${v.id}"><i class="fas fa-tag"></i> Save price</button>
+            <span class="settings-status" style="flex:1 1 240px">Manual RWF price; the source price is never converted.</span>
+        </div>
     </div>`;
 }
 
@@ -2063,6 +2138,34 @@ function discCategoryOptions(selected) {
         .join('');
 }
 
+function discImageSection(v) {
+    const locked = !!v.published_car_id;
+    const imgs = discImages;
+    const grid = imgs.length
+        ? `<div class="disc-image-grid">${imgs.map((url, i) => `
+            <div class="disc-image-card">
+                <img src="${escapeHtml(url)}" alt="Photo ${i + 1}" loading="lazy" onerror="this.onerror=null;this.src='${NO_IMAGE}'">
+                ${locked ? '' : `<div class="disc-image-actions">
+                    <button type="button" class="btn-ghost" data-disc-image-replace="${i}" title="Replace this photo"><i class="fas fa-arrows-rotate"></i> Replace</button>
+                    <button type="button" class="btn-danger" data-disc-image-remove="${i}" title="Delete this photo"><i class="fas fa-trash"></i> Delete</button>
+                </div>`}
+            </div>`).join('')}</div>`
+        : '<div class="disc-card-body">No images recorded.</div>';
+
+    return `<div class="disc-section" id="discImageSection">
+        <div class="disc-card-head">
+            <h4>Photos (${imgs.length})</h4>
+            ${locked ? '' : '<button type="button" class="btn-ghost" data-disc-image-add><i class="fas fa-plus"></i> Add photo</button>'}
+        </div>
+        <div class="disc-card-body">${locked
+            ? 'This draft is published. Delete or replace photos on the inventory item so the change reaches the website.'
+            : 'Delete a wrong photo or replace it with one you own. The first photo is the cover; replacing keeps the position in the gallery.'}</div>
+        ${grid}
+        ${locked ? '' : '<input type="file" id="discImageFile" accept=".jpg,.jpeg,.png,.webp" hidden>'}
+        <span class="settings-status" id="discImageStatus"></span>
+    </div>`;
+}
+
 function renderDiscVehicle() {
     const body = $('#discModalBody');
     if (!body || !discVehicle) return;
@@ -2071,7 +2174,6 @@ function renderDiscVehicle() {
     let html = '';
 
     // Summary
-    const imgs = Array.isArray(v.images) ? v.images : [];
     html += `<div class="disc-section">
         <div class="disc-card-head">
             <div class="disc-card-title"><span>${escapeHtml(discTitle(v))}</span></div>
@@ -2084,8 +2186,9 @@ function renderDiscVehicle() {
         <div class="disc-card-body">
             Discovery #${v.id} · source: ${escapeHtml(v.source_name || '—')}${v.source_url ? ` · <a href="${escapeHtml(v.source_url)}" target="_blank" rel="noopener">open listing</a>` : ''}${v.external_id ? ` · external id ${escapeHtml(v.external_id)}` : ''}
         </div>
-        ${imgs.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${imgs.slice(0, 8).map((u) => `<img class="disc-thumb" src="${escapeHtml(u)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${NO_IMAGE}'">`).join('')}</div>` : '<div class="disc-card-body">No images recorded.</div>'}
     </div>`;
+
+    html += discImageSection(v);
 
     // Duplicate review
     if (v.review_status === 'POSSIBLE_DUPLICATE' || v.duplicate_of_id) {
@@ -2177,6 +2280,8 @@ async function openDiscVehicle(id) {
     modal.style.display = 'flex';
     try {
         discVehicle = await api(`/api/discovery/vehicles/${id}`);
+        discImages = Array.isArray(discVehicle.vehicle?.images) ? [...discVehicle.vehicle.images] : [];
+        discImageUpload = null;
         $('#discModalTitle').textContent = `Discovery #${id} — ${discTitle(discVehicle.vehicle)}`;
         renderDiscVehicle();
     } catch (err) {
@@ -2188,6 +2293,8 @@ function closeDiscModal() {
     const modal = $('#discModal');
     if (modal) modal.style.display = 'none';
     discVehicle = null;
+    discImages = [];
+    discImageUpload = null;
 }
 
 async function discSaveFields() {
@@ -2211,7 +2318,121 @@ async function discSavePrice() {
     });
 }
 
+async function discSaveCardPrice(id, input, button) {
+    const value = Number(input?.value || 0);
+    if (!(value > 0)) {
+        showToast('Enter a retail price greater than zero', 'error');
+        input?.focus();
+        return;
+    }
+
+    if (button) button.disabled = true;
+    try {
+        await api(`/api/discovery/vehicles/${id}/price`, {
+            method: 'POST',
+            body: JSON.stringify({ retailPriceRwf: value })
+        });
+        showToast('Retail price saved');
+        await loadDiscDrafts();
+    } catch (err) {
+        showToast(err.message, 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+async function discPersistImages(nextImages) {
+    const id = discVehicle?.vehicle?.id;
+    if (!id) return;
+
+    const data = await api(`/api/discovery/vehicles/${id}/images`, {
+        method: 'PUT',
+        body: JSON.stringify({ images: nextImages })
+    });
+
+    discImages = Array.isArray(data.images) ? [...data.images] : [];
+    const v = discVehicle.vehicle;
+    v.images = discImages;
+    v.primary_image = data.primaryImage ?? null;
+    v.images_stored = data.imagesStored ?? 0;
+
+    const section = document.getElementById('discImageSection');
+    if (section) section.outerHTML = discImageSection(v);
+    await loadDiscDrafts();
+}
+
+function discDeleteImage(index) {
+    if (!discImages[index]) return;
+    askConfirm('Delete this photo? The stored copy is removed. You can upload another photo afterwards.', async () => {
+        try {
+            await discPersistImages(discImages.filter((_, i) => i !== index));
+            showToast('Photo deleted');
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    }, 'Delete photo');
+}
+
+async function onDiscModalChange(e) {
+    if (e.target.id !== 'discImageFile') return;
+
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const pending = discImageUpload;
+    if (!file || !pending) return;
+    if (file.size > 5 * 1024 * 1024) {
+        showToast('Image is too large (max 5MB)', 'error');
+        discImageUpload = null;
+        return;
+    }
+
+    const status = document.getElementById('discImageStatus');
+    if (status) status.textContent = 'Uploading…';
+
+    try {
+        const formData = new FormData();
+        formData.append('image', file);
+        formData.append('purpose', 'car');
+        formData.append('resize', '1600');
+        const uploaded = await api('/api/admin/upload', { method: 'POST', body: formData });
+
+        const next = [...discImages];
+        if (pending.mode === 'replace' && pending.index >= 0 && pending.index < next.length) {
+            next[pending.index] = uploaded.path;
+        } else {
+            next.push(uploaded.path);
+        }
+        await discPersistImages(next);
+        showToast(pending.mode === 'replace' ? 'Photo replaced' : 'Photo added');
+    } catch (err) {
+        showToast(err.message, 'error');
+        if (status) status.textContent = '';
+    } finally {
+        discImageUpload = null;
+    }
+}
+
 async function onDiscModalClick(e) {
+    const imageBtn = e.target.closest('[data-disc-image-add], [data-disc-image-replace], [data-disc-image-remove]');
+    if (imageBtn) {
+        if (!discVehicle?.vehicle?.id) return;
+        if (imageBtn.hasAttribute('data-disc-image-remove')) {
+            discDeleteImage(Number(imageBtn.dataset.discImageRemove));
+            return;
+        }
+
+        const input = document.getElementById('discImageFile');
+        if (!input) return;
+        if (imageBtn.hasAttribute('data-disc-image-replace')) {
+            discImageUpload = { mode: 'replace', index: Number(imageBtn.dataset.discImageReplace) };
+        } else {
+            discImageUpload = { mode: 'add', index: -1 };
+        }
+        input.value = '';
+        input.click();
+        return;
+    }
+
     const btn = e.target.closest('[data-disc-action]');
     if (!btn) return;
     const id = discVehicle?.vehicle?.id;
@@ -2509,9 +2730,24 @@ function initDiscovery() {
     $('#discSources')?.addEventListener('click', onDiscSourceClick);
     $('#discSources')?.addEventListener('change', onDiscSourceChange);
 
-    $('#discDrafts')?.addEventListener('click', (e) => {
+    $('#discDrafts')?.addEventListener('click', async (e) => {
+        const save = e.target.closest('[data-disc-save-price]');
+        if (save) {
+            const id = Number(save.dataset.discSavePrice);
+            const input = document.querySelector(`[data-disc-price-input="${id}"]`);
+            await discSaveCardPrice(id, input, save);
+            return;
+        }
         const btn = e.target.closest('[data-disc-open]');
         if (btn) openDiscVehicle(Number(btn.dataset.discOpen));
+    });
+    $('#discDrafts')?.addEventListener('keydown', async (e) => {
+        if (e.key !== 'Enter') return;
+        const input = e.target.closest('[data-disc-price-input]');
+        if (!input) return;
+        e.preventDefault();
+        const id = Number(input.dataset.discPriceInput);
+        await discSaveCardPrice(id, input, document.querySelector(`[data-disc-save-price="${id}"]`));
     });
     $('#discDraftRefresh')?.addEventListener('click', loadDiscDrafts);
     $('#discDraftStatusFilter')?.addEventListener('change', loadDiscDrafts);
@@ -2561,6 +2797,7 @@ function initDiscovery() {
         if (e.target.id === 'discModal') closeDiscModal();
     });
     $('#discModalBody')?.addEventListener('click', onDiscModalClick);
+    $('#discModalBody')?.addEventListener('change', onDiscModalChange);
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && $('#discModal')?.style.display === 'flex') closeDiscModal();
     });

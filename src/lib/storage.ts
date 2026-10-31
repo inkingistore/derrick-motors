@@ -379,7 +379,14 @@ export async function copyPrivateToPublic(ref: string): Promise<string | null> {
 export async function removeStoredImage(ref: string): Promise<void> {
   if (!isOwnedImage(ref)) return;
   if (ref.startsWith('/images/cars/') || ref.startsWith('/images/hero/')) {
-    await fs.promises.unlink(path.join(PUBLIC_DIR, ref)).catch(() => {});
+    // Uploads may live in the configured UPLOAD_DIR (a mounted volume) rather
+    // than under public/, so check both and remove whichever copy exists.
+    const name = path.basename(ref);
+    const dir = ref.startsWith('/images/cars/') ? UPLOAD_DIR : HERO_UPLOAD_DIR;
+    await Promise.all([
+      fs.promises.unlink(path.join(dir, name)).catch(() => {}),
+      fs.promises.unlink(path.join(PUBLIC_DIR, ref)).catch(() => {}),
+    ]);
     return;
   }
   if (storageConfigured()) {

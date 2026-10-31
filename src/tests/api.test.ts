@@ -2,6 +2,9 @@
 import request from 'supertest';
 import { createApp } from '../app';
 import type { Express } from 'express';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { UPLOAD_DIR } from '../lib/paths';
 
 let app: Express;
 
@@ -107,6 +110,69 @@ describe('cars CRUD (admin)', () => {
 
     const gone = await agent.delete(`/api/cars/${id}`);
     expect(gone.status).toBe(200);
+  });
+
+  it('lets an admin delete the main photo and its gallery copy', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/admin/login').send({ password: process.env.ADMIN_PASSWORD || 'testpass' });
+
+    const created = await agent.post('/api/cars').send({
+      name: 'Photo Deletion Test',
+      category: 'suv',
+      price: 1000,
+      year: 2021,
+      location: 'Kigali',
+      image: '/images/cars/photo-test-a.jpg',
+      gallery: ['/images/cars/photo-test-a.jpg', '/images/cars/photo-test-b.jpg'],
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.car.id;
+
+    // Removing the main photo and its gallery entry leaves the next photo.
+    const next = await agent.put(`/api/cars/${id}`).send({
+      image: '',
+      gallery: ['/images/cars/photo-test-b.jpg'],
+    });
+    expect(next.status).toBe(200);
+    expect(next.body.car.image).toBe('/images/cars/photo-test-b.jpg');
+
+    // Removing every photo clears the listing image rather than restoring it.
+    const cleared = await agent.put(`/api/cars/${id}`).send({ image: '', gallery: [] });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.car.image).toBe('');
+
+    await agent.delete(`/api/cars/${id}`);
+  });
+
+  it('removes the stored file when an uploaded main photo is replaced', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/admin/login').send({ password: process.env.ADMIN_PASSWORD || 'testpass' });
+
+    const name = `api-photo-${Date.now()}-${Math.round(Math.random() * 1e9)}.jpg`;
+    const file = path.join(UPLOAD_DIR, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'photo-bytes');
+
+    const created = await agent.post('/api/cars').send({
+      name: 'Photo Replacement Test',
+      category: 'suv',
+      price: 1000,
+      year: 2021,
+      location: 'Kigali',
+      image: `/images/cars/${name}`,
+      gallery: [],
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.car.id;
+    expect(existsSync(file)).toBe(true);
+
+    const replacement = `/images/cars/replacement-${name}`;
+    const updated = await agent.put(`/api/cars/${id}`).send({ image: replacement });
+    expect(updated.status).toBe(200);
+    expect(updated.body.car.image).toBe(replacement);
+    expect(existsSync(file)).toBe(false);
+
+    await agent.delete(`/api/cars/${id}`);
   });
 });
 

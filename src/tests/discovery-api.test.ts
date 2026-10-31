@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { db } from '../db/connection';
 import { createApp } from '../app';
+import { UPLOAD_DIR } from '../lib/paths';
 import { discoveredVehicles, discoveryLinks, discoverySources } from '../db/discovery';
 import { assembleCandidate } from '../services/discovery/normalize';
 import { registerSources, syncSource } from '../services/discovery/sync';
@@ -271,6 +274,92 @@ describe('manual price entry', () => {
     const agent = await login();
     expect((await agent.post(`/api/discovery/vehicles/${id}/price`).send({ retailPriceRwf: 0 })).status).toBe(400);
     expect((await agent.post(`/api/discovery/vehicles/${id}/price`).send({ retailPriceRwf: -1 })).status).toBe(400);
+  });
+});
+
+describe('photo management', () => {
+  it('refuses photo changes to an anonymous caller', async () => {
+    await importCandidates([candidate({ images: ['https://cdn.test.example/a.jpg'] })]);
+    const id = (await discoveredVehicles.all())[0].id;
+    const res = await request(app).put(`/api/discovery/vehicles/${id}/images`).send({ images: [] });
+    expect(res.status).toBe(401);
+  });
+
+  it('replaces the photo list and keeps the first photo as the cover', async () => {
+    await importCandidates([
+      candidate({ images: ['https://cdn.test.example/a.jpg', 'https://cdn.test.example/b.jpg'] }),
+    ]);
+    const id = (await discoveredVehicles.all())[0].id;
+    const agent = await login();
+
+    const res = await agent
+      .put(`/api/discovery/vehicles/${id}/images`)
+      .send({ images: ['https://cdn.test.example/b.jpg'] });
+    expect(res.status).toBe(200);
+    expect(res.body.images).toEqual(['https://cdn.test.example/b.jpg']);
+    expect(res.body.primaryImage).toBe('https://cdn.test.example/b.jpg');
+    expect(res.body.imagesStored).toBe(0);
+
+    const detail = await agent.get(`/api/discovery/vehicles/${id}`);
+    expect(detail.body.vehicle.images).toEqual(['https://cdn.test.example/b.jpg']);
+    expect(detail.body.vehicle.primary_image).toBe('https://cdn.test.example/b.jpg');
+    expect(detail.body.decisions.some((d: { action: string }) => d.action === 'images_updated')).toBe(true);
+  });
+
+  it('refuses scripts, inline data and non-string entries', async () => {
+    await importCandidates([candidate()]);
+    const id = (await discoveredVehicles.all())[0].id;
+    const agent = await login();
+
+    for (const images of [
+      ['javascript:alert(1)'],
+      ['data:image/svg+xml,<svg></svg>'],
+      [42],
+      ['/images/cars/../../.env'],
+      'not-an-array',
+    ]) {
+      const res = await agent.put(`/api/discovery/vehicles/${id}/images`).send({ images });
+      expect(res.status, JSON.stringify(images)).toBe(400);
+    }
+  });
+
+  it('marks an uploaded photo as stored and removes the file when it is deleted', async () => {
+    await importCandidates([candidate()]);
+    const id = (await discoveredVehicles.all())[0].id;
+    const agent = await login();
+
+    const name = `test-${Date.now()}-${Math.round(Math.random() * 1e9)}.jpg`;
+    const file = path.join(UPLOAD_DIR, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'photo-bytes');
+    const ownedPath = `/images/cars/${name}`;
+
+    const saved = await agent
+      .put(`/api/discovery/vehicles/${id}/images`)
+      .send({ images: [ownedPath, 'https://cdn.test.example/a.jpg'] });
+    expect(saved.status).toBe(200);
+    expect(saved.body.imagesStored).toBe(1);
+    expect(saved.body.primaryImage).toBe(ownedPath);
+    expect(existsSync(file)).toBe(true);
+
+    const cleared = await agent.put(`/api/discovery/vehicles/${id}/images`).send({ images: [] });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.imagesStored).toBe(0);
+    expect(cleared.body.primaryImage).toBeNull();
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('refuses photo changes once the draft is published', async () => {
+    await importCandidates([candidate()]);
+    const id = (await discoveredVehicles.all())[0].id;
+    const agent = await login();
+    await agent.post(`/api/discovery/vehicles/${id}/price`).send({ retailPriceRwf: 32000000 });
+    await agent.post(`/api/discovery/vehicles/${id}/approve`).send({});
+    expect((await agent.post(`/api/discovery/vehicles/${id}/publish`).send({})).status).toBe(200);
+
+    const res = await agent.put(`/api/discovery/vehicles/${id}/images`).send({ images: [] });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/inventory/i);
   });
 });
 

@@ -226,6 +226,18 @@ carsRouter.put('/:id', requireAdmin, async (req, res) => {
     updated.image = updated.gallery[0];
   }
 
+  // Deleting or replacing the main photo must also release its stored copy when
+  // it is no longer used anywhere else on the listing.
+  const referenced = new Set<string>(
+    [updated.image, ...(Array.isArray(updated.gallery) ? updated.gallery : [])].filter(
+      (ref): ref is string => typeof ref === 'string' && ref !== ''
+    )
+  );
+  const previousImage = existing.image;
+  if (previousImage && isOwnedImage(previousImage) && !referenced.has(previousImage)) {
+    await removeStoredImages([previousImage]);
+  }
+
   const saved = await db.cars.update(id, updated);
   invalidateCarCache();
   res.json({ car: saved });

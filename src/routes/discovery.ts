@@ -22,6 +22,7 @@ import { listSearchSources, searchVehicleSources } from '../services/discovery/s
 import { EXPORT_COLUMNS, IMPORT_COLUMNS, parseCsv, toCsv } from '../services/discovery/csv';
 import { isCatalogEligible } from '../services/discovery/normalize';
 import { clearRobotsCache } from '../lib/robots';
+import { isOwnedImage, removeStoredImages } from '../lib/storage';
 import type { PowertrainType } from '../services/discovery/types';
 
 /**
@@ -92,6 +93,60 @@ function safeJsonArray(raw: string | null): unknown[] {
   } catch {
     return [];
   }
+}
+
+/** The most photos one discovery draft may hold. */
+const MAX_DISCOVERY_IMAGES = 20;
+
+/** Image references this deployment owns (the only ones safe to delete). */
+function ownedImageRefs(raw: string | null): string[] {
+  return safeJsonArray(raw).filter(
+    (value): value is string => typeof value === 'string' && isOwnedImage(value)
+  );
+}
+
+/**
+ * Validates an administrator's photo list without rewriting it.
+ *
+ * A source URL may be kept (the admin chose it) and an uploaded photo is a path
+ * this deployment owns. Anything else — a `data:` URL, a script URL, a blank
+ * entry — is refused rather than silently dropped, so the saved list is exactly
+ * what the administrator saw.
+ */
+function parseDiscoveryImages(raw: unknown): { images?: string[]; error?: string } {
+  if (!Array.isArray(raw)) return { error: 'images must be an array' };
+  if (raw.length > MAX_DISCOVERY_IMAGES) {
+    return { error: `At most ${MAX_DISCOVERY_IMAGES} images are allowed` };
+  }
+
+  const images: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const value = raw[i];
+    if (typeof value !== 'string') return { error: `Image ${i + 1} is not a URL` };
+    const url = value.trim();
+    if (!url) return { error: `Image ${i + 1} is empty` };
+
+    const owned =
+      (url.startsWith('/images/cars/') || url.startsWith('/images/hero/')) &&
+      !url.includes('..') &&
+      !/\s/.test(url);
+    const remote = /^https?:\/\/\S+$/i.test(url);
+    if (!owned && !remote) {
+      return { error: `Image ${i + 1} must be an uploaded photo or an http(s) URL` };
+    }
+    if (!seen.has(url)) {
+      seen.add(url);
+      images.push(url);
+    }
+  }
+  return { images };
+}
+
+/** Best-effort deletion of stored copies no longer referenced by any row. */
+async function deleteOwnedImagesUnlessKept(raw: string | null, keep: Set<string>): Promise<void> {
+  const refs = ownedImageRefs(raw).filter((ref) => !keep.has(ref));
+  if (refs.length) await removeStoredImages(refs);
 }
 
 /* ------------------------------------------------------------------ */
@@ -486,6 +541,50 @@ discoveryRouter.patch('/vehicles/:id', requireAdmin, async (req, res) => {
   res.json({ ok: true, changed, vehicle: await discoveredVehicles.get(id) });
 });
 
+/**
+ * Replaces the draft's photo list.
+ *
+ * The administrator can delete a wrong photo or swap in one they own. The list
+ * is saved as a whole so the first entry is always the primary image and the
+ * `images_stored` flag describes the saved list, not an earlier import. Stored
+ * copies that are no longer referenced are deleted; source URLs are only ever
+ * forgotten, never fetched or copied by this route.
+ */
+discoveryRouter.put('/vehicles/:id/images', requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid id' });
+
+  const row = await discoveredVehicles.get(id);
+  if (!row) return res.status(404).json({ error: 'Vehicle not found' });
+  if (row.published_car_id) {
+    return res.status(400).json({
+      error: 'This draft is already published. Delete or replace photos on the inventory item instead.',
+    });
+  }
+
+  const body = (req.body ?? {}) as { images?: unknown };
+  const parsed = parseDiscoveryImages(body.images);
+  if (!parsed.images) return res.status(400).json({ error: parsed.error ?? 'Invalid images' });
+
+  const images = parsed.images;
+  const next = new Set(images);
+  const old = ownedImageRefs(row.images_json);
+  const stored = images.some((url) => isOwnedImage(url)) ? 1 : 0;
+
+  const changed = await discoveredVehicles.update(id, {
+    images,
+    primaryImage: images[0] ?? null,
+    imagesStored: stored,
+  });
+
+  await removeStoredImages(old.filter((ref) => !next.has(ref)));
+  if (changed) {
+    await discoveryDecisions.add(id, 'images_updated', ACTOR, `${images.length} photo(s) saved`);
+  }
+
+  res.json({ ok: true, changed, images, primaryImage: images[0] ?? null, imagesStored: stored });
+});
+
 /** Manual price entry — the only path that writes a retail price. */
 discoveryRouter.post('/vehicles/:id/price', requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
@@ -610,6 +709,7 @@ discoveryRouter.post('/vehicles/:id/duplicate', requireAdmin, async (req, res) =
     await discoveryLinks.removeForVehicle(id);
     await discoveredVehicles.markSeen(duplicateOfId);
     await discoveryDecisions.add(duplicateOfId, 'duplicate_confirmed', ACTOR, `Absorbed discovery #${id} (${row.source_url ?? 'no source url'})`);
+    await deleteOwnedImagesUnlessKept(row.images_json, new Set(ownedImageRefs(canonical.images_json)));
     await discoveredVehicles.remove(id);
     return res.json({ ok: true, removed: true, canonicalId: duplicateOfId });
   }
@@ -633,6 +733,7 @@ discoveryRouter.delete('/vehicles/:id', requireAdmin, async (req, res) => {
       error: 'This vehicle was published; remove or archive the inventory item instead.',
     });
   }
+  await deleteOwnedImagesUnlessKept(row.images_json, new Set());
   await discoveredVehicles.remove(id);
   res.json({ ok: true });
 });

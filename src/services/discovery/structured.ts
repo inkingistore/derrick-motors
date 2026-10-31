@@ -1,4 +1,6 @@
 import * as cheerio from 'cheerio';
+import { extractNextFlightObjects } from '../../lib/next-flight.js';
+import { extractPageImageUrls, resolveImageAgainstPage } from '../../lib/image-url.js';
 
 /**
  * Reads vehicle facts out of a public web page, without any site-specific
@@ -59,7 +61,7 @@ function asString(value: unknown): string {
   }
   if (typeof value === 'object') {
     const o = value as Record<string, unknown>;
-    return asString(o.value ?? o.name ?? o.url ?? o.text ?? o['@id']);
+    return asString(o.value ?? o.name ?? o.url ?? o.text ?? o['@id'] ?? o.en);
   }
   return String(value).trim();
 }
@@ -166,6 +168,10 @@ export function extractStateBlobs(html: string): unknown[] {
   const jsonScript = /<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let m: RegExpExecArray | null;
   while ((m = jsonScript.exec(html)) !== null) pushParsed(m[1], blobs, seen);
+
+  // Next.js App Router streams its page data through self.__next_f instead of
+  // publishing a __NEXT_DATA__ block.
+  blobs.push(...extractNextFlightObjects(html));
 
   return blobs;
 }
@@ -319,22 +325,32 @@ export function fromJsonLdNode(node: Record<string, unknown>, baseUrl: string): 
 export function fromStateObject(o: Record<string, unknown>, baseUrl: string): LooseVehicleFields | null {
   const title = asString(pick(o, NAME_KEYS));
   if (!title) return null;
+  // Pages often render a filter/search panel whose placeholders look like vehicle
+  // fields ("Make", "Model", "Mileage"). Those are UI labels, not listings.
+  const brand = asString(pick(o, BRAND_KEYS));
+  const model = asString(pick(o, ['model', 'modelName', 'makeModel', 'series', 'seriesName']));
+  const mileage = asString(pick(o, MILEAGE_KEYS));
+  const genericUi = new Set(['make', 'model', 'mileage', 'transmission', 'fuel type', 'body type']);
+  if (genericUi.has(brand.toLowerCase()) || genericUi.has(model.toLowerCase()) || genericUi.has(mileage.toLowerCase())) {
+    return null;
+  }
 
-  const titleWithBrand = [asString(pick(o, ['seriesName'])), asString(pick(o, BRAND_KEYS)), title]
+  const titleAlreadyNamesBrand = Boolean(brand) && title.toLowerCase().includes(brand.toLowerCase());
+  const titleWithBrand = [asString(pick(o, ['seriesName'])), titleAlreadyNamesBrand ? '' : brand, title]
     .filter(Boolean)
     .join(' ')
     .trim();
 
   const price = asNumber(pick(o, PRICE_KEYS));
   const currency = asString(pick(o, ['priceCurrency', 'currency', 'priceUnit']));
-
-  const fuel = pick(o, FUEL_KEYS);
+  const body = asString(pick(o, ['description', 'summary', 'subTitle', 'details'])) || undefined;
+  const fuel = asString(pick(o, FUEL_KEYS));
 
   return {
     title: titleWithBrand || title,
-    body: asString(pick(o, ['description', 'summary', 'subTitle'])) || undefined,
-    make: asString(pick(o, BRAND_KEYS)) || undefined,
-    model: asString(pick(o, ['model', 'modelName', 'series', 'seriesName'])) || undefined,
+    body,
+    make: brand || undefined,
+    model: asString(pick(o, ['model', 'modelName', 'makeModel', 'series', 'seriesName'])) || undefined,
     variant: asString(pick(o, ['trim', 'version', 'specName', 'configuration'])) || undefined,
     modelYear: asString(pick(o, YEAR_KEYS)) || undefined,
     mileage: asString(pick(o, MILEAGE_KEYS)) || undefined,
@@ -346,10 +362,10 @@ export function fromStateObject(o: Record<string, unknown>, baseUrl: string): Lo
     color: asString(pick(o, COLOR_KEYS)) || undefined,
     seats: asString(pick(o, SEAT_KEYS)) || undefined,
     vin: asString(pick(o, VIN_KEYS)) || undefined,
-    condition: asString(pick(o, ['condition', 'carStatus', 'vehicleCondition'])) || undefined,
+    condition: asString(pick(o, ['condition', 'conditionType', 'carStatus', 'vehicleCondition'])) || undefined,
     price: price ?? undefined,
     priceText: price != null ? `${price} ${currency}`.trim() : undefined,
-    powertrainText: [asString(fuel), titleWithBrand].filter(Boolean).join(' ') || undefined,
+    powertrainText: [fuel, titleWithBrand, body].filter(Boolean).join(' ') || undefined,
     images: imageList(pick(o, IMAGE_KEYS)),
     url: asString(pick(o, ['url', 'detailUrl', 'link', 'href', 'jumpUrl'])) || undefined,
   };
@@ -410,7 +426,7 @@ export function extractVehiclesFromPage(html: string, pageUrl: string): LooseVeh
     const mapped = fromJsonLdNode(node, pageUrl);
     if (mapped) out.push(mapped);
   }
-  if (out.length) return dedupeByTitle(out);
+  if (out.length) return resolveLooseImages(dedupeByTitle(out), html, pageUrl);
 
   const stateObjects: Record<string, unknown>[] = [];
   for (const blob of extractStateBlobs(html)) stateObjects.push(...findVehicleObjects(blob));
@@ -418,10 +434,53 @@ export function extractVehiclesFromPage(html: string, pageUrl: string): LooseVeh
     const mapped = fromStateObject(o, pageUrl);
     if (mapped) out.push(mapped);
   }
-  if (out.length) return dedupeByTitle(out);
+  if (out.length) {
+    let found = dedupeByTitle(out);
+    // The meta description is the page's own prose. For a single-vehicle page
+    // it supplies context the hydration state may omit, especially the currency
+    // printed next to the price. Listing pages keep their own candidate text.
+    if (found.length === 1) found = [withPageDescription(found[0], html)];
+    return resolveLooseImages(found, html, pageUrl);
+  }
 
   const meta = fromMetaTags(html, pageUrl);
-  return meta ? [meta] : [];
+  return meta ? resolveLooseImages([meta], html, pageUrl) : [];
+}
+
+/** Adds the page's own meta description to a single candidate's source text. */
+function withPageDescription(item: LooseVehicleFields, html: string): LooseVehicleFields {
+  const $ = cheerio.load(html);
+  const description = (
+    $('meta[property="og:description"]').attr('content') ||
+    $('meta[name="description"]').attr('content') ||
+    ''
+  ).trim();
+  if (!description) return item;
+  if ((item.body || '').includes(description)) return item;
+  return { ...item, body: [item.body, description].filter(Boolean).join('\n') };
+}
+
+/**
+ * Repairs relative image paths in framework payloads by matching them against
+ * the absolute images the page itself renders. The match is by pathname, so a
+ * CDN/media host is never guessed.
+ */
+function resolveLooseImages(
+  items: LooseVehicleFields[],
+  html: string,
+  pageUrl: string
+): LooseVehicleFields[] {
+  const pageImages = extractPageImageUrls(html, pageUrl);
+  return items.map((item) => ({
+    ...item,
+    images: [
+      ...new Set(
+        item.images
+          .map((image) => resolveImageAgainstPage(image, pageUrl, pageImages))
+          .filter(Boolean)
+      ),
+    ],
+  }));
 }
 
 function dedupeByTitle(items: LooseVehicleFields[]): LooseVehicleFields[] {

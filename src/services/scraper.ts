@@ -8,6 +8,8 @@
 
 import * as cheerio from 'cheerio';
 import { looksLikeCookieChallenge, solveCookieChallenge, type CookiePair } from '../lib/bot-cookie.js';
+import { extractNextFlightObjects } from '../lib/next-flight.js';
+import { extractPageImageUrls, resolveImageAgainstPage, unwrapNextImageUrl } from '../lib/image-url.js';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -235,7 +237,7 @@ export function normalizePrice(raw: string | number): number {
 // URLs here is what keeps "[object Object]" out of the gallery.
 function asImageUrl(v: unknown): string {
   if (v == null) return '';
-  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'string') return unwrapNextImageUrl(v.trim());
   if (Array.isArray(v)) {
     for (const x of v) {
       const u = asImageUrl(x);
@@ -262,7 +264,7 @@ function imageUrls(v: unknown): string[] {
     if (u) out.push(u);
   };
   walk(v);
-  return [...new Set(out.filter((u) => /^https?:|^\//i.test(u)))];
+  return [...new Set(out.filter((u) => /^https?:|^\/|^\.{0,2}\//i.test(u) || /\.(jpe?g|png|webp|avif|gif)(\?|#|$)/i.test(u)))];
 }
 
 // --- Currency ---------------------------------------------------------------
@@ -334,7 +336,7 @@ function firstScalar(v: unknown): string {
   }
   if (typeof v === 'object') {
     const o = v as Record<string, unknown>;
-    return firstScalar(o.value ?? o.name ?? o.url ?? o.text);
+    return firstScalar(o.value ?? o.name ?? o.url ?? o.text ?? o['@id'] ?? o.en);
   }
   return String(v).trim();
 }
@@ -369,11 +371,11 @@ function looksLikeVehicle(o: Record<string, unknown>): boolean {
   if (GENERIC_NAME.test(name) || /^https?:\/\//i.test(name)) return false;
   const priceish = has(/price|amount|cost|asking|sale[_-]?price/i);
   const imgs = imageUrls(getKey(o, ['image', 'images', 'photos', 'pictures', 'gallery', 'media', 'photoUrls']));
-  const vehicleish = has(/make|brand|model|year|mileage|odometer|fuel|transmission|gearbox|bodytype|engine|vin|vehicle/i);
+  const vehicleish = has(/make|brand|model|year|mileage|odometer|fuel|transmission|gearbox|bodytype|bodyType|engine|vin/i);
   return (priceish || imgs.length > 0) && (vehicleish || imgs.length > 0 || priceish);
 }
 
-function fromLooseObject(o: Record<string, unknown>, baseUrl: string): ScrapedCar | null {
+function fromLooseObject(o: Record<string, unknown>, baseUrl: string, pageImages: string[] = []): ScrapedCar | null {
   const name = firstScalar(getKey(o, ['name', 'title', 'heading', 'displayName', 'listingTitle', 'carTitle', 'adTitle', 'model']));
   if (!name || name.length < 4 || name.length > 200) return null;
   if (GENERIC_NAME.test(name) || /^https?:\/\//i.test(name)) return null;
@@ -381,7 +383,9 @@ function fromLooseObject(o: Record<string, unknown>, baseUrl: string): ScrapedCa
   const price = priceFromUnknown(
     getKey(o, ['price', 'salePrice', 'askingPrice', 'priceValue', 'listPrice', 'amount', 'cost', 'priceNumber', 'cashPrice', 'priceAmount'])
   );
-  const imgs = imageUrls(getKey(o, ['image', 'images', 'photos', 'pictures', 'gallery', 'media', 'photoUrls', 'thumbnail', 'mainImage']));
+  const imgs = imageUrls(getKey(o, ['image', 'images', 'photos', 'pictures', 'gallery', 'media', 'photoUrls', 'thumbnail', 'mainImage']))
+    .map((u) => resolveImageAgainstPage(u, baseUrl, pageImages))
+    .filter(Boolean);
   const rawUrl = firstScalar(getKey(o, ['url', 'link', 'href', 'permalink', 'detailUrl', 'webUrl', 'canonicalUrl']));
   let carUrl = '';
   try {
@@ -401,6 +405,13 @@ function fromLooseObject(o: Record<string, unknown>, baseUrl: string): ScrapedCa
   const transmission = firstScalar(getKey(o, ['transmission', 'gearbox', 'transmissionType']));
   const brand = firstScalar(getKey(o, ['brand', 'make', 'manufacturer']));
   const body = firstScalar(getKey(o, ['bodyType', 'body', 'bodyStyle', 'vehicleType']));
+
+  // Reject UI dictionaries and financing/referral widgets that happen to contain
+  // a price-like field. A real listing carries a brand or a model year.
+  const genericLabels = new Set(['make', 'model', 'year', 'mileage', 'transmission', 'fuel', 'body type', 'price', 'amount']);
+  if (genericLabels.has(brand.toLowerCase())) return null;
+  if (!brand && !/\\b(19[89]\\d|20[0-4]\\d)\\b/.test(name)) return null;
+  if (/^(financing|insurance|plan(\\s+[a-z0-9]+)?|auto24)$/i.test(name.trim())) return null;
   const notes = firstScalar(getKey(o, ['description', 'notes', 'details', 'summary', 'subtitle']));
   const location = firstScalar(getKey(o, ['location', 'city', 'region', 'town']));
 
@@ -506,6 +517,10 @@ export function extractEmbeddedJson(html: string): unknown[] {
   let m: RegExpExecArray | null;
   while ((m = scriptRe.exec(html)) !== null) tryPush(m[1]);
 
+  // Next.js App Router flight payloads are not one JSON document, so they are
+  // not part of the balanced-JSON scan above. Expose them to callers too.
+  for (const blob of extractNextFlightObjects(html)) blobs.push(blob);
+
   // JS assignments such as window.__NUXT__ = {...};
   const lower = html.toLowerCase();
   for (const marker of EMBEDDED_MARKERS) {
@@ -520,10 +535,15 @@ export function extractEmbeddedJson(html: string): unknown[] {
 function extractEmbeddedCars(html: string, baseUrl: string): ScrapedCar[] {
   const nodes: Record<string, unknown>[] = [];
   for (const blob of extractEmbeddedJson(html)) collectLooseVehicles(blob, nodes);
+  // Next.js App Router data is streamed through self.__next_f rather than a
+  // JSON-LD or __NEXT_DATA__ blob; fold it into the same loose-object walker.
+  const nextObjects = extractNextFlightObjects(html);
+  for (const blob of nextObjects) collectLooseVehicles(blob, nodes);
+  const pageImages = extractPageImageUrls(html, baseUrl);
   const cars: ScrapedCar[] = [];
   const seen = new Set<string>();
   for (const node of nodes) {
-    const car = fromLooseObject(node, baseUrl);
+    const car = fromLooseObject(node, baseUrl, pageImages);
     if (!car) continue;
     const key = `${car.name.toLowerCase()}|${car.url}`;
     if (seen.has(key)) continue;
@@ -659,7 +679,7 @@ function stripHtml(s: string): string {
 // Ignore logos, sprites, badges, tracking pixels, share/OG art, contact icons
 // and tiny icons — anything that is clearly chrome, not a photo of the car.
 function isUsableImage(src: string): boolean {
-  const s = src.trim();
+  const s = unwrapNextImageUrl(src).trim();
   if (!s) return false;
   if (/^(data|blob|javascript):/i.test(s)) return false;
   // Scraper artefacts: a null byte or a second absolute URL glued into the path.
@@ -713,7 +733,7 @@ function pickBestSrc($: cheerio.CheerioAPI, el: unknown): string {
   if (plain && isUsableImage(plain)) candidates.push(`0 ${plain}`);
   // srcset renditions were scored above; sort once and take the widest.
   const best = candidates.sort((a, b) => parseInt(b, 10) - parseInt(a, 10))[0];
-  return best ? best.slice(best.indexOf(' ') + 1).trim() : '';
+  return best ? unwrapNextImageUrl(best.slice(best.indexOf(' ') + 1).trim()) : '';
 }
 
 // Collect every distinct usable image on a page, in document order.
@@ -726,7 +746,7 @@ export function collectPageImages(html: string, baseUrl: string): string[] {
     if (!raw) return;
     let full = '';
     try {
-      full = new URL(raw.trim(), baseUrl).href;
+      full = new URL(unwrapNextImageUrl(raw.trim()), baseUrl).href;
     } catch {
       return;
     }
@@ -1120,6 +1140,14 @@ function extractSingleCar(html: string, url: string, jsonCars: ScrapedCar[]): Sc
     source: 'json-ld',
     currency: fromLd.currency || '',
   };
+
+  if (!car.currency) {
+    const metaDescription =
+      $('meta[property="og:description"]').attr('content') ||
+      $('meta[name="description"]').attr('content') ||
+      '';
+    car.currency = detectCurrency(metaDescription) || detectCurrency($('body').text().slice(0, 4000)) || '';
+  }
 
   // Fill gaps from the visible detail page (price/specs not in schema).
   if (!car.price || !car.mileage || !car.fuel || !car.transmission) {

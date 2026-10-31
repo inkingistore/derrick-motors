@@ -201,3 +201,53 @@ describe('fromMetaTags', () => {
     expect(fields!.priceText).toBeUndefined();
   });
 });
+
+describe('Next.js App Router flight data', () => {
+  it('extracts a vehicle from self.__next_f payloads', () => {
+    const flight = {
+      type: 'next',
+      value: {
+        data: {
+          vehicle: {
+            success: true,
+            vehicle: {
+              title: 'BYD YUAN UP 2025',
+              make: { name: 'BYD' },
+              makeModel: { name: 'YUAN UP' },
+              modelYear: 2025,
+              mileage: 2,
+              fuelType: { name: 'Electric' },
+              transmission: 'automatic',
+              bodyType: { name: 'SUV' },
+              price: 35000000,
+              images: ['uploads/vehicle/old/a.webp', 'uploads/vehicle/old/b.webp'],
+              details: { en: 'Electric SUV' },
+              conditionType: 'new',
+            },
+          },
+        },
+      },
+    };
+    const row = `25:${JSON.stringify(flight)}`;
+    const html = `<!doctype html><html><head>
+<meta property="og:description" content="New 2025 BYD YUAN UP for sale at 35 000 000 RWF - Automatic, Electric, 2 km." />
+</head><body>
+<img src="https://api.example.com/uploads/vehicle/old/a.webp" />
+<img src="https://api.example.com/uploads/vehicle/old/b.webp" />
+<script>self.__next_f.push([1, ${JSON.stringify(row)}])</script>
+</body></html>`;
+    const fields = extractVehiclesFromPage(html, 'https://example.com/buy/byd/yuan-up/2025/35000000/shk960');
+    expect(fields).toHaveLength(1);
+    expect(fields[0].title).toBe('BYD YUAN UP 2025');
+    expect(fields[0].make).toBe('BYD');
+    expect(fields[0].model).toBe('YUAN UP');
+    expect(fields[0].mileage).toBe('2');
+    expect(fields[0].transmission).toBe('automatic');
+    expect(fields[0].bodyStyle).toBe('SUV');
+    expect(fields[0].price).toBe(35000000);
+    expect(fields[0].images).toEqual([
+      'https://api.example.com/uploads/vehicle/old/a.webp',
+      'https://api.example.com/uploads/vehicle/old/b.webp',
+    ]);
+  });
+});
