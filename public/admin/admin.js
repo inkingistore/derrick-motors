@@ -818,7 +818,7 @@ function openModal(car = null) {
     $('#carName').value = car ? car.name : '';
     populateCategorySelect(car ? car.category : '');
     $('#carPrice').value = car ? car.price : '';
-    $('#carBadge').value = car ? (car.badge || '') : '';
+
     $('#carRange').value = car ? (car.range || '') : '';
     $('#carBattery').value = car ? (car.battery || '') : '';
     populateYearSelect(car ? car.year : new Date().getFullYear());
@@ -835,11 +835,7 @@ function openModal(car = null) {
     setFuelSelect(car ? (car.fuel || '') : '');
     $('#carMileage').value = car ? (car.mileage || '') : '';
     $('#carColor').value = car ? (car.color || '') : '';
-    $('#carBrand').value = car ? (car.brand || '') : '';
-    $('#carVin').value = car ? (car.vin || '') : '';
     $('#carDescription').value = car ? (car.description || '') : DEFAULT_DESCRIPTION;
-    $('#carNotes').value = car ? (car.notes || '') : '';
-    $('#carKeywords').value = car ? (car.keywords || '') : '';
     $('#carFeatured').checked = !!(car && car.featured);
     // Financing
     renderFinancingEditor(car ? car.financing : null);
@@ -1065,18 +1061,14 @@ function initModal() {
             location: $('#carLocation').value.trim(),
             range: $('#carRange').value.trim(),
             battery: $('#carBattery').value.trim(),
-            badge: $('#carBadge').value.trim(),
+
             status: $('#carStatus').value,
             condition: $('#carCondition').value.trim(),
             transmission: $('#carTransmission').value.trim(),
             fuel: $('#carFuel').value.trim(),
             mileage: $('#carMileage').value.trim(),
             color: $('#carColor').value.trim(),
-            brand: $('#carBrand').value.trim(),
-            vin: $('#carVin').value.trim().toUpperCase(),
             description: $('#carDescription').value.trim(),
-            notes: $('#carNotes').value.trim(),
-            keywords: $('#carKeywords').value.trim(),
             featured: $('#carFeatured').checked,
             image: $('#carImage').value || tempGallery[0] || '',
             gallery: tempGallery,
