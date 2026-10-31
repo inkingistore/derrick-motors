@@ -42,6 +42,7 @@ export interface DedupeExisting {
   variant: string | null;
   vin?: string | null;
   images_json?: string | null;
+  source_url?: string | null;
   source_price?: number | null;
   source_currency?: string | null;
   mileage_km?: number | null;

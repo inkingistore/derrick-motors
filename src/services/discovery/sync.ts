@@ -342,12 +342,16 @@ async function ingestCandidate(
     variant: row.variant,
     vin: row.vin,
     images_json: row.images_json,
+    source_url: row.source_url,
     source_price: row.source_price,
     source_currency: row.source_currency,
     mileage_km: row.mileage_km,
   }));
 
-  const verdict = findDuplicate(candidate, dedupeRows);
+  // A re-import of the exact same listing is an update of the record we
+  // already hold, not a duplicate of it: never flag a row against itself.
+  const sameSourceRow = existingByIdentity.find((row) => row.source_url === candidate.sourceUrl);
+  const verdict = findDuplicate(candidate, dedupeRows, { excludeId: sameSourceRow?.id ?? null });
 
   // Definite or probable: this is the same car. Attach a source link to the
   // vehicle we already have and do not create a second one.
@@ -525,7 +529,7 @@ function allowedHostsFor(
   provider: DiscoverySourceAdapter,
   sourceConfig: Record<string, unknown>
 ): { allowAny: boolean; hosts: Set<string> } {
-  if (provider.key === 'manual-url') return { allowAny: true, hosts: new Set() };
+  if (provider.key === 'manual-url' || provider.key === 'manual-scrape') return { allowAny: true, hosts: new Set() };
   const hosts = new Set<string>();
   const add = (value: unknown): void => {
     if (typeof value !== 'string') return;

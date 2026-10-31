@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import * as scraper from '../services/scraper';
 import { db } from '../db';
+import { discoverySources } from '../db/discovery';
 import { requireAdmin } from '../middleware/require-admin';
 import { invalidateCarCache } from '../services/inventory';
-import { importCandidateUrls } from '../services/discovery/sync';
+import { importCandidateUrls, registerSources } from '../services/discovery/sync';
 import { __registerProvider } from '../services/discovery/providers';
 import { manualScrapeAdapter } from '../services/discovery/providers/manual-scrape';
 import type { ScrapedCar } from '../services/scraper';
@@ -33,6 +34,16 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
 
   // Register the manual-scrape provider if not already registered
   __registerProvider(manualScrapeAdapter);
+
+  // Manual scrape is an explicit administrator action, so its source must be
+  // usable even if it was left disabled in the Sources list. Enabling it here
+  // never starts a scheduled run: the adapter has no automated pass.
+  try {
+    await registerSources();
+    await discoverySources.setEnabled('manual-scrape', true);
+  } catch (err) {
+    console.error('manual-scrape enable error:', (err as Error).message);
+  }
 
   // Convert ScrapedCar items to the format expected by importCandidateUrls
   // Each item needs sourceKey and sourceUrl. The server will re-fetch each URL
