@@ -684,13 +684,6 @@
                         </div>
                     </div>
 
-                    <nav class="crm-bottom-nav" aria-label="CRM mobile navigation">
-                        <button type="button" data-crm-tab="overview"><i class="fas fa-house"></i><span>Home</span></button>
-                        <button type="button" data-crm-tab="dealers"><i class="fas fa-handshake"></i><span>Contacts</span></button>
-                        <button type="button" data-crm-tab="vehicles"><i class="fas fa-car-side"></i><span>Vehicles</span></button>
-                        <button type="button" data-crm-tab="activity"><i class="fas fa-clock-rotate-left"></i><span>Tasks</span></button>
-                        <button type="button" data-crm-tab="models"><i class="fas fa-ellipsis"></i><span>More</span></button>
-                    </nav>
                 </section>
 
                 <!-- ===== AI Tools ===== -->
@@ -881,6 +874,13 @@
                 </section>
 
             </main>
+
+            <nav class="app-bottom-nav" aria-label="Primary mobile navigation">
+                <a href="#/dashboard" data-view="dashboard"><i class="fas fa-house"></i><span>Home</span></a>
+                <a href="#/crm" data-view="crm"><i class="fas fa-address-book"></i><span>CRM</span></a>
+                <a href="#/inventory" data-view="inventory"><i class="fas fa-car-side"></i><span>Vehicles</span></a>
+                <button type="button" id="moreNavBtn"><i class="fas fa-ellipsis"></i><span>More</span></button>
+            </nav>
         </div>
     </div>
 

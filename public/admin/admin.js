@@ -2846,6 +2846,9 @@ function switchView(name, options = {}) {
         const isActive = a.dataset.view === name && (!a.dataset.tab || a.dataset.tab === pendingCrmTab);
         a.classList.toggle('active', isActive);
     });
+    document.querySelectorAll('.app-bottom-nav [data-view]').forEach((a) => {
+        a.classList.toggle('active', a.dataset.view === name);
+    });
 
     const meta = VIEWS[name];
     if ($('#pageTitle')) $('#pageTitle').textContent = meta.title;
@@ -2885,6 +2888,11 @@ function initRouter() {
         else app.classList.toggle('sidebar-collapsed');
     });
     $('#appScrim')?.addEventListener('click', closeNav);
+    $('#moreNavBtn')?.addEventListener('click', () => {
+        const app = $('#dashboard');
+        if (!app) return;
+        app.classList.add('nav-open');
+    });
 }
 
 /* ===== Shared render helpers ===== */
