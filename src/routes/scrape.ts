@@ -4,7 +4,8 @@ import { db } from '../db';
 import { discoverySources } from '../db/discovery';
 import { requireAdmin } from '../middleware/require-admin';
 import { invalidateCarCache } from '../services/inventory';
-import { importCandidateUrls, registerSources } from '../services/discovery/sync';
+import { importCandidateUrls, publishVehicle, registerSources } from '../services/discovery/sync';
+import { discoveredVehicles } from '../db/discovery';
 import { __registerProvider } from '../services/discovery/providers';
 import { manualScrapeAdapter } from '../services/discovery/providers/manual-scrape';
 import type { ScrapedCar } from '../services/scraper';
@@ -62,6 +63,34 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
   try {
     const results = await importCandidateUrls(importItems);
 
+    // Direct-publish mode requested by the owner: eligible scraped vehicles are
+    // published to Inventory automatically instead of waiting in Discovery.
+    // Safety gates still apply (powertrain eligibility, duplicate resolution,
+    // and RWF source currency); a vehicle that cannot be published is reported.
+    const published: number[] = [];
+    for (const result of results) {
+      if (!result.vehicleId || (result.outcome !== 'imported' && result.outcome !== 'updated' && result.outcome !== 'unchanged')) continue;
+      try {
+        const row = await discoveredVehicles.get(result.vehicleId);
+        if (!row) continue;
+        // Never auto-publish a vehicle flagged against a *different* record.
+        if (row.duplicate_of_id != null && row.duplicate_of_id !== result.vehicleId && row.duplicate_decision == null) continue;
+        if (row.duplicate_of_id === result.vehicleId) {
+          await discoveredVehicles.setDuplicate(result.vehicleId, null, row.duplicate_score, 'distinct');
+        }
+        const currency = String(row.source_currency || '').toUpperCase();
+        if (currency && currency !== 'RWF') continue;
+        if (!row.source_price || row.source_price <= 0) continue;
+        if (!row.retail_price_rwf || row.retail_price_rwf <= 0) {
+          await discoveredVehicles.setRetailPrice(result.vehicleId, row.source_price);
+        }
+        const pub = await publishVehicle(result.vehicleId, { actor: 'admin' });
+        if (pub.ok && pub.carId) published.push(pub.carId);
+      } catch (err) {
+        console.error('direct publish error:', (err as Error).message);
+      }
+    }
+
     const summary = {
       total: results.length,
       imported: results.filter((r) => r.outcome === 'imported').length,
@@ -73,6 +102,7 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
       blocked: results.filter((r) => r.outcome === 'blocked').length,
       refused: results.filter((r) => r.outcome === 'refused').length,
       errors: results.filter((r) => r.outcome === 'error').length,
+      published: published.length,
     };
 
     invalidateCarCache();
@@ -83,9 +113,11 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
       summary,
       results,
       message:
-        summary.imported + summary.updated > 0
-          ? `${summary.imported + summary.updated} vehicle(s) imported as drafts in Discovery. Review them at /admin/discovery?status=DISCOVERED`
-          : 'No vehicles were imported. Check results for details.',
+        summary.published > 0
+          ? `${summary.published} vehicle(s) imported and published to Inventory.`
+          : summary.imported + summary.updated > 0
+            ? `${summary.imported + summary.updated} vehicle(s) imported as drafts in Discovery. Review them at /admin/discovery?status=DISCOVERED`
+            : 'No vehicles were imported. Check results for details.',
       reviewUrl: '/admin/discovery?status=DISCOVERED',
     });
   } catch (err) {
