@@ -769,3 +769,62 @@ textarea { resize: vertical; }
 .empty-state i { font-size: 32px; margin-bottom: 12px; color: var(--text-dim); }
 .modal { box-shadow: 0 32px 80px -24px rgba(0,0,0,.9); }
 .app-header { backdrop-filter: blur(8px); }
+/* ===== CRM mobile-first ===== */
+.crm-quick-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 18px;
+}
+.crm-quick-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 72px;
+    padding: 10px 6px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text);
+    cursor: pointer;
+    transition: transform .15s ease, border-color .15s ease, background .15s ease;
+}
+.crm-quick-btn:hover { border-color: var(--border-2); transform: translateY(-2px); }
+.crm-quick-btn i { font-size: 20px; color: var(--color-primary); }
+.crm-quick-btn span { font-size: 12px; font-weight: 600; text-align: center; }
+.crm-bottom-nav {
+    display: none;
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    background: var(--bg-elev);
+    border-top: 1px solid var(--border);
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    z-index: 60;
+    justify-content: space-around;
+    gap: 4px;
+}
+.crm-bottom-nav button {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 4px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 11px;
+    cursor: pointer;
+}
+.crm-bottom-nav button i { font-size: 18px; }
+.crm-bottom-nav button.active { color: var(--color-primary); }
+@media (max-width: 900px) {
+    .crm-quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .crm-bottom-nav { display: flex; }
+    .app-main { padding-bottom: 88px; }
+}
+@media (max-width: 480px) {
+    .crm-quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

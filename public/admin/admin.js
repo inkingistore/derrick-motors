@@ -3406,6 +3406,9 @@ function crmSwitchTab(name) {
     document.querySelectorAll('#crmTabs .disc-tab').forEach((b) => {
         b.classList.toggle('active', b.dataset.crmTab === name);
     });
+    document.querySelectorAll('.crm-bottom-nav button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.crmTab === name);
+    });
     CRM_TABS.forEach((t) => {
         const p = $(`#crm-panel-${t}`);
         if (p) p.hidden = t !== name;
@@ -4970,6 +4973,10 @@ function initCrm() {
     if (!tabs) return;
 
     tabs.querySelectorAll('.disc-tab').forEach((b) =>
+        b.addEventListener('click', () => crmSwitchTab(b.dataset.crmTab))
+    );
+
+    document.querySelectorAll('.crm-quick-btn, .crm-bottom-nav button').forEach((b) =>
         b.addEventListener('click', () => crmSwitchTab(b.dataset.crmTab))
     );
 
