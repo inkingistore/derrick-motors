@@ -2813,7 +2813,7 @@ function initDiscovery() {
  * index.html; this only shows one at a time and runs its loader.
  * ==================================================================== */
 const VIEWS = {
-    dashboard: { title: 'Dashboard', subtitle: 'Business overview', load: () => loadDashboard() },
+    dashboard: { title: 'Admin Home', subtitle: 'Choose a workspace to manage Derrick Motors', load: () => loadDashboard() },
     inventory: { title: 'Vehicle Inventory', subtitle: 'Every vehicle in stock', load: () => loadCars() },
     leads: { title: 'Customers & Leads', subtitle: 'Saved by the AI assistant', load: () => { if (window.__loadLeads) window.__loadLeads(); } },
     testdrives: { title: 'Test Drives', subtitle: 'Filtered view of customer leads', load: () => loadTestDrives() },
