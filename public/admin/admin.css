@@ -744,3 +744,28 @@ textarea { resize: vertical; }
   .crm-row-actions .btn-ghost { flex: 1 1 auto; }
 }
 
+.nav-group { margin-bottom: 10px; }
+.nav-group-title { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-muted); padding: 8px 12px 4px; font-weight: 700; }
+.nav-subgroup { margin: 2px 0 4px 0; }
+.nav-subgroup > summary { list-style: none; cursor: pointer; }
+.nav-subgroup > summary::-webkit-details-marker { display: none; }
+.nav-subitems { padding-left: 8px; display: flex; flex-direction: column; gap: 3px; margin-top: 3px; }
+.nav-sub { font-size: 13px; }
+.nav-parent span { font-weight: 600; }
+/* ===== Phase 2 polish ===== */
+.panel, .settings-card, .metric {
+    transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+}
+.panel:hover, .settings-card:hover {
+    border-color: var(--border-2);
+    box-shadow: 0 16px 40px -20px rgba(0,0,0,.75);
+}
+.metric:hover { transform: translateY(-2px); }
+.cars-table tbody tr { transition: background .12s ease; }
+.cars-table tbody tr:hover { background: var(--hover); }
+.disc-card { transition: transform .18s ease, box-shadow .18s ease; }
+.disc-card:hover { transform: translateY(-2px); box-shadow: 0 16px 40px -20px rgba(0,0,0,.75); }
+.empty-state { padding: 40px 20px; text-align: center; color: var(--text-muted); }
+.empty-state i { font-size: 32px; margin-bottom: 12px; color: var(--text-dim); }
+.modal { box-shadow: 0 32px 80px -24px rgba(0,0,0,.9); }
+.app-header { backdrop-filter: blur(8px); }

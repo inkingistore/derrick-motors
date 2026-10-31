@@ -2827,10 +2827,12 @@ const VIEWS = {
 };
 
 let currentView = null;
+let pendingCrmTab = null;
 
 function viewFromHash() {
-    const m = String(window.location.hash || '').match(/^#\/([a-z-]+)/i);
+    const m = String(window.location.hash || '').match(/^#\/([a-z-]+)(?:\/([a-z-]+))?/i);
     const name = m ? m[1].toLowerCase() : 'dashboard';
+    if (name === 'crm' && m && m[2]) pendingCrmTab = m[2].toLowerCase();
     return VIEWS[name] ? name : 'dashboard';
 }
 
@@ -2841,7 +2843,8 @@ function switchView(name, options = {}) {
 
     document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${name}`; });
     document.querySelectorAll('.nav-item[data-view]').forEach((a) => {
-        a.classList.toggle('active', a.dataset.view === name);
+        const isActive = a.dataset.view === name && (!a.dataset.tab || a.dataset.tab === pendingCrmTab);
+        a.classList.toggle('active', isActive);
     });
 
     const meta = VIEWS[name];
@@ -2850,6 +2853,10 @@ function switchView(name, options = {}) {
     document.title = `${meta.title} · DERRICK Motors Admin`;
     closeNav();
     try { meta.load(); } catch (err) { /* a view loader must never blank the shell */ }
+    if (name === 'crm' && pendingCrmTab && typeof crmSwitchTab === 'function') {
+        crmSwitchTab(pendingCrmTab);
+        pendingCrmTab = null;
+    }
 }
 
 function closeNav() {
@@ -2858,7 +2865,19 @@ function closeNav() {
 }
 
 function initRouter() {
-    window.addEventListener('hashchange', () => switchView(viewFromHash()));
+    window.addEventListener('hashchange', () => {
+        const name = viewFromHash();
+        const tab = pendingCrmTab;
+        if (name === 'crm' && currentView === 'crm' && tab && typeof crmSwitchTab === 'function') {
+            crmSwitchTab(tab);
+            pendingCrmTab = null;
+            document.querySelectorAll('.nav-item[data-view="crm"]').forEach((a) => {
+                a.classList.toggle('active', !a.dataset.tab || a.dataset.tab === tab);
+            });
+            return;
+        }
+        switchView(name);
+    });
     $('#sidebarToggle')?.addEventListener('click', () => {
         const app = $('#dashboard');
         if (!app) return;
