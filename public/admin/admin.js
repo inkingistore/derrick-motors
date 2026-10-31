@@ -39,7 +39,17 @@ function showToast(message, type = 'success') {
 }
 
 function formatRWF(price) {
-    return 'RWF ' + Number(price || 0).toLocaleString('en-US');
+    return 'RWF ' + String(Number(price || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+// Lets admins type "34M" or "34.5M" instead of the full figure.
+function normalizePriceShorthand(raw) {
+    const text = String(raw || '').trim();
+    const match = text.match(/^(\d+(?:[.,]\d+)?)\s*(k|m|thousand|million)$/i);
+    if (!match) return Number(text.replace(/[^\d.]/g, '')) || 0;
+    const amount = parseFloat(match[1].replace(',', '.'));
+    const factor = /k|thousand/i.test(match[2]) ? 1000 : 1000000;
+    return Math.round(amount * factor);
 }
 
 const badgeColors = {
@@ -1056,7 +1066,7 @@ function initModal() {
         const payload = {
             name: $('#carName').value.trim(),
             category: $('#carCategory').value,
-            price: Number($('#carPrice').value),
+            price: normalizePriceShorthand($('#carPrice').value),
             year: Number($('#carYear').value),
             location: $('#carLocation').value.trim(),
             range: $('#carRange').value.trim(),
@@ -1903,7 +1913,7 @@ function discDraftCard(v) {
             <div><span>Completeness:</span> <strong>${v.data_completeness != null ? escapeHtml(v.data_completeness + '%') : '—'}</strong></div>
         </div>
         <div class="disc-inline-form" style="margin-top:10px">
-            <input type="number" min="1" step="1000" inputmode="numeric"
+            <input type="text" inputmode="numeric"
                 data-disc-price-input="${v.id}"
                 placeholder="Retail price in RWF"
                 aria-label="Retail price in RWF for ${escapeHtml(discTitle(v))}"
@@ -2303,7 +2313,7 @@ async function discSaveFields() {
 async function discSavePrice() {
     const id = discVehicle?.vehicle?.id;
     if (!id) return;
-    const value = Number(document.getElementById('disc-retail')?.value || 0);
+    const value = normalizePriceShorthand(document.getElementById('disc-retail')?.value || 0);
     await api(`/api/discovery/vehicles/${id}/price`, {
         method: 'POST',
         body: JSON.stringify({ retailPriceRwf: value })
@@ -2311,7 +2321,7 @@ async function discSavePrice() {
 }
 
 async function discSaveCardPrice(id, input, button) {
-    const value = Number(input?.value || 0);
+    const value = normalizePriceShorthand(input?.value || 0);
     if (!(value > 0)) {
         showToast('Enter a retail price greater than zero', 'error');
         input?.focus();
@@ -3255,6 +3265,13 @@ document.addEventListener('DOMContentLoaded', () => {
     initCrm();
     initInventoryControls();
     initDashboardActions();
+    // Let admins type "34M" / "34.5M" in any price field.
+    document.addEventListener('blur', function (e) {
+        var t = e.target;
+        if (t && (t.id === 'carPrice' || (t.hasAttribute && t.hasAttribute('data-disc-price-input')))) {
+            t.value = normalizePriceShorthand(t.value);
+        }
+    }, true);
     checkAuth();
 });
 
