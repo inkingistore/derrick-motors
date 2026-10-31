@@ -52,56 +52,17 @@
                 <img class="brand-logo-sm" src="/images/logo-mark.png" width="180" height="180" alt="DERRICK Motors">
             </div>
             <nav class="nav" aria-label="Admin sections">
-                <div class="nav-group">
-                    <div class="nav-group-title">Overview</div>
-                    <a class="nav-item" href="#/dashboard" data-view="dashboard"><i class="fas fa-gauge-high"></i><span>Dashboard</span></a>
-                </div>
-
-                <div class="nav-group">
-                    <div class="nav-group-title">CRM &amp; Relationships</div>
-                    <a class="nav-item" href="#/crm" data-view="crm" data-tab="overview"><i class="fas fa-gauge-high"></i><span>CRM Dashboard</span></a>
-                    <a class="nav-item" href="#/leads" data-view="leads"><i class="fas fa-users"></i><span>Customers &amp; Leads</span></a>
-                    <a class="nav-item" href="#/testdrives" data-view="testdrives"><i class="fas fa-calendar-check"></i><span>Test Drives</span></a>
-                    <details class="nav-subgroup" open>
-                        <summary class="nav-item nav-parent"><i class="fas fa-handshake"></i><span>Dealer Network</span></summary>
-                        <div class="nav-subitems">
-                            <a class="nav-item nav-sub" href="#/crm/dealers" data-view="crm" data-tab="dealers"><i class="fas fa-building"></i><span>Dealers</span></a>
-                            <a class="nav-item nav-sub" href="#/crm/models" data-view="crm" data-tab="models"><i class="fas fa-layer-group"></i><span>Vehicle Models</span></a>
-                            <a class="nav-item nav-sub" href="#/crm/vehicles" data-view="crm" data-tab="vehicles"><i class="fas fa-car-side"></i><span>Physical Vehicles</span></a>
-                            <a class="nav-item nav-sub" href="#/crm/offers" data-view="crm" data-tab="offers"><i class="fas fa-tags"></i><span>Dealer Offers</span></a>
-                            <a class="nav-item nav-sub" href="#/crm/offers" data-view="crm" data-tab="offers"><i class="fas fa-image"></i><span>Offer Photos</span></a>
-                            <a class="nav-item nav-sub" href="#/crm/duplicates" data-view="crm" data-tab="duplicates"><i class="fas fa-clone"></i><span>Duplicate Review</span></a>
-                            <a class="nav-item nav-sub" href="#/crm/activity" data-view="crm" data-tab="activity"><i class="fas fa-clock-rotate-left"></i><span>Activity History</span></a>
-                        </div>
-                    </details>
-                </div>
-
-                <div class="nav-group">
-                    <div class="nav-group-title">Vehicle Inventory</div>
-                    <a class="nav-item" href="#/inventory" data-view="inventory"><i class="fas fa-car-side"></i><span>Inventory</span></a>
-                </div>
-
-                <div class="nav-group">
-                    <div class="nav-group-title">Vehicle Sourcing</div>
-                    <a class="nav-item" href="#/catalogue" data-view="catalogue"><i class="fas fa-globe"></i><span>EV Catalogue &amp; Imports</span></a>
-                </div>
-
-                <div class="nav-group">
-                    <div class="nav-group-title">EV Operations</div>
-                    <a class="nav-item" href="#/charging" data-view="charging"><i class="fas fa-bolt"></i><span>Charging Stations</span></a>
-                </div>
-
-                <div class="nav-group">
-                    <div class="nav-group-title">Intelligence &amp; Reporting</div>
-                    <a class="nav-item" href="#/ai" data-view="ai"><i class="fas fa-robot"></i><span>AI Tools</span></a>
-                    <a class="nav-item" href="#/reports" data-view="reports"><i class="fas fa-chart-line"></i><span>Reports &amp; Analytics</span></a>
-                </div>
-
-                <div class="nav-group">
-                    <div class="nav-group-title">Configuration</div>
-                    <a class="nav-item" href="#/settings" data-view="settings"><i class="fas fa-palette"></i><span>Website Settings</span></a>
-                    <a class="nav-item" href="#/system" data-view="system"><i class="fas fa-gear"></i><span>System Settings</span></a>
-                </div>
+                <a class="nav-item" href="#/dashboard" data-view="dashboard"><i class="fas fa-gauge-high"></i><span>Dashboard</span></a>
+                <a class="nav-item" href="#/inventory" data-view="inventory"><i class="fas fa-car-side"></i><span>Vehicle Inventory</span></a>
+                <a class="nav-item" href="#/leads" data-view="leads"><i class="fas fa-users"></i><span>Customers &amp; Leads</span></a>
+                <a class="nav-item" href="#/testdrives" data-view="testdrives"><i class="fas fa-calendar-check"></i><span>Test Drives</span></a>
+                <a class="nav-item" href="#/charging" data-view="charging"><i class="fas fa-bolt"></i><span>EV Charging</span></a>
+                <a class="nav-item" href="#/catalogue" data-view="catalogue"><i class="fas fa-globe"></i><span>EV Catalogue &amp; Imports</span></a>
+                <a class="nav-item" href="#/crm" data-view="crm"><i class="fas fa-address-book"></i><span>CRM</span></a>
+                <a class="nav-item" href="#/ai" data-view="ai"><i class="fas fa-robot"></i><span>AI Tools</span></a>
+                <a class="nav-item" href="#/reports" data-view="reports"><i class="fas fa-chart-line"></i><span>Reports &amp; Analytics</span></a>
+                <a class="nav-item" href="#/settings" data-view="settings"><i class="fas fa-palette"></i><span>Website Settings</span></a>
+                <a class="nav-item" href="#/system" data-view="system"><i class="fas fa-gear"></i><span>System Settings</span></a>
             </nav>
             <div class="sidebar-foot">
                 <a class="nav-item" href="/" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i><span>View site</span></a>
@@ -132,51 +93,37 @@
                 <section class="view" id="view-dashboard" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>Admin Home</h2>
-                            <p class="muted">Choose a workspace to manage Derrick Motors.</p>
+                            <h2>Business overview</h2>
+                            <p class="muted">Live figures drawn from your inventory, leads and integrations.</p>
+                        </div>
+                        <div class="view-actions">
+                            <button type="button" class="btn-ghost" id="dashLeadsBtn"><i class="fas fa-inbox"></i> Review leads</button>
+                            <button type="button" class="btn-primary" id="dashAddCarBtn"><i class="fas fa-plus"></i> Add vehicle</button>
                         </div>
                     </div>
-                    <div class="home-module-grid">
-                        <a class="home-module-card" href="#/crm">
-                            <i class="fas fa-address-book"></i>
-                            <span>CRM &amp; Relationships</span>
-                            <small>Dealers, models, vehicles, offers and activity</small>
-                        </a>
-                        <a class="home-module-card" href="#/inventory">
-                            <i class="fas fa-car-side"></i>
-                            <span>Vehicle Inventory</span>
-                            <small>Published vehicles and stock</small>
-                        </a>
-                        <a class="home-module-card" href="#/catalogue">
-                            <i class="fas fa-globe"></i>
-                            <span>EV Catalogue &amp; Imports</span>
-                            <small>Discover and import EV drafts</small>
-                        </a>
-                        <a class="home-module-card" href="#/charging">
-                            <i class="fas fa-bolt"></i>
-                            <span>Charging Stations</span>
-                            <small>Source status and sync health</small>
-                        </a>
-                        <a class="home-module-card" href="#/ai">
-                            <i class="fas fa-robot"></i>
-                            <span>AI Tools</span>
-                            <small>Scrape and enrich inventory</small>
-                        </a>
-                        <a class="home-module-card" href="#/reports">
-                            <i class="fas fa-chart-line"></i>
-                            <span>Reports &amp; Analytics</span>
-                            <small>Business metrics and insights</small>
-                        </a>
-                        <a class="home-module-card" href="#/settings">
-                            <i class="fas fa-palette"></i>
-                            <span>Website Settings</span>
-                            <small>Public site configuration</small>
-                        </a>
-                        <a class="home-module-card" href="#/system">
-                            <i class="fas fa-gear"></i>
-                            <span>System Settings</span>
-                            <small>Integrations and health</small>
-                        </a>
+                    <div class="metric-grid" id="dashMetrics"></div>
+                    <div class="dash-cols">
+                        <div class="panel">
+                            <div class="panel-head">
+                                <h3>Recent inventory</h3>
+                                <a class="link-btn" href="#/inventory">View all</a>
+                            </div>
+                            <div id="dashRecentInventory" class="list-stack"></div>
+                        </div>
+                        <div class="panel">
+                            <div class="panel-head">
+                                <h3>Recent customer activity</h3>
+                                <a class="link-btn" href="#/leads">View all</a>
+                            </div>
+                            <div id="dashRecentLeads" class="list-stack"></div>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-head">
+                            <h3>Integration status</h3>
+                            <span class="muted small">Reported by the backend only</span>
+                        </div>
+                        <div id="dashIntegrations" class="list-stack"></div>
                     </div>
                 </section>
 
@@ -587,16 +534,6 @@
 
                             <!-- Dashboard -->
                             <section class="disc-panel" id="crm-panel-overview">
-                                <div class="crm-quick-actions">
-                                    <button type="button" class="crm-quick-btn" data-crm-tab="dealers"><i class="fas fa-plus"></i><span>Add Dealer</span></button>
-                                    <button type="button" class="crm-quick-btn" data-crm-tab="models"><i class="fas fa-plus"></i><span>Add Model</span></button>
-                                    <button type="button" class="crm-quick-btn" data-crm-tab="vehicles"><i class="fas fa-plus"></i><span>Add Vehicle</span></button>
-                                    <button type="button" class="crm-quick-btn" data-crm-tab="offers"><i class="fas fa-plus"></i><span>Add Offer</span></button>
-                                    <button type="button" class="crm-quick-btn" data-crm-tab="dealers"><i class="fas fa-handshake"></i><span>Dealers</span></button>
-                                    <button type="button" class="crm-quick-btn" data-crm-tab="vehicles"><i class="fas fa-car-side"></i><span>Vehicles</span></button>
-                                    <button type="button" class="crm-quick-btn" data-crm-tab="duplicates"><i class="fas fa-clone"></i><span>Duplicates</span></button>
-                                    <button type="button" class="crm-quick-btn" data-crm-tab="activity"><i class="fas fa-clock-rotate-left"></i><span>Activity</span></button>
-                                </div>
                                 <div class="metric-grid" id="crmMetrics"></div>
                                 <div class="settings-field" style="border-top:1px solid var(--border);margin-top:16px;padding-top:16px">
                                     <div class="settings-label">
@@ -683,7 +620,6 @@
                             </section>
                         </div>
                     </div>
-
                 </section>
 
                 <!-- ===== AI Tools ===== -->
@@ -874,13 +810,6 @@
                 </section>
 
             </main>
-
-            <nav class="app-bottom-nav" aria-label="Primary mobile navigation">
-                <a href="#/dashboard" data-view="dashboard"><i class="fas fa-house"></i><span>Home</span></a>
-                <a href="#/crm" data-view="crm"><i class="fas fa-address-book"></i><span>CRM</span></a>
-                <a href="#/inventory" data-view="inventory"><i class="fas fa-car-side"></i><span>Vehicles</span></a>
-                <button type="button" id="moreNavBtn"><i class="fas fa-ellipsis"></i><span>More</span></button>
-            </nav>
         </div>
     </div>
 
