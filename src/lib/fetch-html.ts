@@ -2,6 +2,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { config } from '../config';
 import { canFetch, type RobotsDecision } from './robots';
+import { looksLikeCookieChallenge, solveCookieChallenge } from './bot-cookie.js';
 
 /**
  * Outbound HTTP for discovery sources.
@@ -204,6 +205,48 @@ async function throttle(host: string, crawlDelaySec: number | null): Promise<voi
 }
 
 /* ------------------------------------------------------------------ */
+/* Per-host cookies                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Cookies are kept per host for the life of the process. Sites that gate a
+ * first visit behind a handshake (or set a session cookie on the landing page)
+ * then work for the pages that follow, without a browser.
+ */
+const cookiesByHost = new Map<string, Map<string, string>>();
+
+function cookieJar(host: string): Map<string, string> {
+  let jar = cookiesByHost.get(host);
+  if (!jar) {
+    jar = new Map();
+    cookiesByHost.set(host, jar);
+  }
+  return jar;
+}
+
+function cookieHeader(host: string): string {
+  const jar = cookiesByHost.get(host);
+  if (!jar || !jar.size) return '';
+  return [...jar.entries()].map(([name, value]) => `${name}=${value}`).join('; ');
+}
+
+function absorbSetCookies(host: string, headers: Headers): void {
+  const withList = headers as unknown as { getSetCookie?: () => string[] };
+  const lines =
+    typeof withList.getSetCookie === 'function'
+      ? withList.getSetCookie()
+      : headers.get('set-cookie')
+        ? [headers.get('set-cookie') as string]
+        : [];
+  const jar = cookieJar(host);
+  for (const line of lines) {
+    const pair = line.split(';')[0].trim();
+    const eq = pair.indexOf('=');
+    if (eq > 0) jar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Fetch                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -262,6 +305,7 @@ async function requestOnce(
   const retries = options.retries ?? config.discovery.maxRetries;
 
   let lastError: string | null = null;
+  let challengeSolved = false;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
     const controller = new AbortController();
@@ -269,6 +313,7 @@ async function requestOnce(
 
     try {
       if (options.counter) options.counter.count += 1;
+      const cookie = cookieHeader(parsed.hostname);
       const response = await fetch(url, {
         method: 'GET',
         redirect: 'manual',
@@ -277,9 +322,14 @@ async function requestOnce(
           'user-agent': config.discovery.userAgent,
           accept: options.accept ?? (asBuffer ? 'image/*' : 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.5'),
           'accept-language': 'en,zh-CN;q=0.8',
+          ...(cookie ? { cookie } : {}),
           ...options.headers,
         },
       });
+
+      // Session cookies are worth keeping even on an error response: a 403 is
+      // exactly where a bot check hands out its clearance cookie.
+      absorbSetCookies(parsed.hostname, response.headers);
 
       // Manual redirect handling: each hop is re-validated for protocol,
       // robots and destination address instead of trusting fetch to follow it.
@@ -345,13 +395,30 @@ async function requestOnce(
         };
       }
 
+      const text = asBuffer ? null : buffer.toString('utf8');
+
+      // A 2xx body can still be a "set a cookie and reload" handshake. Compute
+      // the cookies, keep them for the host, and repeat the request once.
+      if (text && !challengeSolved && looksLikeCookieChallenge(text)) {
+        const pairs = solveCookieChallenge(text, url);
+        if (pairs.length) {
+          const jar = cookieJar(parsed.hostname);
+          for (const { name, value } of pairs) jar.set(name, value);
+          challengeSolved = true;
+          clearTimeout(timer);
+          attempt -= 1; // the handshake retry does not use up a retry
+          await sleep(250);
+          continue;
+        }
+      }
+
       clearTimeout(timer);
       return {
         ok: true,
         status: response.status,
         url,
         contentType,
-        text: asBuffer ? null : buffer.toString('utf8'),
+        text,
         buffer: asBuffer ? buffer : null,
         bytes: buffer.byteLength,
         error: null,
@@ -385,4 +452,5 @@ export async function fetchBinary(url: string, options: SafeFetchOptions = {}): 
 /** Clears the per-host politeness state. Used between tests. */
 export function resetHostLocks(): void {
   hostChains.clear();
+  cookiesByHost.clear();
 }

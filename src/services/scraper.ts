@@ -7,6 +7,7 @@
 // No external website specific handler is required Ã¢â‚¬â€ it's domain-generic.
 
 import * as cheerio from 'cheerio';
+import { looksLikeCookieChallenge, solveCookieChallenge, type CookiePair } from '../lib/bot-cookie.js';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -101,7 +102,18 @@ function absorbCookies(host: string, resp: Response): void {
   }
 }
 
+function absorbCookiePairs(host: string, pairs: CookiePair[]): void {
+  if (!pairs.length) return;
+  const jar = jarFor(host);
+  for (const { name, value } of pairs) jar.set(name, value);
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Clears the per-host cookie jar. Used between tests. */
+export function resetCookieJar(): void {
+  cookieJar.clear();
+}
 
 interface FetchResult {
   status: number;
@@ -146,9 +158,24 @@ export async function fetchPage(url: string): Promise<string> {
       }
     }
     try {
-      const r = await httpGetOnce(url, HEADER_PROFILES[i]);
+      let r = await httpGetOnce(url, HEADER_PROFILES[i]);
+
+      // Some sites answer with a tiny "set a cookie and reload" handshake. It
+      // is larger than MIN_HTML_BYTES, so it used to be accepted as the page and
+      // silently produced zero cars. Solve it once and repeat the request with
+      // the cookies the handshake computed.
+      if (r.status >= 200 && r.status < 300 && looksLikeCookieChallenge(r.text)) {
+        const pairs = solveCookieChallenge(r.text, url);
+        if (pairs.length) {
+          absorbCookiePairs(new URL(url).hostname, pairs);
+          r = await httpGetOnce(url, HEADER_PROFILES[i]);
+        }
+      }
+
       lastStatus = r.status;
-      if (r.status >= 200 && r.status < 300 && r.text.length >= MIN_HTML_BYTES) return r.text;
+      if (r.status >= 200 && r.status < 300 && r.text.length >= MIN_HTML_BYTES && !looksLikeCookieChallenge(r.text)) {
+        return r.text;
+      }
       lastError = new Error(`Failed to fetch page: ${r.status} ${r.statusText}`);
       const retryable = r.status === 403 || r.status === 429 || r.status >= 500;
       const emptyBody = r.status >= 200 && r.status < 300;
@@ -387,7 +414,7 @@ function fromLooseObject(o: Record<string, unknown>, baseUrl: string): ScrapedCa
     brand: brand.slice(0, 60),
     modelDate: yearMatch ? yearMatch[1] : '',
     price,
-    currency: currency || 'RWF',
+    currency: currency || '',
     image: finalPipe[0] || '',
     gallery: finalPipe.slice(1),
     url: carUrl,
@@ -585,9 +612,14 @@ function fromJsonLd(node: Record<string, unknown>): ScrapedCar | null {
       additionalProperty.find((p) => /year|model date/i.test(String(p.name || '')))?.value ||
       ''
   );
-  const mileage = node.mileageFromOdometer
-    ? firstScalar((node.mileageFromOdometer as Record<string, unknown>).value)
-    : additionalProperty.find((p) => /mile|odometer/i.test(String(p.name || '')))?.value || '';
+  const rawMileage = node.mileageFromOdometer;
+  const mileage =
+    rawMileage != null
+      ? typeof rawMileage === 'object' && !Array.isArray(rawMileage)
+        ? firstScalar((rawMileage as Record<string, unknown>).value)
+        : firstScalar(rawMileage)
+      : additionalProperty.find((p) => /mile|odometer/i.test(String(p.name || '')))?.value || '';
+  const mileageDigits = String(mileage || '').replace(/[^\d]/g, '');
   const fuelType = String(node.fuelType || additionalProperty.find((p) => /fuel/i.test(String(p.name || '')))?.value || '');
   const transmission = String(node.vehicleTransmission || node.transmission || '');
   const bodyType = String(node.bodyType || node.vehicleConfiguration || '');
@@ -601,7 +633,7 @@ function fromJsonLd(node: Record<string, unknown>): ScrapedCar | null {
     String(offers?.priceCurrency || node.priceCurrency || '') ||
     detectCurrency(JSON.stringify(offers?.price ?? node.price ?? '')) ||
     detectCurrency(String(node.description || '')) ||
-    'RWF';
+    '';
 
   return {
     name: name.slice(0, 120),
@@ -612,7 +644,7 @@ function fromJsonLd(node: Record<string, unknown>): ScrapedCar | null {
     image,
     gallery,
     url: '',
-    mileage: String(mileage || ''),
+    mileage: mileageDigits,
     fuel: fuelType,
     body: bodyType,
     transmission,
@@ -1086,7 +1118,7 @@ function extractSingleCar(html: string, url: string, jsonCars: ScrapedCar[]): Sc
     gallery: merged.filter((u) => u !== hero).slice(0, MAX_GALLERY),
     url,
     source: 'json-ld',
-    currency: fromLd.currency || 'RWF',
+    currency: fromLd.currency || '',
   };
 
   // Fill gaps from the visible detail page (price/specs not in schema).
@@ -1225,7 +1257,7 @@ export async function scanCarUrl(url: string): Promise<{ siteName: string; count
             gallery: mergeImages(detailImgs, [hero]),
             url: l,
             source: 'detail',
-            currency: 'RWF',
+            currency: '',
           },
         ];
       })

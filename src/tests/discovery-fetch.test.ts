@@ -186,6 +186,27 @@ describe('fetchText', () => {
     expect(result.error).toBe('redirect-without-location');
   });
 
+  it('solves a cookie handshake and retries with the cookies it set', async () => {
+    const challenge = `<script>document.cookie="gate=ok;";location.href=location.href;</script>`;
+    const real = '<html><body>real listing page</body></html>';
+    let calls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string | URL, init?: RequestInit) => {
+        calls += 1;
+        const cookie = String((init?.headers as Record<string, string> | undefined)?.cookie ?? '');
+        return textResponse(cookie.includes('gate=ok') ? real : challenge, { headers: { 'content-type': 'text/html' } });
+      })
+    );
+
+    const result = await fetchText('https://example.com/gated', { respectRobots: false, retries: 0 });
+    expect(result.ok).toBe(true);
+    expect(result.text).toBe(real);
+    // One request for the handshake, one for the page: not a retry loop.
+    expect(calls).toBe(2);
+  });
+
   it('blocks a request when robots disallows it', async () => {
     vi.stubGlobal(
       'fetch',
