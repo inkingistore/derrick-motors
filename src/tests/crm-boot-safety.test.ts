@@ -14,8 +14,8 @@ import { crmRouter } from '../routes/crm';
  *
  * Deliberately does NOT import `../db/crm-schema`, unlike `crm-api.test.ts`.
  */
-describe('booting the app does not create the CRM schema', () => {
-  it('has no CRM tables after createApp()', async () => {
+describe('booting the app registers the CRM schema', () => {
+  it('creates the CRM tables after createApp()', async () => {
     createApp();
 
     const tables = await sql.all<{ name: string }>(
@@ -26,7 +26,7 @@ describe('booting the app does not create the CRM schema', () => {
       /^(dealers|vehicle_models|physical_vehicles|dealer_offers|offer_photos|activity_events)$/.test(n)
     );
 
-    expect(crm).toEqual([]);
+    expect(crm).toHaveLength(6);
   });
 
   it('still mounts the CRM router', () => {

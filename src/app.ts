@@ -24,6 +24,7 @@ import { adminPageRouter } from './routes/admin-page';
 import { pagesRouter } from './routes/pages';
 import { seoRouter } from './routes/seo';
 import { dbReady } from './db';
+import { ensureCrmSchema } from './db/crm-schema';
 
 /**
  * The old `.html` addresses are the same content as the clean URLs. A 301 tells
@@ -188,10 +189,11 @@ export function createApp(): Express {
   app.use('/api/charging', chargingRouter);
   app.use('/api/discovery', discoveryRouter);
   // Internal CRM: dealers, models, units, offers, photos, activity. Every route
-  // is `requireAdmin`; nothing here is reachable from the public site. Note that
-  // the router deliberately does NOT register its schema — the tables are created
-  // only where `crm-schema.ts` is imported explicitly (the isolated tests today),
-  // so wiring this in does not create tables anywhere.
+  // is `requireAdmin`; nothing here is reachable from the public site. The CRM
+  // schema is registered here as an additive init task, so the admin screens have
+  // tables to read and write. It creates only new CRM tables and never touches
+  // `cars`, `leads` or any public table.
+  ensureCrmSchema();
   app.use('/api/crm', crmRouter);
   app.use('/api/cron', cronRouter);
   app.use('/api/health', healthRouter);
