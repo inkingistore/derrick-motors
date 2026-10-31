@@ -16,18 +16,18 @@
         return '';
     }
 
+    // Only the facts a buyer actually needs to compare cars. Marketing copy,
+    // the brand (already in the title) and the always-electric fuel type are
+    // deliberately left out to keep the page readable.
     var SPEC_LABELS = {
         year: 'Umwaka',
-        fuel: 'Ingufu',
         transmission: 'Transmission',
         mileage: 'Kilometrage',
         range: 'Range',
         battery: 'Batiri',
         body: 'Ubwoko bw\'umubiri',
         color: 'Ibara',
-        condition: 'Imiterere',
-        location: 'Aho iherereye',
-        brand: 'Brand'
+        condition: 'Imiterere'
     };
 
     function specValue(c, key) {
@@ -114,8 +114,33 @@
             }).join('');
 
         var desc = document.getElementById('pdDesc');
-        desc.textContent = c.description || '';
-        desc.style.display = c.description ? '' : 'none';
+        var fullDesc = (c.description || '').trim();
+        desc.style.display = fullDesc ? '' : 'none';
+        if (!fullDesc) {
+            desc.textContent = '';
+        } else if (fullDesc.length <= 260) {
+            desc.textContent = fullDesc;
+        } else {
+            var shortDesc = fullDesc.slice(0, 260).replace(/\\s+\\S*$/, '') + '…';
+            desc.textContent = shortDesc;
+            var toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'pd-desc-toggle';
+            toggle.textContent = 'Soma byose';
+            toggle.style.cssText = 'margin-top:8px;background:none;border:none;color:var(--gold,#c9a227);cursor:pointer;font:inherit;padding:0;';
+            toggle.addEventListener('click', function () {
+                if (desc.dataset.expanded === '1') {
+                    desc.textContent = shortDesc;
+                    desc.dataset.expanded = '0';
+                    toggle.textContent = 'Soma byose';
+                } else {
+                    desc.textContent = fullDesc;
+                    desc.dataset.expanded = '1';
+                    toggle.textContent = 'Funga';
+                }
+            });
+            desc.parentNode.insertBefore(toggle, desc.nextSibling);
+        }
 
         // Gallery
         var imgs = imagesOf(c);
