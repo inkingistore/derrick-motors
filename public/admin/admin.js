@@ -1287,9 +1287,10 @@ function initAiTools() {
 
         try {
             const data = await api('/api/scrape/import', { method: 'POST', body: JSON.stringify({ items }) });
-            setStatus(scrapeStatus, `Imported ${data.imported} car(s).`);
-            if (data.imported) aiEnrichBox.style.display = 'block';
-            window.__lastImported = data.cars;
+            const done = (data.summary?.published || data.imported || data.drafts || 0);
+            setStatus(scrapeStatus, data.message || `Imported ${done} car(s).`);
+            if (done) aiEnrichBox.style.display = 'block';
+            window.__lastImported = [];
             loadCars();
             loadScrapedSites();
             scrapeResults.style.display = 'none';
