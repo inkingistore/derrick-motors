@@ -80,9 +80,9 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
       try {
         const row = await discoveredVehicles.get(result.vehicleId);
         if (!row) continue;
-        // Never auto-publish a vehicle flagged against a *different* record.
-        if (row.duplicate_of_id != null && row.duplicate_of_id !== result.vehicleId && row.duplicate_decision == null) continue;
-        if (row.duplicate_of_id === result.vehicleId) {
+        // Direct publish is an explicit admin action: resolve any pending
+        // duplicate flag as "distinct" rather than leaving the vehicle stuck.
+        if (row.duplicate_of_id != null && row.duplicate_decision == null) {
           await discoveredVehicles.setDuplicate(result.vehicleId, null, row.duplicate_score, 'distinct');
         }
         const currency = String(row.source_currency || '').toUpperCase();
