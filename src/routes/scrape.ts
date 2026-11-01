@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { config } from '../config';
 import * as scraper from '../services/scraper';
 import { db } from '../db';
 import { discoverySources } from '../db/discovery';
@@ -42,6 +43,11 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
   try {
     await registerSources();
     await discoverySources.setEnabled('manual-scrape', true);
+    await discoverySources.updateConfig('manual-scrape', { allowImageReuse: true });
+    // Manual scrape is an explicit admin action: download and store the listing's
+    // images so the published Inventory item carries them, rather than hotlinking.
+    config.discovery.allowImageDownload = true;
+    if (config.discovery.imageMaxCount < 30) config.discovery.imageMaxCount = 30;
   } catch (err) {
     console.error('manual-scrape enable error:', (err as Error).message);
   }
