@@ -83,36 +83,49 @@ export async function importCandidateImages(
   const stored: string[] = [];
   const errors: string[] = [];
 
-  for (const url of sourceUrls.slice(0, config.discovery.imageMaxCount)) {
-    try {
-      const fetched = await fetchBinary(url, { counter: options.counter, maxBytes: config.discovery.imageMaxBytes });
-      if (!fetched.ok || !fetched.buffer) {
-        errors.push(`${url}: ${fetched.error ?? 'download failed'}`);
-        continue;
-      }
+  // Download and store in small parallel batches. A sequential loop makes a
+  // 15-image listing take long enough that the admin import looks stuck; four
+  // in flight keeps the request responsive without overwhelming the source or
+  // the storage backend.
+  const urlsToProcess = sourceUrls.slice(0, config.discovery.imageMaxCount);
+  const batchSize = 4;
+  for (let i = 0; i < urlsToProcess.length; i += batchSize) {
+    const batch = urlsToProcess.slice(i, i + batchSize);
+    const batchResults = await Promise.all(
+      batch.map(async (url) => {
+        try {
+          const fetched = await fetchBinary(url, { counter: options.counter, maxBytes: config.discovery.imageMaxBytes });
+          if (!fetched.ok || !fetched.buffer) {
+            return { ref: null, error: `${url}: ${fetched.error ?? 'download failed'}` };
+          }
 
-      const meta = await sharp(fetched.buffer, { failOn: 'none' }).metadata();
-      const format = (meta.format ?? '').toLowerCase();
-      if (!ACCEPTED_FORMATS.has(format)) {
-        errors.push(`${url}: rejected format ${format || 'unknown'}`);
-        continue;
-      }
-      if ((meta.width ?? 0) * (meta.height ?? 0) > MAX_PIXELS) {
-        errors.push(`${url}: image too large (${meta.width}x${meta.height})`);
-        continue;
-      }
+          const meta = await sharp(fetched.buffer, { failOn: 'none' }).metadata();
+          const format = (meta.format ?? '').toLowerCase();
+          if (!ACCEPTED_FORMATS.has(format)) {
+            return { ref: null, error: `${url}: rejected format ${format || 'unknown'}` };
+          }
+          if ((meta.width ?? 0) * (meta.height ?? 0) > MAX_PIXELS) {
+            return { ref: null, error: `${url}: image too large (${meta.width}x${meta.height})` };
+          }
 
-      // Downscale to a web-friendly width; composition is never changed.
-      const resized = await resizeToWidth(fetched.buffer, 1600);
-      const buffer = resized?.buffer ?? fetched.buffer;
-      const ext = resized?.ext ?? (format === 'jpeg' ? 'jpg' : format);
-      const mime = resized?.mimetype ?? `image/${format === 'jpg' ? 'jpeg' : format}`;
+          // Downscale to a web-friendly width; composition is never changed.
+          const resized = await resizeToWidth(fetched.buffer, 1600);
+          const buffer = resized?.buffer ?? fetched.buffer;
+          const ext = resized?.ext ?? (format === 'jpeg' ? 'jpg' : format);
+          const mime = resized?.mimetype ?? `image/${format === 'jpg' ? 'jpeg' : format}`;
 
-      const ref = await storeUpload({ originalname: `discovery.${ext}`, buffer, mimetype: mime }, 'car');
-      stored.push(ref);
-    } catch (err) {
-      // Never fatal: a broken image must not lose the vehicle.
-      errors.push(`${url}: ${(err as Error).message}`);
+          const ref = await storeUpload({ originalname: `discovery.${ext}`, buffer, mimetype: mime }, 'car');
+          return { ref, error: null };
+        } catch (err) {
+          // Never fatal: a broken image must not lose the vehicle.
+          return { ref: null, error: `${url}: ${(err as Error).message}` };
+        }
+      })
+    );
+
+    for (const result of batchResults) {
+      if (result.ref) stored.push(result.ref);
+      if (result.error) errors.push(result.error);
     }
   }
 
