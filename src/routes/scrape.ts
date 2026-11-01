@@ -68,6 +68,7 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
     // Safety gates still apply (powertrain eligibility, duplicate resolution,
     // and RWF source currency); a vehicle that cannot be published is reported.
     const published: number[] = [];
+    const publishErrors: string[] = [];
     for (const result of results) {
       if (!result.vehicleId || (result.outcome !== 'imported' && result.outcome !== 'updated' && result.outcome !== 'unchanged')) continue;
       try {
@@ -86,8 +87,10 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
         }
         const pub = await publishVehicle(result.vehicleId, { actor: 'admin' });
         if (pub.ok && pub.carId) published.push(pub.carId);
+        else if (pub.error) publishErrors.push(pub.error);
       } catch (err) {
         console.error('direct publish error:', (err as Error).message);
+        publishErrors.push((err as Error).message);
       }
     }
 
@@ -115,9 +118,11 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
       message:
         summary.published > 0
           ? `${summary.published} vehicle(s) imported and published to Inventory.`
-          : summary.imported + summary.updated > 0
-            ? `${summary.imported + summary.updated} vehicle(s) imported as drafts in Discovery. Review them at /admin/discovery?status=DISCOVERED`
-            : 'No vehicles were imported. Check results for details.',
+          : publishErrors.length
+            ? `Imported, but could not publish: ${publishErrors[0]}`
+            : summary.imported + summary.updated > 0
+              ? `${summary.imported + summary.updated} vehicle(s) imported as drafts in Discovery. Review them at /admin/discovery?status=DISCOVERED`
+              : 'No vehicles were imported. Check results for details.',
       reviewUrl: '/admin/discovery?status=DISCOVERED',
     });
   } catch (err) {
