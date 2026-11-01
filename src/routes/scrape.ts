@@ -47,7 +47,9 @@ scrapeRouter.post('/import', requireAdmin, async (req, res) => {
     // Manual scrape is an explicit admin action: download and store the listing's
     // images so the published Inventory item carries them, rather than hotlinking.
     config.discovery.allowImageDownload = true;
-    if (config.discovery.imageMaxCount < 30) config.discovery.imageMaxCount = 30;
+    // Keep imports responsive on serverless runtimes; 12 images is the default
+    // budget and is enough for a complete gallery without timing out.
+    if (config.discovery.imageMaxCount > 12) config.discovery.imageMaxCount = 12;
   } catch (err) {
     console.error('manual-scrape enable error:', (err as Error).message);
   }
