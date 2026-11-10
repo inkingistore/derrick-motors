@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
 import { employees } from '../db/employees';
+import { whatsappConversations } from '../db/whatsapp-conversations';
 
 // eslint-disable-next-line prefer-const
 const WA_VERSION = (process.env.WA_API_VERSION || '').trim() || 'v21.0';
@@ -110,6 +111,14 @@ export async function handleWebhook(body: unknown, replyFn: (from: string, text:
         const employee = await employees.getById(number.employeeId);
         employeeActive = Boolean(employee && employee.status === 'active');
       }
+      // Look up the conversation early so AI can be paused for human takeover.
+      const conversation = await (async () => {
+        if (!messages || !Array.isArray(messages) || !messages.length) return null;
+        const first = messages[0] as { from?: string };
+        const from = String(first?.from || '');
+        if (!from) return null;
+        return whatsappConversations.findOpen(from, phoneNumberId, number?.employeeId ?? null);
+      })();
       if (Array.isArray(messages)) {
         for (const raw of messages) {
           const msg = raw as { id?: string; type?: string; from?: string; text?: { body?: string } };
@@ -120,6 +129,8 @@ export async function handleWebhook(body: unknown, replyFn: (from: string, text:
           const result: WhatsAppResult = { from, text, messageId: msg.id ? String(msg.id) : undefined, phoneNumberId, employeeId: number?.employeeId ?? null };
           if (!employeeActive) {
             result.error = 'Employee account suspended';
+          } else if (conversation?.handlingMode === 'human') {
+            result.error = 'Conversation is in human handling mode';
           } else {
             try {
               const reply = await replyFn(from, text, phoneNumberId);

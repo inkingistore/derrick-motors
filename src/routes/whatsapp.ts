@@ -6,6 +6,8 @@ import { requireAdmin } from '../middleware/require-admin';
 import { whatsappInbox } from '../db/whatsapp-inbox';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
 import { whatsappConversations, whatsappConversationNotes } from '../db/whatsapp-conversations';
+import { employees } from '../db/employees';
+import { activity } from '../db/activity';
 
 export const whatsappRouter = Router();
 
@@ -146,7 +148,8 @@ whatsappRouter.get('/conversations/:id', requireAdmin, async (req, res) => {
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
   if (!session.isAdmin && conversation.employeeId !== session.employeeId) return res.status(403).json({ error: 'Forbidden' });
   const notes = await whatsappConversationNotes.list(id);
-  res.json({ conversation, notes });
+  const activityEvents = await activity.list({ subjectType: 'whatsapp_conversation', subjectId: id, limit: 100 });
+  res.json({ conversation, notes, activity: activityEvents });
 });
 
 whatsappRouter.post('/conversations/:id/transfer', requireAdmin, async (req, res) => {
@@ -175,4 +178,57 @@ whatsappRouter.post('/conversations/:id/notes', requireAdmin, async (req, res) =
   const authorLabel = session.isAdmin ? 'Owner' : `Employee ${session.employeeId}`;
   const created = await whatsappConversationNotes.add({ conversationId: id, authorEmployeeId: session.employeeId ?? null, authorLabel, body: note });
   res.status(201).json({ note: created });
+});
+// Conversation thread messages.
+whatsappRouter.get('/conversations/:id/messages', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const conversation = await whatsappConversations.get(id);
+  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  if (!session.isAdmin && conversation.employeeId !== session.employeeId) return res.status(403).json({ error: 'Forbidden' });
+  const messages = await whatsappInbox.list({ phone: conversation.customerPhone, limit: 300 });
+  res.json({ conversation, messages: messages.reverse() });
+});
+
+// Manual reply from the assigned employee number.
+whatsappRouter.post('/conversations/:id/reply', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const conversation = await whatsappConversations.get(id);
+  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  if (!session.isAdmin && conversation.employeeId !== session.employeeId) return res.status(403).json({ error: 'Forbidden' });
+  if (!conversation.phoneNumberId) return res.status(400).json({ error: 'No WhatsApp number is assigned to this conversation' });
+  const number = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
+  if (!number || number.connectionStatus !== 'connected') return res.status(400).json({ error: 'The assigned WhatsApp number is not connected' });
+  if (number.employeeId !== null) {
+    const employee = await employees.getById(number.employeeId);
+    if (!employee || employee.status !== 'active') return res.status(400).json({ error: 'The assigned employee account is not active' });
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const text = String(body.body || '').trim();
+  if (!text) return res.status(400).json({ error: 'Message body is required' });
+  const sent = await whatsapp.sendText(conversation.customerPhone, text, conversation.phoneNumberId);
+  const sentMessage = sent && Array.isArray(sent.messages) ? sent.messages[0] : null;
+  const recorded = await whatsappInbox.record({ wamid: sentMessage?.id ? String(sentMessage.id) : null, phone: conversation.customerPhone, direction: 'outbound', body: text, status: 'sent', phoneNumberId: conversation.phoneNumberId, employeeId: conversation.employeeId });
+  await whatsappConversations.setHandlingMode(id, 'human', session.isAdmin ? 'admin' : `employee:${session.employeeId}`);
+  res.status(201).json({ message: recorded, sent });
+});
+
+// Explicit AI/human handling control.
+whatsappRouter.patch('/conversations/:id/handling', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const conversation = await whatsappConversations.get(id);
+  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  if (!session.isAdmin && conversation.employeeId !== session.employeeId) return res.status(403).json({ error: 'Forbidden' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const mode = String(body.mode || '').trim();
+  if (mode !== 'ai' && mode !== 'human') return res.status(400).json({ error: "mode must be 'ai' or 'human'" });
+  const actor = session.isAdmin ? 'admin' : `employee:${session.employeeId}`;
+  const updated = await whatsappConversations.setHandlingMode(id, mode, actor);
+  await activity.log({ subjectType: 'whatsapp_conversation', subjectId: id, actor, action: mode === 'human' ? 'human_takeover' : 'ai_resumed', toState: mode });
+  res.json({ conversation: updated });
 });

@@ -6,6 +6,9 @@ export const WHATSAPP_ADDITIONS: Array<[string, string, string]> = [
   ['whatsapp_messages', 'phone_number_id', 'TEXT'],
   ['whatsapp_messages', 'employee_id', 'INTEGER'],
   ['whatsapp_messages', 'conversation_id', 'INTEGER'],
+  ['whatsapp_conversations', 'handling_mode', "TEXT NOT NULL DEFAULT 'ai'"],
+  ['whatsapp_conversations', 'handling_changed_by', 'TEXT'],
+  ['whatsapp_conversations', 'handling_changed_at', 'TEXT'],
 ];
 
 let registered = false;

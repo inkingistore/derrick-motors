@@ -9,6 +9,9 @@ export interface WhatsAppConversation {
   phoneNumberId: string | null;
   customerPhone: string;
   status: 'open' | 'closed' | 'transferred';
+  handlingMode: 'ai' | 'human';
+  handlingChangedBy: string | null;
+  handlingChangedAt: string | null;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -16,7 +19,8 @@ export interface WhatsAppConversation {
 
 type Row = {
   id: number; public_id: string; customer_id: number | null; employee_id: number | null; phone_number_id: string | null;
-  customer_phone: string; status: string; created_at: string; updated_at: string; archived_at: string | null;
+  customer_phone: string; status: string; handling_mode: string; handling_changed_by: string | null; handling_changed_at: string | null;
+  created_at: string; updated_at: string; archived_at: string | null;
 };
 
 function shape(r: Row): WhatsAppConversation {
@@ -28,6 +32,9 @@ function shape(r: Row): WhatsAppConversation {
     phoneNumberId: r.phone_number_id,
     customerPhone: r.customer_phone,
     status: r.status as WhatsAppConversation['status'],
+    handlingMode: r.handling_mode === 'human' ? 'human' : 'ai',
+    handlingChangedBy: r.handling_changed_by,
+    handlingChangedAt: r.handling_changed_at,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     archivedAt: r.archived_at,
@@ -76,6 +83,10 @@ export const whatsappConversations = {
   },
   async touch(id: number) {
     await sql.run(`UPDATE whatsapp_conversations SET updated_at=${sql.nowExpr} WHERE id=?`, [id]);
+  },
+  async setHandlingMode(id: number, mode: 'ai' | 'human', actor: string) {
+    await sql.run(`UPDATE whatsapp_conversations SET handling_mode=?, handling_changed_by=?, handling_changed_at=${sql.nowExpr}, updated_at=${sql.nowExpr} WHERE id=?`, [mode, actor, id]);
+    return this.get(id);
   },
 };
 

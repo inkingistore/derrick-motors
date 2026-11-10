@@ -187,6 +187,7 @@ export const ACTIVITY_SUBJECTS = [
   'customer_referral',
   'commission_case',
   'commission_payout',
+  'whatsapp_conversation',
 ] as const;
 export type ActivitySubject = (typeof ACTIVITY_SUBJECTS)[number];
 
@@ -247,6 +248,8 @@ export const ACTIVITY_ACTIONS = [
   'commission_receipt_recorded',
   'commission_payout_approve',
   'commission_payout_mark_paid',
+  'human_takeover',
+  'ai_resumed',
 ] as const;
 export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
 

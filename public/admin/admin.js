@@ -3097,15 +3097,30 @@ async function loadWhatsAppConversations() {
 async function loadWhatsAppConversation(id) {
     selectedWhatsAppConversation = id;
     const notes = $('#waConversationNotes');
-    if (!notes) return;
+    const thread = $('#waThread');
+    const status = $('#waHandlingStatus');
     try {
         const data = await api(`/api/whatsapp/conversations/${id}`);
-        const list = data.notes || [];
-        notes.innerHTML = list.length
-            ? list.map((n) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(n.authorLabel || 'Staff')}</div><div class="row-meta">${escapeHtml(n.createdAt || '')}</div><div>${escapeHtml(n.body || '')}</div></div></div>`).join('')
-            : '<span class="settings-status">No internal notes yet.</span>';
+        if (status) {
+            status.textContent = data.conversation?.handlingMode === 'human' ? 'Human handling' : 'AI handling';
+            status.className = `status-pill ${data.conversation?.handlingMode === 'human' ? 'status-pending' : 'status-active'}`;
+        }
+        if (thread) {
+            const messages = await api(`/api/whatsapp/messages?phone=${encodeURIComponent(data.conversation?.customerPhone || '')}`);
+            const list = (messages.messages || []).slice().sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+            thread.innerHTML = list.length
+                ? list.map((m) => `<div class="list-row"><div class="row-main"><div class="row-title">${m.direction === 'inbound' ? 'Customer' : 'DERRICK Motors'}</div><div class="row-meta">${escapeHtml(new Date(m.createdAt).toLocaleString())} · ${escapeHtml(m.deliveryStatus || '')}</div><div>${escapeHtml(m.body || '')}</div></div></div>`).join('')
+                : '<span class="settings-status">No messages yet.</span>';
+        }
+        const noteList = data.notes || [];
+        if (notes) {
+            notes.innerHTML = noteList.length
+                ? noteList.map((n) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(n.authorLabel || 'Staff')}</div><div class="row-meta">${escapeHtml(n.createdAt || '')}</div><div>${escapeHtml(n.body || '')}</div></div></div>`).join('')
+                : '<span class="settings-status">No internal notes yet.</span>';
+        }
     } catch (err) {
-        notes.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load notes')}</span>`;
+        if (thread) thread.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load thread')}</span>`;
+        if (notes) notes.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load notes')}</span>`;
     }
 }
 
@@ -3125,6 +3140,51 @@ async function saveWhatsAppNote() {
         showToast(err.message, 'error');
     }
 }
+
+async function sendWhatsAppReply() {
+    if (!selectedWhatsAppConversation) {
+        showToast('Select a conversation first', 'error');
+        return;
+    }
+    const input = $('#waReplyInput');
+    const body = input?.value?.trim();
+    if (!body) return;
+    const btn = $('#waReplyBtn');
+    if (btn) btn.disabled = true;
+    try {
+        await api(`/api/whatsapp/conversations/${selectedWhatsAppConversation}/reply`, { method: 'POST', body: JSON.stringify({ body }) });
+        if (input) input.value = '';
+        await loadWhatsAppConversation(selectedWhatsAppConversation);
+        await loadWhatsAppInbox();
+    } catch (err) {
+        showToast(err.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function setWhatsAppHandling(mode) {
+    if (!selectedWhatsAppConversation) {
+        showToast('Select a conversation first', 'error');
+        return;
+    }
+    try {
+        await api(`/api/whatsapp/conversations/${selectedWhatsAppConversation}/handling`, { method: 'PATCH', body: JSON.stringify({ mode }) });
+        await loadWhatsAppConversation(selectedWhatsAppConversation);
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
+
+$('#waReplyBtn')?.addEventListener('click', sendWhatsAppReply);
+$('#waReplyInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendWhatsAppReply();
+    }
+});
+$('#waTakeoverBtn')?.addEventListener('click', () => setWhatsAppHandling('human'));
+$('#waResumeAiBtn')?.addEventListener('click', () => setWhatsAppHandling('ai'));
 
 const originalLoadWhatsAppInbox = loadWhatsAppInbox;
 loadWhatsAppInbox = async function () {

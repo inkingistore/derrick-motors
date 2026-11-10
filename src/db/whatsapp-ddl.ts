@@ -27,6 +27,9 @@ export const WHATSAPP_DDL = `
     phone_number_id TEXT,
     customer_phone TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'open',
+    handling_mode TEXT NOT NULL DEFAULT 'ai',
+    handling_changed_by TEXT,
+    handling_changed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     archived_at TEXT

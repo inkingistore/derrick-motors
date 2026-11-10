@@ -218,6 +218,18 @@
                         <div id="waConversationList" class="list-stack"></div>
                     </div>
                     <div class="panel" style="margin-bottom:16px">
+                        <div class="panel-head"><div><h3>Conversation thread</h3><p class="muted small">Chronological message history for the selected conversation.</p></div><span id="waHandlingStatus" class="status-pill">AI handling</span></div>
+                        <div id="waThread" class="list-stack" style="max-height:360px;overflow:auto"></div>
+                        <div class="disc-inline-form" style="margin-top:10px">
+                            <textarea id="waReplyInput" rows="2" placeholder="Reply to customer" aria-label="Reply message" style="flex:1"></textarea>
+                            <button type="button" class="btn-primary" id="waReplyBtn"><i class="fas fa-paper-plane"></i> Send</button>
+                        </div>
+                        <div class="disc-inline-form" style="margin-top:8px">
+                            <button type="button" class="btn-ghost" id="waTakeoverBtn"><i class="fas fa-user-check"></i> Take over (human)</button>
+                            <button type="button" class="btn-ghost" id="waResumeAiBtn"><i class="fas fa-robot"></i> Resume AI</button>
+                        </div>
+                    </div>
+                    <div class="panel" style="margin-bottom:16px">
                         <div class="panel-head"><div><h3>Internal notes</h3><p class="muted small">Visible only to authorized staff. Never sent to customers.</p></div></div>
                         <div id="waConversationNotes" class="list-stack"></div>
                         <div class="disc-inline-form" style="margin-top:10px">
