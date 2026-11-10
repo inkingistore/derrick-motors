@@ -5,7 +5,7 @@ import { join } from 'path';
 import { tmpdir } from 'node:os';
 import { scanCarUrl } from '../services/scraper';
 
-const DIR = join(tmpdir(), 'opencode', 'fixtures');
+const DIR = join(__dirname, 'fixtures', 'scraper');
 const html = readFileSync(join(DIR, 'detail-with-related.html'), 'utf8');
 const nestedHtml = readFileSync(join(DIR, 'detail-nested-mainentity.html'), 'utf8');
 
@@ -82,3 +82,4 @@ describe('single car detail URL', () => {
     expect(all.some((u) => /641886169/.test(u))).toBe(false);
   });
 });
+

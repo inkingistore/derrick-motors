@@ -38,6 +38,19 @@ export const CUSTOMER_DDL = `
       city              TEXT,
       country           TEXT DEFAULT 'RW',
       company           TEXT,
+      source_type       TEXT NOT NULL DEFAULT 'unknown',
+      source_review_status TEXT NOT NULL DEFAULT 'pending',
+      source_approved_by TEXT,
+      source_approved_at TEXT,
+      showroom_help_required INTEGER NOT NULL DEFAULT 0,
+      showroom_help_approved_by TEXT,
+      showroom_help_approved_at TEXT,
+      source_name       TEXT,
+      referrer_name     TEXT,
+      referrer_phone    TEXT,
+      vehicle_interest  TEXT,
+      budget_min        INTEGER,
+      budget_max        INTEGER,
       status            TEXT NOT NULL DEFAULT 'active',
                         -- prospect|active|inactive|archived
       notes             TEXT,
@@ -88,4 +101,18 @@ export const CUSTOMER_DDL = `
  * [table, column, column DDL] so an existing database gains a new field without
  * a rewrite. Empty today — the foundation is new.
  */
-export const CUSTOMER_ADDITIONS: Array<[string, string, string]> = [];
+export const CUSTOMER_ADDITIONS: Array<[string, string, string]> = [
+  ['customers', 'source_type', "TEXT NOT NULL DEFAULT 'unknown'"],
+  ['customers', 'source_review_status', "TEXT NOT NULL DEFAULT 'pending'"],
+  ['customers', 'source_approved_by', 'TEXT'],
+  ['customers', 'source_approved_at', 'TEXT'],
+  ['customers', 'showroom_help_required', 'INTEGER NOT NULL DEFAULT 0'],
+  ['customers', 'showroom_help_approved_by', 'TEXT'],
+  ['customers', 'showroom_help_approved_at', 'TEXT'],
+  ['customers', 'source_name', 'TEXT'],
+  ['customers', 'referrer_name', 'TEXT'],
+  ['customers', 'referrer_phone', 'TEXT'],
+  ['customers', 'vehicle_interest', 'TEXT'],
+  ['customers', 'budget_min', 'INTEGER'],
+  ['customers', 'budget_max', 'INTEGER'],
+];

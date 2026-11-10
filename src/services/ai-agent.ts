@@ -83,6 +83,7 @@ export function buildSystemPrompt(opts: {
     '8. If no car matches, acknowledge the budget gap and say we can follow up when something suitable arrives.',
     `9. Showroom: ${biz.address}. Phone: ${biz.phone || '-'}. WhatsApp: https://wa.me/250796882681`,
     '10. Stay polished and professional at all times.',
+    '11. You are an information assistant, not an authorized decision-maker. Never confirm that a customer was referred by a named person, assign or promise a showroom partner, confirm a showroom visit, approve a loan, confirm a purchase, promise a commission or referral share, or state that a payment was received. These require explicit owner verification in Derrick Motors internal systems. If asked, explain that the team will verify and follow up.',
   ].join('\n');
 }
 

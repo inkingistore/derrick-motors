@@ -11,6 +11,9 @@
  * warning on create, never a reason to merge them (C24-C26).
  */
 
+export const CUSTOMER_SOURCES = ['unknown', 'direct', 'website', 'whatsapp', 'walk_in', 'personal_referral', 'existing_customer', 'marketing', 'other'] as const;
+export type CustomerSource = (typeof CUSTOMER_SOURCES)[number];
+
 export const CUSTOMER_STATUSES = ['prospect', 'active', 'inactive', 'archived'] as const;
 export type CustomerStatus = (typeof CUSTOMER_STATUSES)[number];
 
@@ -35,6 +38,19 @@ export interface Customer {
   city: string | null;
   country: string;
   company: string | null;
+  sourceType: CustomerSource;
+  sourceReviewStatus: 'pending' | 'approved' | 'rejected';
+  sourceApprovedBy: string | null;
+  sourceApprovedAt: string | null;
+  showroomHelpRequired: boolean;
+  showroomHelpApprovedBy: string | null;
+  showroomHelpApprovedAt: string | null;
+  sourceName: string | null;
+  referrerName: string | null;
+  referrerPhone: string | null;
+  vehicleInterest: string | null;
+  budgetMin: number | null;
+  budgetMax: number | null;
   status: CustomerStatus;
   notes: string | null;
   /** Normalized name used only to *suggest* near-duplicates. Never a constraint. */

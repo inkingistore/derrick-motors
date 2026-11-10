@@ -25,6 +25,16 @@ import { pagesRouter } from './routes/pages';
 import { seoRouter } from './routes/seo';
 import { dbReady } from './db';
 import { ensureCrmSchema } from './db/crm-schema';
+import { ensureCustomerSchema } from './db/customer-schema';
+import { customersRouter } from './routes/customers';
+import { ensureEmployeeSchema } from './db/employee-schema';
+import { ensureWorkSchema } from './db/work-schema';
+import { tasksRouter } from './routes/tasks';
+import { financeRouter } from './routes/finance';
+import { loansRouter } from './routes/loans';
+import { ensureWhatsAppSchema } from './db/whatsapp-schema';
+import { ownerApprovalsRouter } from './routes/owner-approvals';
+import { showroomPartnershipsRouter } from './routes/showroom-partnerships';
 
 /**
  * The old `.html` addresses are the same content as the clean URLs. A 301 tells
@@ -194,7 +204,19 @@ export function createApp(): Express {
   // tables to read and write. It creates only new CRM tables and never touches
   // `cars`, `leads` or any public table.
   ensureCrmSchema();
+  // Customer 360 is additive and depends on the shared CRM activity_events table.
+  // Register it after CRM so both schemas are ready before protected requests run.
+  ensureCustomerSchema();
+  ensureEmployeeSchema();
+  ensureWorkSchema();
+  ensureWhatsAppSchema();
   app.use('/api/crm', crmRouter);
+  app.use('/api/customers', customersRouter);
+  app.use('/api/tasks', tasksRouter);
+  app.use('/api/finance', financeRouter);
+  app.use('/api/loans', loansRouter);
+  app.use('/api/owner-approvals', ownerApprovalsRouter);
+  app.use('/api/showroom-partnerships', showroomPartnershipsRouter);
   app.use('/api/cron', cronRouter);
   app.use('/api/health', healthRouter);
 

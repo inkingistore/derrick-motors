@@ -5,7 +5,7 @@ import { join } from 'path';
 import { tmpdir } from 'node:os';
 import { scanCarUrl } from '../services/scraper';
 
-const DIR = join(tmpdir(), 'opencode', 'fixtures');
+const DIR = join(__dirname, 'fixtures', 'scraper');
 const nextData = readFileSync(join(DIR, 'next-data.html'), 'utf8');
 const page1 = readFileSync(join(DIR, 'page1.html'), 'utf8');
 const page2 = readFileSync(join(DIR, 'page2.html'), 'utf8');
@@ -72,3 +72,4 @@ describe('listing pagination', () => {
     expect(result.count).toBeGreaterThanOrEqual(2);
   });
 });
+

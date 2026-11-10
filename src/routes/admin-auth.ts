@@ -7,6 +7,8 @@ import { upload } from '../lib/upload';
 import { resizeToWidth } from '../lib/resize';
 import { storeUpload, type UploadPurpose } from '../lib/storage';
 import { consumeRateLimit, clientIp } from '../lib/rate-limit';
+import { employees } from '../db/employees';
+import { EMPLOYEE_ROLES, type EmployeeRole } from '../services/employee-access';
 
 export const adminAuthRouter = Router();
 
@@ -63,8 +65,79 @@ adminAuthRouter.post('/logout', (req, res) => {
 });
 
 adminAuthRouter.get('/me', (req, res) => {
-  res.json({ isAdmin: !!(req.session && req.session.isAdmin) });
+  const session = (req as any).session || {};
+  if (session.isAdmin) return res.json({ isAdmin: true, employee: null });
+  if (!session.employeeId || !Number.isSafeInteger(session.authVersion)) return res.json({ isAdmin: false, employee: null });
+  employees.sessionIsValid(session.employeeId, session.authVersion).then((valid) => {
+    if (!valid) { (req as any).__clearStatelessSession?.(); return res.json({ isAdmin: false, employee: null }); }
+    return res.json({ isAdmin: false, employee: { id: session.employeeId, role: session.employeeRole } });
+  }).catch((err) => { console.error('[admin.me]', (err as Error).message); res.status(500).json({ error: 'Could not verify session' }); });
 });
+
+// Employee login is separate from the owner's legacy ADMIN_PASSWORD login.
+adminAuthRouter.post('/employee-login', async (req, res) => {
+  try {
+    const ip = clientIp(req);
+    const limit = await consumeRateLimit(`employee-login:${ip}`, config.auth.loginMaxAttempts, config.auth.loginWindowMs);
+    if (!limit.allowed) return res.status(429).json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    if (!email || !password || email.length > 200 || password.length > 200) return res.status(400).json({ error: 'Email and password are required' });
+    const employee = await employees.authenticate(email, password);
+    if (!employee) return res.status(401).json({ error: 'Invalid employee credentials' });
+    (req as any).__setStatelessSession?.({ isAdmin: false, employeeId: employee.id, employeeRole: employee.role, authVersion: employee.authVersion });
+    return res.json({ ok: true, employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, role: employee.role } });
+  } catch (err) {
+    console.error('[admin.employee-login] error:', (err as Error).message);
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
+// Employee administration is owner-only: employees cannot create peers or elevate roles.
+adminAuthRouter.get('/employees', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  try { res.json({ employees: await employees.list() }); } catch (err) { console.error('[admin.employees.list]', (err as Error).message); res.status(500).json({ error: 'Could not load employees' }); }
+});
+
+adminAuthRouter.post('/employees', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const body = req.body || {};
+  const fullName = String(body.fullName || '').trim();
+  const email = String(body.email || '').trim().toLowerCase();
+  const phone = body.phone == null ? null : String(body.phone).trim();
+  const role = String(body.role || '') as EmployeeRole;
+  const password = String(body.password || '');
+  if (fullName.length < 2 || fullName.length > 160) return res.status(400).json({ error: 'Full name must be 2–160 characters' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return res.status(400).json({ error: 'A valid email is required' });
+  if (!EMPLOYEE_ROLES.includes(role)) return res.status(400).json({ error: 'Invalid employee role' });
+  if (password.length < 12 || password.length > 200) return res.status(400).json({ error: 'Password must be at least 12 characters' });
+  try {
+    const employee = await employees.create({ fullName, email, phone, role, password });
+    return res.status(201).json({ employee });
+  } catch (err) {
+    const message = String((err as Error).message || '');
+    if (/unique|duplicate/i.test(message)) return res.status(409).json({ error: 'An employee with this email already exists' });
+    console.error('[admin.employees.create] error:', message);
+    return res.status(500).json({ error: 'Could not create employee' });
+  }
+});
+
+adminAuthRouter.patch('/employees/:id/status', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  const status = req.body?.status;
+  if (!Number.isSafeInteger(id) || id < 1 || !['active', 'disabled'].includes(status)) return res.status(400).json({ error: 'Valid employee id and status are required' });
+  try { const employee = await employees.setStatus(id, status); if (!employee) return res.status(404).json({ error: 'Employee not found' }); return res.json({ employee }); } catch (err) { console.error('[admin.employees.status]', (err as Error).message); return res.status(500).json({ error: 'Could not update employee status' }); }
+});
+
+adminAuthRouter.post('/employees/:id/reset-password', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  const password = String(req.body?.password || '');
+  if (!Number.isSafeInteger(id) || id < 1 || password.length < 12 || password.length > 200) return res.status(400).json({ error: 'Valid employee id and a password of at least 12 characters are required' });
+  try { const changed = await employees.resetPassword(id, password); if (!changed) return res.status(404).json({ error: 'Employee not found' }); return res.json({ ok: true }); } catch (err) { console.error('[admin.employees.password]', (err as Error).message); return res.status(500).json({ error: 'Could not reset employee password' }); }
+});
+
 
 // Upload an image (admin only). purpose=car -> /images/cars/, purpose=hero -> /images/hero/
 // On Vercel the image goes to Supabase Storage and `path` is an absolute URL.

@@ -61,6 +61,13 @@ describe('chat endpoint', () => {
 });
 
 describe('whatsapp webhook', () => {
+  it('keeps inbox and integration status private behind admin authentication', async () => {
+    const status = await request(app).get('/api/whatsapp/status');
+    const messages = await request(app).get('/api/whatsapp/messages');
+    expect(status.status).toBe(401);
+    expect(messages.status).toBe(401);
+  });
+
   it('accepts an unsigned delivery when no app secret is configured', async () => {
     const res = await request(app)
       .post('/api/whatsapp/webhook')

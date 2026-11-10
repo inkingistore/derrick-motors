@@ -26,10 +26,11 @@
         <div class="login-card">
             <div class="login-logo"><img src="/images/logo-mark.png" width="180" height="180" alt="DERRICK Motors"></div>
             <h1>DERRICK <span>Motors</span></h1>
-            <p class="login-sub">Admin Dashboard</p>
+            <p class="login-sub">Admin &amp; Employee Workspace</p>
             <form id="loginForm">
+                <input type="email" id="employeeEmail" placeholder="Work email" aria-label="Employee email" autocomplete="username" hidden>
                 <div class="password-field">
-                    <input type="password" id="password" placeholder="Enter admin password" aria-label="Admin password" required>
+                    <input type="password" id="password" placeholder="Enter admin password" aria-label="Password" autocomplete="current-password" required>
                     <button type="button" class="toggle-password" id="togglePassword" aria-label="Show password">
                         <i class="fas fa-eye"></i>
                     </button>
@@ -40,6 +41,7 @@
                     <i class="fas fa-arrow-right"></i>
                 </button>
             </form>
+            <button type="button" class="btn-ghost" id="loginModeToggle" style="width:100%;margin-top:12px">Sign in as employee</button>
         </div>
     </div>
 
@@ -52,17 +54,52 @@
                 <img class="brand-logo-sm" src="/images/logo-mark.png" width="180" height="180" alt="DERRICK Motors">
             </div>
             <nav class="nav" aria-label="Admin sections">
-                <a class="nav-item" href="#/dashboard" data-view="dashboard"><i class="fas fa-gauge-high"></i><span>Dashboard</span></a>
-                <a class="nav-item" href="#/inventory" data-view="inventory"><i class="fas fa-car-side"></i><span>Vehicle Inventory</span></a>
-                <a class="nav-item" href="#/leads" data-view="leads"><i class="fas fa-users"></i><span>Customers &amp; Leads</span></a>
-                <a class="nav-item" href="#/testdrives" data-view="testdrives"><i class="fas fa-calendar-check"></i><span>Test Drives</span></a>
-                <a class="nav-item" href="#/charging" data-view="charging"><i class="fas fa-bolt"></i><span>EV Charging</span></a>
+                <div class="nav-group">
+                    <div class="nav-group-title">Dashboard</div>
+                    <a class="nav-item" href="#/dashboard" data-view="dashboard"><i class="fas fa-gauge-high"></i><span>Main Dashboard</span></a>
+                </div>
 
-                <a class="nav-item" href="#/crm" data-view="crm"><i class="fas fa-address-book"></i><span>CRM</span></a>
-                <a class="nav-item" href="#/ai" data-view="ai"><i class="fas fa-robot"></i><span>AI Tools</span></a>
-                <a class="nav-item" href="#/reports" data-view="reports"><i class="fas fa-chart-line"></i><span>Reports &amp; Analytics</span></a>
-                <a class="nav-item" href="#/settings" data-view="settings"><i class="fas fa-palette"></i><span>Website Settings</span></a>
-                <a class="nav-item" href="#/system" data-view="system"><i class="fas fa-gear"></i><span>System Settings</span></a>
+                <div class="nav-group">
+                    <div class="nav-group-title">Customers &amp; Sales</div>
+                    <a class="nav-item" href="#/customers" data-view="customers"><i class="fas fa-user-group"></i><span>Customer Office</span></a>
+                    <a class="nav-item" href="#/leads" data-view="leads"><i class="fas fa-inbox"></i><span>Customer Inquiries</span></a>
+                    <a class="nav-item" href="#/testdrives" data-view="testdrives"><i class="fas fa-calendar-check"></i><span>Test Drives</span></a>
+                    <a class="nav-item" href="#/crm" data-view="crm"><i class="fas fa-address-book"></i><span>CRM &amp; Relationships</span></a>
+                </div>
+
+                <div class="nav-group">
+                    <div class="nav-group-title">Follow-up Center</div>
+                    <a class="nav-item" href="#/tasks" data-view="tasks"><i class="fas fa-list-check"></i><span>Tasks &amp; Reminders</span></a>
+                    <a class="nav-item owner-only" href="#/loans" data-view="loans"><i class="fas fa-building-columns"></i><span>Bank Follow-ups</span></a>
+                    <a class="nav-item owner-only" href="#/showroom-partnerships" data-view="showroom-partnerships"><i class="fas fa-handshake"></i><span>Showroom Follow-ups</span></a>
+                </div>
+
+                <div class="nav-group">
+                    <div class="nav-group-title">Vehicles &amp; Showrooms</div>
+                    <a class="nav-item" href="#/inventory" data-view="inventory"><i class="fas fa-car-side"></i><span>Vehicle Inventory</span></a>
+                    <a class="nav-item" href="#/charging" data-view="charging"><i class="fas fa-bolt"></i><span>Charging Stations</span></a>
+                </div>
+
+                <div class="nav-group">
+                    <div class="nav-group-title">Communication Center</div>
+                    <a class="nav-item owner-only" href="#/whatsapp" data-view="whatsapp"><i class="fab fa-whatsapp"></i><span>WhatsApp Inbox</span></a>
+                    <a class="nav-item" href="#/ai" data-view="ai"><i class="fas fa-robot"></i><span>AI Assistant</span></a>
+                </div>
+
+                <div class="nav-group">
+                    <div class="nav-group-title">Purchase &amp; Financing</div>
+                    <a class="nav-item owner-only" href="#/finance" data-view="finance"><i class="fas fa-wallet"></i><span>Finance Desk</span></a>
+                    <a class="nav-item owner-only" href="#/loans" data-view="loans"><i class="fas fa-building-columns"></i><span>Loan Applications</span></a>
+                </div>
+
+                <div class="nav-group">
+                    <div class="nav-group-title">Management</div>
+                    <a class="nav-item owner-only" href="#/employees" data-view="employees"><i class="fas fa-user-shield"></i><span>Employee Management</span></a>
+                    <a class="nav-item owner-only" href="#/approvals" data-view="approvals"><i class="fas fa-clipboard-check"></i><span>Owner Approvals</span></a>
+                    <a class="nav-item" href="#/reports" data-view="reports"><i class="fas fa-chart-line"></i><span>Reports &amp; Analytics</span></a>
+                    <a class="nav-item" href="#/settings" data-view="settings"><i class="fas fa-palette"></i><span>Website Settings</span></a>
+                    <a class="nav-item" href="#/system" data-view="system"><i class="fas fa-gear"></i><span>System Settings</span></a>
+                </div>
             </nav>
             <div class="sidebar-foot">
                 <a class="nav-item" href="/" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i><span>View site</span></a>
@@ -89,42 +126,94 @@
 
             <main class="app-main">
 
-                <!-- ===== Dashboard ===== -->
-                <section class="view" id="view-dashboard" hidden>
-                    <div class="view-head">
+                <!-- ===== Executive Overview ===== -->
+                <section class="view executive-view" id="view-dashboard" hidden>
+                    <div class="executive-welcome">
                         <div>
-                            <h2>Business overview</h2>
-                            <p class="muted">Live figures drawn from your inventory, leads and integrations.</p>
+                            <span class="eyebrow">DERRICK MOTORS · DIGITAL HEAD OFFICE</span>
+                            <h2>Executive Overview</h2>
+                            <p class="muted">A clear view of customers, operations and business performance.</p>
                         </div>
-                        <div class="view-actions">
-                            <button type="button" class="btn-ghost" id="dashLeadsBtn"><i class="fas fa-inbox"></i> Review leads</button>
-                            <button type="button" class="btn-primary" id="dashAddCarBtn"><i class="fas fa-plus"></i> Add vehicle</button>
+                        <div class="executive-context">
+                            <span class="context-label">REPORTING PERIOD</span>
+                            <strong id="dashCurrentMonth">This month</strong>
+                            <span class="muted small">Live records · refreshed when this page opens</span>
                         </div>
                     </div>
-                    <div class="metric-grid" id="dashMetrics"></div>
-                    <div class="dash-cols">
-                        <div class="panel">
-                            <div class="panel-head">
-                                <h3>Recent inventory</h3>
-                                <a class="link-btn" href="#/inventory">View all</a>
-                            </div>
-                            <div id="dashRecentInventory" class="list-stack"></div>
-                        </div>
-                        <div class="panel">
-                            <div class="panel-head">
-                                <h3>Recent customer activity</h3>
-                                <a class="link-btn" href="#/leads">View all</a>
-                            </div>
+                    <div class="view-actions executive-actions">
+                        <button type="button" class="btn-ghost" id="dashLeadsBtn"><i class="fas fa-inbox"></i> Review inquiries</button>
+                        <button type="button" class="btn-primary" id="dashAddCarBtn"><i class="fas fa-plus"></i> Add vehicle</button>
+                        <button type="button" class="btn-ghost" id="dashCreateFollowupBtn"><i class="fas fa-list-check"></i> Create Follow-up</button>
+                        <button type="button" class="btn-ghost" id="dashSearchVehicleBtn"><i class="fas fa-magnifying-glass"></i> Search Vehicle</button>
+                    </div>
+
+                    <div class="executive-work-grid">
+                        <section class="panel executive-panel">
+                            <div class="panel-head"><div><span class="eyebrow">TODAY'S FOLLOW-UPS</span><h3>Due Today</h3></div><span class="muted small">Open tasks</span></div>
+                            <div id="dashTodayFollowups" class="list-stack"></div>
+                        </section>
+                        <section class="panel executive-panel">
+                            <div class="panel-head"><div><span class="eyebrow">OVERDUE FOLLOW-UPS</span><h3>Overdue</h3></div><span class="muted small">Needs attention</span></div>
+                            <div id="dashOverdueFollowups" class="list-stack"></div>
+                        </section>
+                    </div>
+
+                    <div class="executive-work-grid">
+                        <section class="panel executive-panel">
+                            <div class="panel-head"><div><span class="eyebrow">UPCOMING FOLLOW-UPS</span><h3>Upcoming</h3></div><span class="muted small">Later</span></div>
+                            <div id="dashUpcomingFollowups" class="list-stack"></div>
+                        </section>
+                        <section class="panel executive-panel">
+                            <div class="panel-head"><div><span class="eyebrow">NEW INQUIRIES</span><h3>Recent Leads</h3></div><span class="muted small">Latest</span></div>
                             <div id="dashRecentLeads" class="list-stack"></div>
-                        </div>
+                        </section>
                     </div>
-                    <div class="panel">
-                        <div class="panel-head">
-                            <h3>Integration status</h3>
-                            <span class="muted small">Reported by the backend only</span>
-                        </div>
-                        <div id="dashIntegrations" class="list-stack"></div>
+
+                    <div class="section-heading"><div><span class="eyebrow">BUSINESS PULSE</span><h3>Executive KPIs</h3></div><span class="muted small">Unavailable figures stay clearly marked until their records exist.</span></div>
+                    <div class="metric-grid executive-metrics" id="dashMetrics"></div>
+
+                    <div class="executive-section-head"><div><span class="eyebrow">FINANCE DESK</span><h3>Financial Overview</h3></div><span class="data-integrity-note"><i class="fas fa-shield-halved"></i> Verified receipts only</span></div>
+                    <div class="finance-grid" id="dashFinanceMetrics">
+                        <div class="finance-metric"><span>Commission received</span><strong>Not available</strong><small>Commission receipt records are not connected yet.</small></div>
+                        <div class="finance-metric"><span>Expected commission</span><strong>Not available</strong><small>Pending deal agreements are not connected yet.</small></div>
+                        <div class="finance-metric"><span>Showroom partner payouts</span><strong>Not available</strong><small>Partner payout records are not connected yet.</small></div>
+                        <div class="finance-metric"><span>Referral rewards payable</span><strong>Not available</strong><small>Approved reward records are not connected yet.</small></div>
+                        <div class="finance-metric"><span>Derrick Motors net commission</span><strong>Not available</strong><small>Calculated from verified receipts and approved shares.</small></div>
+                        <div class="finance-metric"><span>Outstanding commission</span><strong>Not available</strong><small>Unpaid commission balances are not connected yet.</small></div>
                     </div>
+
+                    <div class="executive-work-grid">
+                        <section class="panel executive-panel">
+                            <div class="panel-head"><div><span class="eyebrow">ATTENTION REQUIRED</span><h3>Priority Attention</h3></div><span class="attention-indicator"><i class="fas fa-circle"></i> Live</span></div>
+                            <div class="executive-empty"><span class="empty-icon"><i class="fas fa-bell"></i></span><strong>No verified priority feed yet</strong><p>Loan decisions, stale showroom referrals, at-risk deals and unpaid commissions will be flagged here once those records are available.</p></div>
+                        </section>
+                    </div>
+
+                    <section class="panel pipeline-panel">
+                        <div class="panel-head"><div><span class="eyebrow">SALES OPERATIONS</span><h3>Customer Pipeline</h3></div><span class="muted small">Workflow stages · counts pending CRM activation</span></div>
+                        <div class="pipeline-stages">
+                            <div><span class="pipeline-dot"></span><strong>New inquiry</strong><small>Lead received</small></div>
+                            <div><span class="pipeline-dot"></span><strong>Qualified</strong><small>Needs confirmed</small></div>
+                            <div><span class="pipeline-dot"></span><strong>Vehicle matching</strong><small>Options shortlisted</small></div>
+                            <div><span class="pipeline-dot"></span><strong>Showroom visit</strong><small>Visit confirmed</small></div>
+                            <div><span class="pipeline-dot"></span><strong>Financing</strong><small>Bank decision</small></div>
+                            <div><span class="pipeline-dot"></span><strong>Purchase complete</strong><small>Sale verified</small></div>
+                        </div>
+                    </section>
+
+                    <div class="section-heading"><div><span class="eyebrow">DAILY OPERATIONS</span><h3>Recent Activity</h3></div></div>
+                    <div class="dash-cols">
+                        <div class="panel"><div class="panel-head"><h3>Recent vehicle inventory</h3><a class="link-btn" href="#/inventory">View all</a></div><div id="dashRecentInventory" class="list-stack"></div></div>
+                        <div class="panel"><div class="panel-head"><h3>Recent customer inquiries</h3><a class="link-btn" href="#/leads">View all</a></div><div id="dashRecentLeads" class="list-stack"></div></div>
+                    </div>
+                    <section class="panel"><div class="panel-head"><div><span class="eyebrow">SYSTEM HEALTH</span><h3>Integration Status</h3></div><span class="muted small">Reported by the backend only</span></div><div id="dashIntegrations" class="list-stack"></div></section>
+                </section>
+
+                <!-- ===== Official WhatsApp Business Inbox ===== -->
+                <section class="view" id="view-whatsapp" hidden>
+                    <div class="view-head"><div><h2>WhatsApp Business Inbox</h2><p class="muted">Conversation history received through the official Meta Cloud API.</p></div><div class="view-actions"><button class="btn-ghost" id="waRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div></div>
+                    <div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Connection status</h3><p class="muted small">Webhook signature verification and API configuration</p></div><span id="waConnectionStatus" class="status-pill">Checking…</span></div><div id="waConnectionDetails" class="muted small">Loading integration status…</div></div>
+                    <div class="panel"><div class="panel-head"><div><h3>Recent messages</h3><p class="muted small">Incoming and outgoing messages from the official business number.</p></div><input id="waPhoneFilter" type="search" placeholder="Filter by phone number" aria-label="Filter WhatsApp by phone" style="max-width:240px"></div><div class="table-wrap"><table class="cars-table"><thead><tr><th>Time</th><th>Customer / Phone</th><th>Direction</th><th>Message</th><th>Status</th></tr></thead><tbody id="waMessageRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
                 </section>
 
                 <!-- ===== Vehicle Inventory ===== -->
@@ -203,6 +292,52 @@
                     </div>
                 </section>
 
+                <!-- ===== Customer 360 ===== -->
+                <section class="view" id="view-customers" hidden>
+                    <div class="view-head">
+                        <div><h2>Customer Office</h2><p class="muted">Canonical customer profiles. Original inquiries remain preserved separately.</p></div>
+                        <div class="view-actions"><button class="btn-ghost" id="customerRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    </div>
+                    <div class="panel customer-create-panel">
+                        <div class="panel-head"><div><span class="eyebrow">CUSTOMER 360</span><h3>Add customer</h3></div><span class="muted small">Internal · Admin only</span></div>
+                        <form id="customerCreateForm" class="customer-create-form">
+                            <label>Full name<input name="name" maxlength="200" required placeholder="Customer full name"></label>
+                            <label>Phone<input name="phone" maxlength="40" placeholder="+250…"></label>
+                            <label>WhatsApp<input name="whatsapp" maxlength="40" placeholder="WhatsApp number"></label>
+                            <label>Email<input name="email" type="email" maxlength="200" placeholder="name@example.com"></label>
+                            <label>City<input name="city" maxlength="100" placeholder="Kigali"></label>
+                            <label>Location<input name="location" maxlength="200" placeholder="Area / sector"></label>
+                            <label>Customer source<select name="sourceType"><option value="unknown">Not recorded</option><option value="direct">Direct</option><option value="website">Website</option><option value="whatsapp">WhatsApp</option><option value="walk_in">Walk-in</option><option value="personal_referral">Personal referral</option><option value="existing_customer">Existing customer</option><option value="marketing">Marketing</option><option value="other">Other</option></select></label>
+                            <label>Source / campaign<input name="sourceName" maxlength="200" placeholder="e.g. TikTok campaign"></label>
+                            <label>Referrer name<input name="referrerName" maxlength="200" placeholder="Who introduced the customer?"></label>
+                            <label>Referrer phone<input name="referrerPhone" maxlength="40" placeholder="+250…"></label>
+                            <label>Vehicle interest<input name="vehicleInterest" maxlength="300" placeholder="e.g. BYD Song Plus"></label>
+                            <label>Minimum budget (RWF)<input name="budgetMin" type="number" min="0" step="1" placeholder="e.g. 25000000"></label>
+                            <label>Maximum budget (RWF)<input name="budgetMax" type="number" min="0" step="1" placeholder="e.g. 35000000"></label>
+                            <label class="customer-notes-field">Notes<textarea name="notes" maxlength="4000" rows="2" placeholder="Initial customer context (avoid sensitive documents here)"></textarea></label>
+                            <div class="customer-form-actions"><button class="btn-primary" type="submit"><i class="fas fa-plus"></i> Create customer</button><span class="muted small" id="customerCreateStatus" role="status"></span></div>
+                        </form>
+                    </div>
+                    <div class="panel customer-work-panel">
+                        <div class="panel-head"><div><span class="eyebrow">FOLLOW-UP MANAGEMENT</span><h3>Create a customer follow-up</h3></div><span class="muted small">Tasks are assigned to an employee</span></div>
+                        <form id="taskCreateForm" class="customer-create-form">
+                            <label>Customer<select id="taskCustomerId" name="customerId" required><option value="">Select customer</option></select></label>
+                            <label id="taskEmployeeField">Assigned employee<select id="taskEmployeeId" name="employeeId"><option value="">Select employee</option></select></label>
+                            <label>Task title<input name="title" maxlength="180" required placeholder="Call customer about financing"></label>
+                            <label>Due date &amp; time<input name="dueAt" type="datetime-local" required></label>
+                            <label>Priority<select name="priority"><option value="normal">Normal</option><option value="low">Low</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+                            <label class="customer-notes-field">Details<textarea name="description" maxlength="2000" rows="2" placeholder="What needs to happen next?"></textarea></label>
+                            <div class="customer-form-actions"><button class="btn-primary" type="submit"><i class="fas fa-calendar-plus"></i> Create follow-up</button><span class="muted small" id="taskCreateStatus" role="status"></span></div>
+                        </form>
+                        <div class="panel-head"><h3>Open follow-ups</h3><button type="button" class="btn-ghost btn-sm" id="taskRefresh">Refresh tasks</button></div>
+                        <div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Customer</th><th>Employee</th><th>Due</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
+                    </div>
+                    <div class="panel">
+                        <div class="toolbar"><label class="search-field"><i class="fas fa-magnifying-glass"></i><input id="customerSearch" type="search" placeholder="Search name, phone or email…" aria-label="Search customers"></label><select id="customerStatusFilter" aria-label="Filter customers"><option value="">All active records</option><option value="prospect">Prospect</option><option value="active">Active</option><option value="inactive">Inactive</option></select><span class="muted small" id="customerCount"></span></div>
+                        <div class="table-wrap"><table class="cars-table"><thead><tr><th>Customer</th><th>Phone</th><th>WhatsApp</th><th>Status</th><th>Created</th><th>Assignment</th><th>Action</th></tr></thead><tbody id="customerTableBody"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
+                    </div>
+                </section>
+
                 <!-- ===== Customers & Leads ===== -->
                 <section class="view" id="view-leads" hidden>
                     <div class="view-head">
@@ -223,6 +358,82 @@
                             <span class="settings-status">Loading…</span>
                         </div>
                     </div>
+                </section>
+
+                <!-- ===== Employee Management ===== -->
+                <section class="view" id="view-employees" hidden>
+                    <div class="view-head"><div><h2>Employee Management</h2><p class="muted">Create individual staff accounts and control access by role.</p></div><button class="btn-ghost" id="employeeRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="settings-card"><div class="settings-body">
+                        <div class="settings-field"><div class="settings-label"><strong>Add employee</strong><span>Use a unique work email and a strong temporary password.</span></div>
+                            <div class="crm-form-grid">
+                                <label>Full name<input id="employeeName" type="text" maxlength="160" placeholder="Employee full name"></label>
+                                <label>Work email<input id="employeeEmailNew" type="email" maxlength="200" placeholder="name@company.com"></label>
+                                <label>Phone (optional)<input id="employeePhone" type="tel" maxlength="40" placeholder="+250..."></label>
+                                <label>Role<select id="employeeRole"><option value="sales">Sales</option><option value="finance">Finance</option><option value="operations">Operations</option><option value="viewer">Viewer</option></select></label>
+                                <label>Temporary password<input id="employeePassword" type="password" minlength="12" maxlength="200" placeholder="At least 12 characters"></label>
+                            </div>
+                            <div class="inline-actions"><button class="btn-primary" id="employeeCreate"><i class="fas fa-user-plus"></i> Create employee</button><span class="settings-status" id="employeeStatus"></span></div>
+                        </div>
+                    </div></div>
+                    <div class="panel"><div class="panel-head"><h3>Team accounts</h3><span class="muted small" id="employeeCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody id="employeeRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
+                    <div class="notice"><i class="fas fa-shield-halved"></i><div><strong>Access is restricted by role.</strong> Finance and task permissions are reserved for the modules that will be connected later. Employees cannot manage other employee accounts.</div></div>
+                </section>
+
+                <!-- ===== Owner Approval Center ===== -->
+                <section class="view" id="view-approvals" hidden>
+                    <div class="view-head"><div><h2>Owner Approval Center</h2><p class="muted">Review customer source, showroom assistance and commission terms before they become approved business records.</p></div><button class="btn-ghost" id="approvalsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="notice"><i class="fas fa-shield-halved"></i><div><strong>Owner decisions only.</strong> AI and employees may suggest information, but they cannot approve customer sources, showroom assistance or financial sharing terms.</div></div>
+                    <div class="panel"><div class="panel-head"><h3>Customer source &amp; showroom assistance</h3><span class="muted small" id="approvalCustomerCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Declared source / referrer</th><th>Source review</th><th>Showroom assistance</th><th>Decision</th></tr></thead><tbody id="approvalCustomerRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Commission sharing terms</h3><span class="muted small" id="approvalFinanceCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / vehicle</th><th>Referrer</th><th>Expected commission</th><th>Decision</th></tr></thead><tbody id="approvalFinanceRows"><tr><td colspan="4">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Showroom referral updates</h3><span class="muted small">For owner visibility</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Showroom</th><th>Referral code</th><th>Latest status</th><th>Updated</th></tr></thead><tbody id="approvalReferralRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Bank loan decision updates</h3><span class="muted small">Verify bank evidence before updating deal status</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / vehicle</th><th>Bank</th><th>Requested</th><th>Approved</th><th>Status</th></tr></thead><tbody id="approvalLoanRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
+                </section>
+
+                <!-- ===== Finance Desk ===== -->
+                <section class="view" id="view-finance" hidden>
+                    <div class="view-head"><div><h2>Finance Desk</h2><p class="muted">Owner-controlled commission cases, receipts and partner payouts.</p></div><button class="btn-ghost" id="financeRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="notice"><i class="fas fa-lock"></i><div><strong>Owner approval required.</strong> Referrer compensation and showroom share are not automatic. Only terms explicitly approved by the owner can create payout obligations.</div></div>
+                    <div class="panel"><div class="panel-head"><h3>Commission cases</h3><span class="muted small" id="financeCaseCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / Vehicle</th><th>Showroom</th><th>Expected</th><th>Received</th><th>Terms</th><th>Status</th><th>Actions</th></tr></thead><tbody id="financeCaseRows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Pending &amp; approved payouts</h3><span class="muted small">Internal / confidential</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Recipient</th><th>Customer</th><th>Type</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="financePayoutRows"><tr><td colspan="6">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Record commission case</h3></div><form id="financeCaseForm" class="customer-create-form">
+                        <label>Customer<select name="customerId" id="financeCustomerId" required><option value="">Select owner-approved customer</option></select></label>
+                        <label>Vehicle description<input name="vehicleDescription" maxlength="300" required placeholder="Vehicle model"></label>
+                        <label>Showroom dealer ID (optional)<input name="dealerId" type="number" min="1" step="1" placeholder="Dealer ID"></label>
+                        <label>Sale price (RWF)<input name="salePriceRwf" type="number" min="0" step="1"></label>
+                        <label>Expected commission (RWF)<input name="expectedCommissionRwf" type="number" min="0" step="1"></label>
+                        <label class="customer-notes-field">Notes<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+                        <div class="customer-form-actions"><button class="btn-primary" type="submit">Create commission case</button><span id="financeCaseStatus" class="muted small" role="status"></span></div>
+                    </form></div>
+                    <div class="panel"><div class="panel-head"><h3>Commission receipts</h3></div><form id="financeReceiptForm" class="customer-create-form">
+                        <label>Commission case<select name="caseId" id="financeReceiptCaseId" required><option value="">Select approved case</option></select></label>
+                        <label>Amount received (RWF)<input name="amountRwf" type="number" min="1" step="1" required></label>
+                        <label>Received date<input name="receivedAt" type="date" required></label>
+                        <label>Payment reference<input name="paymentReference" maxlength="120" required></label>
+                        <label>Received from<input name="receivedFrom" maxlength="200"></label>
+                        <label class="customer-notes-field">Evidence / notes<textarea name="evidenceNote" rows="2" maxlength="2000"></textarea></label>
+                        <div class="customer-form-actions"><button class="btn-primary" type="submit">Record receipt</button><span id="financeReceiptStatus" class="muted small" role="status"></span></div>
+                    </form></div>
+                </section>
+
+                <!-- ===== Bank Loan Management ===== -->
+                <section class="view" id="view-loans" hidden>
+                    <div class="view-head"><div><h2>Bank Loan Management</h2><p class="muted">Owner-controlled applications, bank decisions, documents and follow-ups.</p></div><button class="btn-ghost" id="loansRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="notice"><i class="fas fa-lock"></i><div><strong>Private financial information.</strong> This workspace is owner-only until employee-level loan access is explicitly configured. Loan approval is not purchase confirmation.</div></div>
+                    <div class="panel"><div class="panel-head"><h3>Loan applications</h3><span class="muted small" id="loanCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / Vehicle</th><th>Bank</th><th>Requested</th><th>Approved</th><th>Next follow-up</th><th>Status</th><th>Action</th></tr></thead><tbody id="loanRows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Create loan application</h3></div><form id="loanCreateForm" class="customer-create-form">
+                        <label>Customer<select name="customerId" id="loanCustomerId" required><option value="">Select customer</option></select></label>
+                        <label>Vehicle description<input name="vehicleDescription" maxlength="300" required></label>
+                        <label>Bank name<input name="bankName" maxlength="160" required></label>
+                        <label>Bank contact name<input name="bankContactName" maxlength="160"></label>
+                        <label>Bank contact phone<input name="bankContactPhone" maxlength="40"></label>
+                        <label>Requested amount (RWF)<input name="requestedAmountRwf" type="number" min="1" step="1" required></label>
+                        <label>Deposit (RWF)<input name="depositAmountRwf" type="number" min="0" step="1"></label>
+                        <label>Loan term (months)<input name="termMonths" type="number" min="1" step="1"></label>
+                        <label>Next follow-up<input name="nextFollowupAt" type="datetime-local"></label>
+                        <label>Assigned employee ID (optional)<input name="assignedEmployeeId" type="number" min="1" step="1"></label>
+                        <label class="customer-notes-field">Notes<textarea name="notes" rows="2" maxlength="3000"></textarea></label>
+                        <div class="customer-form-actions"><button class="btn-primary" type="submit">Create loan application</button><span id="loanCreateStatus" class="muted small" role="status"></span></div>
+                    </form></div>
                 </section>
 
                 <!-- ===== Test Drives ===== -->
@@ -319,6 +530,7 @@
                             <div class="disc-tabs" role="tablist" id="crmTabs">
                                 <button type="button" class="disc-tab active" data-crm-tab="overview" role="tab"><i class="fas fa-gauge-high"></i> Dashboard</button>
                                 <button type="button" class="disc-tab" data-crm-tab="dealers" role="tab"><i class="fas fa-handshake"></i> Dealers</button>
+                                <button type="button" class="disc-tab" data-crm-tab="partners" role="tab"><i class="fas fa-people-arrows-left-right"></i> Partnerships & Referrals</button>
                                 <button type="button" class="disc-tab" data-crm-tab="models" role="tab"><i class="fas fa-layer-group"></i> Vehicle Models</button>
                                 <button type="button" class="disc-tab" data-crm-tab="vehicles" role="tab"><i class="fas fa-car-side"></i> Physical Vehicles</button>
                                 <button type="button" class="disc-tab" data-crm-tab="offers" role="tab"><i class="fas fa-tags"></i> Dealer Offers</button>
@@ -350,6 +562,18 @@
                                     <button type="button" class="btn-primary" id="crmDealerAddBtn"><i class="fas fa-plus"></i> Add dealer</button>
                                 </div>
                                 <div id="crmDealers" class="list-stack"></div>
+                            </section>
+
+                            <!-- Showroom partnership and customer referral network -->
+                            <section class="disc-panel" id="crm-panel-partners" hidden>
+                                <div class="settings-field">
+                                    <div class="settings-label"><strong>Showroom Partnerships</strong><span>Agreements attached to existing dealer records. A showroom is never duplicated.</span></div>
+                                    <div id="crmPartnerships" class="list-stack"><span class="settings-status">Loading…</span></div>
+                                </div>
+                                <div class="settings-field" style="margin-top:18px">
+                                    <div class="settings-label"><strong>Customer Referrals</strong><span>Track sent, accepted, confirmed showroom visits and confirmed purchases. Milestones require explicit confirmation.</span></div>
+                                    <div id="crmReferrals" class="list-stack"><span class="settings-status">Loading…</span></div>
+                                </div>
                             </section>
 
                             <!-- Vehicle models -->
@@ -504,6 +728,26 @@
                     <div class="panel">
                         <div class="panel-head"><h3>Lead activity</h3></div>
                         <div id="reportLeads" class="list-stack"></div>
+                    </div>
+                    <div class="dash-cols">
+                        <div class="panel">
+                            <div class="panel-head"><h3>Customer pipeline</h3></div>
+                            <div id="reportCustomers" class="list-stack"><span class="settings-status">Loading customer data…</span></div>
+                        </div>
+                        <div class="panel">
+                            <div class="panel-head"><h3>Bank loan performance</h3></div>
+                            <div id="reportLoans" class="list-stack"><span class="settings-status">Loading loan data…</span></div>
+                        </div>
+                    </div>
+                    <div class="dash-cols">
+                        <div class="panel">
+                            <div class="panel-head"><h3>Showroom referral performance</h3></div>
+                            <div id="reportReferrals" class="list-stack"><span class="settings-status">Loading referral data…</span></div>
+                        </div>
+                        <div class="panel">
+                            <div class="panel-head"><h3>Commission performance</h3></div>
+                            <div id="reportFinance" class="list-stack"><span class="settings-status">Loading finance data…</span></div>
+                        </div>
                     </div>
                 </section>
 
@@ -822,6 +1066,7 @@
         </div>
     </div>
 
+    <script src="/js/followup-time.js"></script>
     <script src="/admin/admin.js"></script>
 </body>
 </html>

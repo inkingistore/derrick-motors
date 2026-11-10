@@ -1,5 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { requireAdmin } from '../middleware/require-admin';
+import { showroomPartnershipsRouter } from './showroom-partnerships';
 import { ValidationError, bodyOf, optionalEnum, optionalInt, optionalMoney, optionalText, optionalUrl, optionalYear, requireBool, requireEnum, requireText, rejectUnknownFields } from '../services/crm-validation';
 import { dealers, DEALER_WRITABLE_FIELDS } from '../db/dealers';
 import { vehicleModels, MODEL_WRITABLE_FIELDS } from '../db/vehicle-models';
@@ -59,6 +60,7 @@ import {
  */
 
 export const crmRouter = Router();
+crmRouter.use(showroomPartnershipsRouter);
 
 /** The shared admin label recorded on every activity event (C1, §9.1). */
 const ACTOR = DEFAULT_ACTOR;

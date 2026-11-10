@@ -5,6 +5,8 @@
 const $ = (sel) => document.querySelector(sel);
 
 let cars = [];
+let loginMode = 'owner';
+let currentSession = { isAdmin: false, employee: null };
 
 // Neutral placeholder for records that have no vehicle image (never an actual car).
 const NO_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E';
@@ -68,7 +70,8 @@ function badgeStyle(badge) {
 async function checkAuth() {
     try {
         const data = await api('/api/admin/me');
-        if (data.isAdmin) {
+        if (data.isAdmin || data.employee) {
+            currentSession = data;
             showDashboard();
         }
     } catch (e) {
@@ -77,6 +80,15 @@ async function checkAuth() {
 }
 
 async function initLogin() {
+    $('#loginModeToggle')?.addEventListener('click', () => {
+        loginMode = loginMode === 'owner' ? 'employee' : 'owner';
+        $('#employeeEmail').hidden = loginMode !== 'employee';
+        $('#employeeEmail').required = loginMode === 'employee';
+        $('#password').placeholder = loginMode === 'employee' ? 'Enter your employee password' : 'Enter admin password';
+        $('#loginModeToggle').textContent = loginMode === 'employee' ? 'Sign in as owner' : 'Sign in as employee';
+        $('#loginError').textContent = '';
+    });
+
     $('#loginForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const password = $('#password').value;
@@ -85,10 +97,10 @@ async function initLogin() {
         $('#loginBtn').innerHTML = '<span>Signing in...</span><i class="fas fa-spinner fa-spin"></i>';
 
         try {
-            await api('/api/admin/login', {
-                method: 'POST',
-                body: JSON.stringify({ password })
-            });
+            const endpoint = loginMode === 'employee' ? '/api/admin/employee-login' : '/api/admin/login';
+            const payload = loginMode === 'employee' ? { email: $('#employeeEmail').value, password } : { password };
+            const session = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+            currentSession = loginMode === 'employee' ? { isAdmin: false, employee: session.employee } : { isAdmin: true, employee: null };
             showDashboard();
         } catch (err) {
             $('#loginError').textContent = err.message || 'Unable to sign in';
@@ -111,7 +123,9 @@ function showDashboard() {
     $('#loginScreen').style.display = 'none';
     $('#dashboard').style.display = 'flex';
     $('#password').value = '';
+    $('#employeeEmail').value = '';
     $('#loginError').textContent = '';
+    applyRoleNavigation();
     if (!window.__routerReady) { initRouter(); window.__routerReady = true; }
     loadCategories();
     switchView(viewFromHash(), { force: true });
@@ -120,6 +134,7 @@ function showDashboard() {
 async function initLogout() {
     $('#logoutBtn').addEventListener('click', async () => {
         try { await api('/api/admin/logout', { method: 'POST' }); } catch (e) {}
+        currentSession = { isAdmin: false, employee: null };
         $('#dashboard').style.display = 'none';
         $('#loginScreen').style.display = 'flex';
     });
@@ -1918,7 +1933,7 @@ function discDraftCard(v) {
                 data-disc-price-input="${v.id}"
                 placeholder="Retail price in RWF"
                 aria-label="Retail price in RWF for ${escapeHtml(discTitle(v))}"
-                value="${v.retail_price_rwf || ''}">
+                value="${v.retail_price_rwf || (v.source_currency === 'RWF' ? (v.source_price || '') : '')}">
             <button type="button" class="btn-primary" data-disc-save-price="${v.id}"><i class="fas fa-tag"></i> Save price</button>
             <span class="settings-status" style="flex:1 1 240px">Manual RWF price; the source price is never converted.</span>
         </div>
@@ -2221,7 +2236,7 @@ function renderDiscVehicle() {
             <div class="disc-price-box"><span>Retail price (RWF)</span><strong>${v.retail_price_rwf ? formatRWF(v.retail_price_rwf) : 'Not set'}</strong></div>
         </div>
         <div class="disc-inline-form" style="margin-top:12px">
-            <input type="number" id="disc-retail" min="0" step="1000" placeholder="e.g. 32000000" value="${v.retail_price_rwf || ''}">
+            <input type="number" id="disc-retail" min="0" step="1000" placeholder="e.g. 32000000" value="${v.retail_price_rwf || (v.source_currency === 'RWF' ? (v.source_price || '') : '')}">
             <button type="button" class="btn-primary" data-disc-action="save-price"><i class="fas fa-tag"></i> Save retail price</button>
             <span class="settings-status" style="flex:1 1 240px">${v.retail_price_rwf ? 'Clear the field and save to return it to unpriced.' : 'Approval and publishing both require a retail price.'}</span>
         </div>
@@ -2808,6 +2823,261 @@ function initDiscovery() {
     window.__loadDiscovery = loadDiscovery;
 }
 
+function applyRoleNavigation() {
+    const owner = !!currentSession.isAdmin;
+    document.querySelectorAll('.owner-only').forEach((el) => { el.hidden = !owner; });
+    document.querySelectorAll('.nav-item[data-view]').forEach((el) => {
+        if (owner) { el.hidden = false; return; }
+        const view = el.dataset.view;
+        el.hidden = !['customers', 'leads'].includes(view);
+    });
+    if (!owner && ['employees', 'crm', 'inventory', 'dashboard', 'reports', 'settings', 'system', 'charging', 'testdrives', 'ai'].includes(viewFromHash())) {
+        window.location.hash = '#/customers';
+    }
+}
+
+async function loadEmployees() {
+    const tbody = $('#employeeRows');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="5">Loading employees…</td></tr>';
+    try {
+        const data = await api('/api/admin/employees');
+        const rows = data.employees || [];
+        $('#employeeCount').textContent = `${rows.length} account${rows.length === 1 ? '' : 's'}`;
+        tbody.innerHTML = rows.length ? rows.map((employee) => `<tr>
+            <td><strong>${escapeHtml(employee.fullName)}</strong><div class="muted small">${escapeHtml(employee.email)}${employee.phone ? ` · ${escapeHtml(employee.phone)}` : ''}</div></td>
+            <td>${escapeHtml(employee.role)}</td><td><span class="status-pill status-${employee.status === 'active' ? 'active' : 'inactive'}">${escapeHtml(employee.status)}</span></td>
+            <td>${escapeHtml(employee.createdAt || '—')}</td><td><button class="btn-ghost employee-toggle" data-id="${Number(employee.id)}" data-status="${employee.status === 'active' ? 'disabled' : 'active'}">${employee.status === 'active' ? 'Disable' : 'Activate'}</button> <button class="btn-ghost employee-reset" data-id="${Number(employee.id)}">Reset password</button></td>
+        </tr>`).join('') : '<tr><td colspan="5">No employees created yet.</td></tr>';
+    } catch (err) { tbody.innerHTML = `<tr><td colspan="5" class="error">${escapeHtml(err.message)}</td></tr>`; }
+}
+
+function initEmployeeManagement() {
+    $('#employeeRefresh')?.addEventListener('click', loadEmployees);
+    $('#employeeCreate')?.addEventListener('click', async () => {
+        const status = $('#employeeStatus');
+        status.textContent = 'Creating…';
+        try {
+            await api('/api/admin/employees', { method: 'POST', body: JSON.stringify({
+                fullName: $('#employeeName').value, email: $('#employeeEmailNew').value, phone: $('#employeePhone').value || null,
+                role: $('#employeeRole').value, password: $('#employeePassword').value,
+            }) });
+            ['employeeName','employeeEmailNew','employeePhone','employeePassword'].forEach((id) => { $('#'+id).value = ''; });
+            status.textContent = 'Employee account created.';
+            await loadEmployees();
+        } catch (err) { status.textContent = err.message; }
+    });
+    $('#employeeRows')?.addEventListener('click', async (event) => {
+        const resetButton = event.target.closest('.employee-reset');
+        if (resetButton) {
+            const password = window.prompt('Enter a new password (at least 12 characters):');
+            if (password === null) return;
+            if (password.length < 12) { showToast('Password must be at least 12 characters', 'error'); return; }
+            try { await api(`/api/admin/employees/${resetButton.dataset.id}/reset-password`, { method: 'POST', body: JSON.stringify({ password }) }); showToast('Password reset. The employee must sign in again.'); }
+            catch (err) { showToast(err.message, 'error'); }
+            return;
+        }
+        const button = event.target.closest('.employee-toggle');
+        if (!button) return;
+        button.disabled = true;
+        try { await api(`/api/admin/employees/${button.dataset.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: button.dataset.status }) }); await loadEmployees(); }
+        catch (err) { showToast(err.message, 'error'); button.disabled = false; }
+    });
+}
+
+/* ===== Owner Approval Center ===== */
+async function loadOwnerApprovals() {
+    if (!currentSession.isAdmin) return;
+    const customerRows = $('#approvalCustomerRows');
+    if (!customerRows) return;
+    const financeRows = $('#approvalFinanceRows');
+    const referralRows = $('#approvalReferralRows');
+    const loanRows = $('#approvalLoanRows');
+    for (const node of [customerRows, financeRows, referralRows, loanRows]) if (node) node.innerHTML = '<tr><td colspan="5">Loading…</td></tr>';
+    try {
+        const { approvals = {}, counts = {} } = await api('/api/owner-approvals');
+        const customers = approvals.customers || [];
+        const cases = approvals.commissionCases || [];
+        const referrals = approvals.referrals || [];
+        const loans = approvals.loans || [];
+        if ($('#approvalCustomerCount')) $('#approvalCustomerCount').textContent = `${counts.customers || 0} awaiting review`;
+        if ($('#approvalFinanceCount')) $('#approvalFinanceCount').textContent = `${counts.commissionCases || 0} awaiting terms approval`;
+        customerRows.innerHTML = customers.length ? customers.map(c => `<tr>
+            <td><strong>${escapeHtml(c.name)}</strong><div class="muted small">${escapeHtml(c.phone || 'No phone')}</div></td>
+            <td>${escapeHtml(c.source_type || 'unknown')}<div class="muted small">${escapeHtml(c.referrer_name || c.source_name || 'No referrer declared')}</div></td>
+            <td><span class="status-pill">${escapeHtml(c.source_review_status || 'pending')}</span></td>
+            <td>${c.showroom_help_approved_at ? (c.showroom_help_required ? 'Approved: required' : 'Approved: not required') : 'Not reviewed'}</td>
+            <td><button class="btn-primary btn-sm" data-owner-customer-review="${Number(c.id)}" data-source-status="${escapeHtml(c.source_review_status || 'pending')}" data-showroom-reviewed="${c.showroom_help_approved_at ? '1' : '0'}">Review customer</button></td>
+        </tr>`).join('') : '<tr><td colspan="5">No customer decisions are waiting.</td></tr>';
+        financeRows.innerHTML = cases.length ? cases.map(c => `<tr><td><strong>${escapeHtml(c.customer_name)}</strong><div class="muted small">${escapeHtml(c.vehicle_description)}</div></td><td>${escapeHtml(c.referrer_name || 'No referrer')}</td><td>${c.expected_commission_rwf == null ? 'Not set' : `${Number(c.expected_commission_rwf).toLocaleString()} RWF`}</td><td><button class="btn-primary btn-sm" data-finance-approve="${Number(c.id)}">Set &amp; approve terms</button></td></tr>`).join('') : '<tr><td colspan="4">No commission terms are waiting.</td></tr>';
+        referralRows.innerHTML = referrals.length ? referrals.map(r => `<tr><td>${escapeHtml(r.customer_name)}</td><td>${escapeHtml(r.dealer_name)}</td><td>${escapeHtml(r.referral_code)}</td><td><span class="status-pill">${escapeHtml(r.status)}</span></td><td>${escapeHtml(r.created_at || '')}</td></tr>`).join('') : '<tr><td colspan="5">No showroom referral milestones to review.</td></tr>';
+        loanRows.innerHTML = loans.length ? loans.map(l => `<tr><td>${escapeHtml(l.customer_name)}<div class="muted small">${escapeHtml(l.vehicle_description)}</div></td><td>${escapeHtml(l.bank_name)}</td><td>${Number(l.requested_amount_rwf || 0).toLocaleString()} RWF</td><td>${l.approved_amount_rwf == null ? '—' : `${Number(l.approved_amount_rwf).toLocaleString()} RWF`}</td><td><span class="status-pill">${escapeHtml(l.status)}</span></td></tr>`).join('') : '<tr><td colspan="5">No recent bank decisions recorded.</td></tr>';
+    } catch (err) {
+        customerRows.innerHTML = `<tr><td colspan="5" class="error-text">${escapeHtml(err.message || 'Could not load owner approvals')}</td></tr>`;
+    }
+}
+function initOwnerApprovals() {
+    $('#approvalsRefresh')?.addEventListener('click', loadOwnerApprovals);
+    $('#approvalCustomerRows')?.addEventListener('click', async event => {
+        const button = event.target.closest('[data-owner-customer-review]');
+        if (!button) return;
+        const id = Number(button.dataset.ownerCustomerReview);
+        const sourceStatus = button.dataset.sourceStatus;
+        let sourceDecision;
+        if (sourceStatus !== 'approved' && sourceStatus !== 'rejected') {
+            const answer = prompt('Verify customer source: enter approved or rejected', 'approved');
+            if (!answer) return;
+            sourceDecision = answer.trim().toLowerCase();
+            if (!['approved','rejected'].includes(sourceDecision)) return showToast('Enter approved or rejected', 'error');
+        }
+        let showroomHelpRequired;
+        if (button.dataset.showroomReviewed !== '1') {
+            const answer = prompt('Does this customer genuinely need showroom assistance? Enter yes or no', 'no');
+            if (answer === null) return;
+            const normalized = answer.trim().toLowerCase();
+            if (!['yes','no'].includes(normalized)) return showToast('Enter yes or no', 'error');
+            showroomHelpRequired = normalized === 'yes';
+        }
+        try {
+            await api(`/api/customers/${id}/owner-approval`, { method:'PATCH', body:JSON.stringify({ sourceDecision, showroomHelpRequired, note:'Owner Approval Center decision' }) });
+            await loadOwnerApprovals(); showToast('Owner decision saved.');
+        } catch (err) { showToast(err.message || 'Could not save owner decision', 'error'); }
+    });
+}
+
+/* ===== Finance Desk ===== */
+async function loadFinanceDesk() {
+    if (!currentSession.isAdmin) return;
+    const caseRows = $('#financeCaseRows');
+    const payoutRows = $('#financePayoutRows');
+    if (!caseRows || !payoutRows) return;
+    caseRows.innerHTML = '<tr><td colspan="7">Loading…</td></tr>';
+    payoutRows.innerHTML = '<tr><td colspan="6">Loading…</td></tr>';
+    try {
+        const [caseData, payoutData, customerData] = await Promise.all([
+            api('/api/finance/cases'), api('/api/finance/payouts'), api('/api/customers')
+        ]);
+        const cases = caseData.cases || [];
+        const payouts = payoutData.payouts || [];
+        const customers = customerData.customers || [];
+        if ($('#financeCaseCount')) $('#financeCaseCount').textContent = `${cases.length} case${cases.length === 1 ? '' : 's'}`;
+        const approvedCustomers = customers.filter(c => c.sourceReviewStatus === 'approved');
+        const customerSelect = $('#financeCustomerId');
+        if (customerSelect) customerSelect.innerHTML = '<option value="">Select owner-approved customer</option>' + approvedCustomers.map(c => `<option value="${Number(c.id)}">${escapeHtml(c.name)} · ${escapeHtml(c.phone || 'No phone')}</option>`).join('');
+        const receiptSelect = $('#financeReceiptCaseId');
+        if (receiptSelect) receiptSelect.innerHTML = '<option value="">Select approved case</option>' + cases.filter(c => c.owner_approved_at && c.status !== 'received').map(c => `<option value="${Number(c.id)}">${escapeHtml(c.customer_name)} · ${escapeHtml(c.vehicle_description)}</option>`).join('');
+        caseRows.innerHTML = cases.length ? cases.map(c => {
+            const terms = c.owner_approved_at ? `${Number(c.partner_share_pct || 0)}% showroom · ${c.referrer_compensation_type === 'percentage_of_net' ? `${Number(c.referrer_share_pct || 0)}% referrer net` : c.referrer_compensation_type === 'fixed_total' ? `${Number(c.referrer_fixed_rwf || 0).toLocaleString()} RWF fixed` : 'No referrer share'}` : 'Awaiting owner approval';
+            return `<tr><td><strong>${escapeHtml(c.customer_name)}</strong><div class="muted small">${escapeHtml(c.vehicle_description)}</div></td><td>${escapeHtml(c.dealer_name || '—')}</td><td>${c.expected_commission_rwf == null ? '—' : `${Number(c.expected_commission_rwf).toLocaleString()} RWF`}</td><td>${Number(c.received_rwf || 0).toLocaleString()} RWF</td><td>${escapeHtml(terms)}</td><td><span class="status-pill">${escapeHtml(c.status)}</span></td><td>${!c.owner_approved_at ? `<button class="btn-ghost btn-sm" data-finance-approve="${Number(c.id)}">Approve terms</button>` : 'Approved'}</td></tr>`;
+        }).join('') : '<tr><td colspan="7">No commission cases yet.</td></tr>';
+        payoutRows.innerHTML = payouts.length ? payouts.map(p => `<tr><td>${escapeHtml(p.recipient_name)}</td><td>${escapeHtml(p.customer_name)}</td><td>${escapeHtml(p.payout_type)}</td><td>${Number(p.amount_rwf).toLocaleString()} RWF</td><td><span class="status-pill">${escapeHtml(p.status)}</span></td><td>${p.status === 'pending' ? `<button class="btn-ghost btn-sm" data-payout-approve="${Number(p.id)}">Approve</button>` : p.status === 'approved' ? `<button class="btn-primary btn-sm" data-payout-paid="${Number(p.id)}">Mark paid</button>` : '—'}</td></tr>`).join('') : '<tr><td colspan="6">No payouts recorded.</td></tr>';
+    } catch (err) {
+        caseRows.innerHTML = `<tr><td colspan="7" class="error-text">${escapeHtml(err.message || 'Could not load finance cases')}</td></tr>`;
+        payoutRows.innerHTML = '<tr><td colspan="6">Finance payouts unavailable.</td></tr>';
+    }
+}
+function initFinanceDesk() {
+    $('#financeRefresh')?.addEventListener('click', loadFinanceDesk);
+    $('#financeCaseForm')?.addEventListener('submit', async e => {
+        e.preventDefault(); const form = e.currentTarget; const status = $('#financeCaseStatus');
+        const fd = new FormData(form); const body = Object.fromEntries(fd.entries());
+        for (const key of ['customerId','dealerId','salePriceRwf','expectedCommissionRwf']) body[key] = body[key] ? Number(body[key]) : null;
+        try { await api('/api/finance/cases', { method:'POST', body:JSON.stringify(body) }); form.reset(); status.textContent = 'Commission case created. Approve terms before recording receipts.'; await loadFinanceDesk(); }
+        catch (err) { status.textContent = err.message || 'Could not create case'; }
+    });
+    $('#financeReceiptForm')?.addEventListener('submit', async e => {
+        e.preventDefault(); const form=e.currentTarget; const status=$('#financeReceiptStatus'); const fd=new FormData(form); const body=Object.fromEntries(fd.entries());
+        body.amountRwf=Number(body.amountRwf);
+        try { await api(`/api/finance/cases/${Number(body.caseId)}/receipts`, { method:'POST', body:JSON.stringify(body) }); form.reset(); status.textContent='Receipt recorded; generated payouts are awaiting approval.'; await loadFinanceDesk(); }
+        catch(err) { status.textContent=err.message || 'Could not record receipt'; }
+    });
+    document.addEventListener('click', async e => {
+        const approveCase=e.target.closest('[data-finance-approve]');
+        const approvePay=e.target.closest('[data-payout-approve]');
+        const paid=e.target.closest('[data-payout-paid]');
+        try {
+            if (approveCase) {
+                const compensationType=prompt('Referrer compensation: none, percentage_of_net, or fixed_total','none');
+                if (!compensationType) return;
+                const partnerShareInput=prompt('Set this case’s showroom partner share percentage (0–100). Enter 0 if no showroom share applies.');
+                if(partnerShareInput===null || partnerShareInput.trim()==='') return;
+                const partnerSharePct=Number(partnerShareInput);
+                if(!Number.isInteger(partnerSharePct) || partnerSharePct<0 || partnerSharePct>100){ showToast('Enter a whole percentage from 0 to 100.','error'); return; }
+                const body={compensationType,partnerSharePct,agreementNote:'Owner-approved in Finance Desk'};
+                if(compensationType==='percentage_of_net') body.sharePct=Number(prompt('Referrer percentage of net after showroom share','0'));
+                if(compensationType==='fixed_total') body.fixedAmountRwf=Number(prompt('Fixed referrer amount (RWF)','0'));
+                await api(`/api/finance/cases/${Number(approveCase.dataset.financeApprove)}/owner-approval`,{method:'PATCH',body:JSON.stringify(body)});
+                await loadFinanceDesk(); showToast('Commission terms approved.');
+            } else if (approvePay) {
+                await api(`/api/finance/payouts/${Number(approvePay.dataset.payoutApprove)}`,{method:'PATCH',body:JSON.stringify({action:'approve'})});
+                await loadFinanceDesk(); showToast('Payout approved.');
+            } else if (paid) {
+                const paymentReference=prompt('Enter payment reference'); if(!paymentReference) return;
+                await api(`/api/finance/payouts/${Number(paid.dataset.payoutPaid)}`,{method:'PATCH',body:JSON.stringify({action:'mark_paid',paymentReference})});
+                await loadFinanceDesk(); showToast('Payout marked as paid.');
+            }
+        } catch(err) { showToast(err.message || 'Finance action failed','error'); }
+    });
+}
+
+/* ===== Bank Loan Management ===== */
+async function loadLoans() {
+    if (!currentSession.isAdmin) return;
+    const rows = $('#loanRows'); if (!rows) return;
+    rows.innerHTML = '<tr><td colspan="7">Loading…</td></tr>';
+    try {
+        const [data, customersData] = await Promise.all([api('/api/loans'), api('/api/customers')]);
+        const loans = data.loans || []; const customers = customersData.customers || [];
+        if ($('#loanCount')) $('#loanCount').textContent = `${loans.length} application${loans.length === 1 ? '' : 's'}`;
+        const select = $('#loanCustomerId');
+        if (select) select.innerHTML = '<option value="">Select customer</option>' + customers.map(c => `<option value="${Number(c.id)}">${escapeHtml(c.name)} · ${escapeHtml(c.phone || 'No phone')}</option>`).join('');
+        rows.innerHTML = loans.length ? loans.map(l => `<tr><td><strong>${escapeHtml(l.customer_name)}</strong><div class="muted small">${escapeHtml(l.vehicle_description)}</div></td><td>${escapeHtml(l.bank_name)}</td><td>${Number(l.requested_amount_rwf).toLocaleString()} RWF</td><td>${l.approved_amount_rwf == null ? '—' : `${Number(l.approved_amount_rwf).toLocaleString()} RWF`}</td><td>${escapeHtml(l.next_followup_at || '—')}</td><td><span class="status-pill">${escapeHtml(l.status)}</span></td><td><button class="btn-ghost btn-sm" data-loan-status="${Number(l.id)}">Update status</button></td></tr>`).join('') : '<tr><td colspan="7">No loan applications yet.</td></tr>';
+    } catch (err) { rows.innerHTML = `<tr><td colspan="7" class="error-text">${escapeHtml(err.message || 'Could not load loan applications')}</td></tr>`; }
+}
+function initLoans() {
+    $('#loansRefresh')?.addEventListener('click', loadLoans);
+    $('#loanCreateForm')?.addEventListener('submit', async e => {
+        e.preventDefault(); const form=e.currentTarget; const status=$('#loanCreateStatus'); const body=Object.fromEntries(new FormData(form).entries());
+        for (const key of ['customerId','requestedAmountRwf','depositAmountRwf','termMonths','assignedEmployeeId']) body[key]=body[key] === '' ? null : Number(body[key]);
+        try { await api('/api/loans',{method:'POST',body:JSON.stringify(body)}); form.reset(); status.textContent='Loan application created.'; await loadLoans(); }
+        catch(err) { status.textContent=err.message || 'Could not create loan application'; }
+    });
+    $('#loanRows')?.addEventListener('click', async e => {
+        const button=e.target.closest('[data-loan-status]'); if(!button)return;
+        const status=prompt('Enter status: draft, submitted, under_review, approved, rejected, disbursed, withdrawn','under_review'); if(!status)return;
+        const body={status};
+        if(status==='approved') { const amount=prompt('Approved amount (RWF)'); if(amount===null)return; body.approvedAmountRwf=Number(amount); }
+        if(status==='rejected') { const reason=prompt('Bank rejection reason'); if(!reason)return; body.rejectionReason=reason; }
+        try { await api(`/api/loans/${Number(button.dataset.loanStatus)}/status`,{method:'PATCH',body:JSON.stringify(body)}); await loadLoans(); showToast('Loan status updated.'); }
+        catch(err) { showToast(err.message || 'Could not update loan status','error'); }
+    });
+}
+
+
+async function loadWhatsAppInbox() {
+    const rows = $('#waMessageRows');
+    const status = $('#waConnectionStatus');
+    const details = $('#waConnectionDetails');
+    if (!rows) return;
+    try {
+        const [connection, history] = await Promise.all([
+            api('/api/whatsapp/status'),
+            api(`/api/whatsapp/messages?limit=200${$('#waPhoneFilter')?.value.trim() ? `&phone=${encodeURIComponent($('#waPhoneFilter').value.trim())}` : ''}`)
+        ]);
+        const ready = Boolean(connection.configured && connection.signatureConfigured);
+        if (status) { status.textContent = ready ? 'Connected & signed' : 'Needs configuration'; status.className = `status-pill ${ready ? 'status-active' : 'status-pending'}`; }
+        if (details) details.textContent = connection.missing?.length ? `Missing server settings: ${connection.missing.join(', ')}` : 'Meta Cloud API credentials are present. Webhook signature verification is enabled.';
+        const messages = history.messages || [];
+        rows.innerHTML = messages.length ? messages.map(m => `<tr><td>${escapeHtml(new Date(m.createdAt).toLocaleString())}</td><td>${escapeHtml(m.phone)}</td><td>${m.direction === 'inbound' ? 'Incoming' : 'Outgoing'}</td><td class="wa-message-cell">${escapeHtml(m.body)}</td><td>${escapeHtml(m.deliveryStatus)}</td></tr>`).join('') : '<tr><td colspan="5">No WhatsApp messages recorded yet.</td></tr>';
+    } catch (err) {
+        rows.innerHTML = `<tr><td colspan="5">${escapeHtml(err.message || 'Could not load WhatsApp inbox')}</td></tr>`;
+        if (status) status.textContent = 'Unavailable';
+    }
+}
+
+$('#waRefreshBtn')?.addEventListener('click', loadWhatsAppInbox);
+$('#waPhoneFilter')?.addEventListener('change', loadWhatsAppInbox);
+
 /* ======================================================================
  * App shell: one view per section, driven by the URL hash so every section
  * has its own route and can be deep-linked. Markup for each view lives in
@@ -2816,7 +3086,9 @@ function initDiscovery() {
 const VIEWS = {
     dashboard: { title: 'Dashboard', subtitle: 'Business overview', load: () => loadDashboard() },
     inventory: { title: 'Vehicle Inventory', subtitle: 'Every vehicle in stock', load: () => loadCars() },
-    leads: { title: 'Customers & Leads', subtitle: 'Saved by the AI assistant', load: () => { if (window.__loadLeads) window.__loadLeads(); } },
+    customers: { title: 'Customer Office', subtitle: 'Customer 360 profiles', load: () => loadCustomers() },
+    leads: { title: 'Customer Inquiries', subtitle: 'Original inquiries saved by the AI assistant', load: () => { if (window.__loadLeads) window.__loadLeads(); } },
+    whatsapp: { title: 'WhatsApp Inbox', subtitle: 'Official WhatsApp Business conversations', load: () => loadWhatsAppInbox() },
     testdrives: { title: 'Test Drives', subtitle: 'Filtered view of customer leads', load: () => loadTestDrives() },
     charging: { title: 'EV Charging Stations', subtitle: 'Source status and sync health', load: () => { if (window.__loadCharging) window.__loadCharging(); } },
 
@@ -2825,6 +3097,10 @@ const VIEWS = {
     reports: { title: 'Reports & Analytics', subtitle: 'Computed from live records', load: () => loadReports() },
     settings: { title: 'Website Settings', subtitle: 'Your public site', load: () => { loadSettings(); loadCategories(); } },
     system: { title: 'System Settings', subtitle: 'Integrations and health', load: () => loadSystem() },
+    employees: { title: 'Employee Management', subtitle: 'Staff accounts and access permissions', load: () => loadEmployees() },
+    approvals: { title: 'Owner Approval Center', subtitle: 'Owner decisions and verification queue', load: () => loadOwnerApprovals() },
+    finance: { title: 'Finance Desk', subtitle: 'Commission receipts, owner-approved shares and payouts', load: () => loadFinanceDesk() },
+    loans: { title: 'Bank Loans', subtitle: 'Customer financing applications and bank follow-ups', load: () => loadLoans() },
 };
 
 let currentView = null;
@@ -2837,6 +3113,7 @@ function viewFromHash() {
 
 function switchView(name, options = {}) {
     if (!VIEWS[name]) name = 'dashboard';
+    if (!currentSession.isAdmin && currentSession.employee && !['customers', 'leads'].includes(name)) name = 'customers';
     if (currentView === name && !options.force) return;
     currentView = name;
 
@@ -2922,68 +3199,125 @@ function integrationRow(name, iconClass, state, detail) {
     </div>`;
 }
 
-/* ===== Dashboard (all figures from live endpoints) ===== */
+/* ===== Executive Overview (only verified live records are counted) ===== */
 async function loadDashboard() {
     const grid = $('#dashMetrics');
     if (!grid) return;
-    grid.innerHTML = metricSkeleton().repeat(4);
+    const month = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date());
+    if ($('#dashCurrentMonth')) $('#dashCurrentMonth').textContent = month;
+    grid.innerHTML = metricSkeleton().repeat(6);
     if ($('#dashRecentInventory')) $('#dashRecentInventory').innerHTML = '<span class="settings-status">Loading…</span>';
     if ($('#dashRecentLeads')) $('#dashRecentLeads').innerHTML = '<span class="settings-status">Loading…</span>';
     if ($('#dashIntegrations')) $('#dashIntegrations').innerHTML = '<span class="settings-status">Loading…</span>';
 
-    // Numbers first: the charging probe can be slow, it must never delay these.
-    const [carsR, leadsR] = await Promise.allSettled([api('/api/cars'), api('/api/leads')]);
+    // These endpoints contain existing live records. CRM counts are optional so
+    // an unavailable CRM schema never prevents the public inventory/lead view.
+    const [carsR, leadsR, dealersR] = await Promise.allSettled([
+        api('/api/cars'), api('/api/leads'), api('/api/crm/dealers')
+    ]);
     const carList = carsR.status === 'fulfilled' ? (carsR.value.cars || []) : null;
     const leadList = leadsR.status === 'fulfilled' ? (leadsR.value.leads || []) : null;
+    const dealerList = dealersR.status === 'fulfilled' ? (dealersR.value.dealers || []) : null;
 
-    const cards = [];
-    if (carList) {
-        const byStatus = (s) => carList.filter((c) => (c.status || 'available') === s).length;
-        const value = carList.reduce((sum, c) => sum + Number(c.price || 0), 0);
-        cards.push({ label: 'Vehicles in stock', value: carList.length, sub: `${carList.filter((c) => c.featured).length} featured`, icon: 'fa-car-side' });
-        cards.push({ label: 'Available', value: byStatus('available'), sub: 'Ready to sell', icon: 'fa-circle-check' });
-        cards.push({ label: 'Reserved', value: byStatus('reserved'), sub: 'Held for a customer', icon: 'fa-clock' });
-        cards.push({ label: 'Sold', value: byStatus('sold'), sub: 'Completed sales', icon: 'fa-handshake' });
-        cards.push({ label: 'Inventory value', value: formatRWF(value), sub: 'Sum of listed prices', icon: 'fa-coins' });
-    } else {
-        cards.push({ label: 'Inventory', value: '—', sub: errorText(carsR), icon: 'fa-triangle-exclamation', empty: true, error: true });
+    const thisMonthStart = new Date();
+    thisMonthStart.setDate(1); thisMonthStart.setHours(0, 0, 0, 0);
+    const monthLeads = leadList
+        ? leadList.filter((l) => l.at && Number.isFinite(new Date(l.at).getTime()) && new Date(l.at) >= thisMonthStart).length
+        : null;
+    const activeDealers = dealerList ? dealerList.filter((d) => d.status === 'active').length : null;
+
+    // Finance figures are derived only from recorded commission receipts and payout obligations.
+    const financeBox = $('#dashFinanceMetrics');
+    if (financeBox) {
+        try {
+            const finance = (await api('/api/finance/summary')).summary || {};
+            const rwf = (value) => `${new Intl.NumberFormat('en-RW', { maximumFractionDigits: 0 }).format(Number(value || 0))} RWF`;
+            const metrics = [
+                ['Commission received', rwf(finance.received_rwf), 'Recorded receipt entries'],
+                ['Expected commission', rwf(finance.expected_rwf), 'Expected, not yet fully received'],
+                ['Showroom partner payouts', rwf(finance.partner_payable_rwf), 'Pending or approved payouts'],
+                ['Referral rewards payable', rwf(finance.referrer_payable_rwf), 'Confidential internal amount'],
+                ['Derrick Motors net commission', rwf(finance.net_after_payouts_rwf), 'After recorded payout obligations'],
+                ['Outstanding commission', rwf(finance.outstanding_expected_rwf), 'Expected balance not yet received']
+            ];
+            financeBox.innerHTML = metrics.map(([label, value, sub]) => `<div class="finance-metric"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(sub)}</small></div>`).join('');
+        } catch (err) {
+            financeBox.innerHTML = `<div class="executive-empty"><strong>Finance summary unavailable</strong><p>${escapeHtml(err.message || 'Finance data could not be loaded.')}</p></div>`;
+        }
     }
-    if (leadList) {
-        const week = Date.now() - 7 * 24 * 60 * 60 * 1000;
-        const recent = leadList.filter((l) => l.at && new Date(l.at).getTime() >= week).length;
-        cards.push({ label: 'Leads saved', value: leadList.length, sub: `${recent} in the last 7 days`, icon: 'fa-users' });
-    } else {
-        cards.push({ label: 'Leads saved', value: '—', sub: errorText(leadsR), icon: 'fa-triangle-exclamation', empty: true, error: true });
-    }
+
+    const cards = [
+        { label: 'New inquiries this month', value: monthLeads === null ? '—' : monthLeads, sub: leadList ? `${leadList.length} total saved inquiries` : errorText(leadsR), icon: 'fa-user-plus', empty: monthLeads === null, error: monthLeads === null },
+        { label: 'Vehicles listed', value: carList === null ? '—' : carList.length, sub: carList ? `${carList.filter((c) => (c.status || 'available') === 'available').length} currently available` : errorText(carsR), icon: 'fa-car-side', empty: carList === null, error: carList === null },
+        { label: 'Active deals', value: '—', sub: 'Customer deal workflow not connected', icon: 'fa-handshake', empty: true },
+        { label: 'Pending bank loans', value: '—', sub: 'Loan tracking not connected', icon: 'fa-building-columns', empty: true },
+        { label: 'Completed broker sales', value: '—', sub: 'Verified purchase records not connected', icon: 'fa-circle-check', empty: true },
+        { label: 'Active showroom partners', value: activeDealers === null ? '—' : activeDealers, sub: dealerList ? `${dealerList.length} showroom records in CRM` : 'Showroom CRM unavailable', icon: 'fa-store', empty: activeDealers === null, error: activeDealers === null },
+    ];
     grid.innerHTML = cards.map(metricCard).join('');
 
-    // Recent inventory
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayEnd = new Date();
+    todayEnd.setHours(23, 59, 59, 999);
+
+    const renderTaskList = (el, tasks, emptyText) => {
+        if (!el) return;
+        el.innerHTML = tasks.length
+            ? tasks.slice(0, 6).map((task) => `<div class="list-row"><span class="row-icon"><i class="fas fa-calendar-check"></i></span><div class="row-main"><div class="row-title">${escapeHtml(task.title)}</div><div class="row-meta">${escapeHtml(task.customerName || 'Customer')} - ${escapeHtml(task.employeeName || 'Employee')} - Due ${escapeHtml((task.dueAt || '').slice(0, 16).replace('T', ' '))}</div></div><span class="disc-pill ${task.priority === 'urgent' || task.priority === 'high' ? 'warn' : 'muted'}">${escapeHtml(task.priority)}</span></div>`).join('')
+            : `<div class="executive-empty"><span class="empty-icon"><i class="fas fa-calendar-check"></i></span><strong>${emptyText}</strong><p>New follow-ups will appear here automatically.</p></div>`;
+    };
+
+    try {
+        const taskData = await api('/api/tasks');
+        const openTasks = (taskData.tasks || []).filter((task) => !['completed', 'cancelled'].includes(task.status) && task.dueAt);
+        const classifier = (window.DMFollowup && window.DMFollowup.classifyFollowups) || function (tasks, now) {
+            const start = new Date(now); start.setHours(0,0,0,0);
+            const end = new Date(now); end.setHours(23,59,59,999);
+            const today = [], overdue = [], upcoming = [];
+            for (const task of tasks || []) {
+                if (!task || !task.dueAt) continue;
+                const due = new Date(task.dueAt);
+                if (due < start) overdue.push(task);
+                else if (due > end) upcoming.push(task);
+                else today.push(task);
+            }
+            return { today, overdue, upcoming };
+        };
+        const classified = classifier(openTasks, new Date());
+        const todayTasks = classified.today;
+        const overdueTasks = classified.overdue;
+        const upcomingTasks = classified.upcoming;
+
+        renderTaskList($('#dashTodayFollowups'), todayTasks, 'No tasks due today');
+        renderTaskList($('#dashOverdueFollowups'), overdueTasks, 'No overdue tasks');
+        renderTaskList($('#dashUpcomingFollowups'), upcomingTasks, 'No upcoming tasks');
+    } catch (err) {
+        const msg = `<span class="settings-status error">${escapeHtml(err.message || 'Task feed unavailable')}</span>`;
+        ['#dashTodayFollowups', '#dashOverdueFollowups', '#dashUpcomingFollowups'].forEach((sel) => {
+            const el = $(sel);
+            if (el) el.innerHTML = msg;
+        });
+    }
+
     const inv = $('#dashRecentInventory');
     if (inv) {
-        if (!carList) {
-            inv.innerHTML = `<span class="settings-status error">${escapeHtml(errorText(carsR))}</span>`;
-        } else {
+        if (!carList) inv.innerHTML = `<span class="settings-status error">${escapeHtml(errorText(carsR))}</span>`;
+        else {
             const recent = carList.slice().sort((a, b) => Number(b.id || 0) - Number(a.id || 0)).slice(0, 5);
-            inv.innerHTML = recent.length
-                ? recent.map(carRowHtml).join('')
-                : '<span class="settings-status">No vehicles yet. Add your first from Vehicle Inventory.</span>';
+            inv.innerHTML = recent.length ? recent.map(carRowHtml).join('') : '<span class="settings-status">No vehicles yet. Add your first from Vehicle Inventory.</span>';
         }
     }
 
-    // Recent leads
     const leadsBox = $('#dashRecentLeads');
     if (leadsBox) {
-        if (!leadList) {
-            leadsBox.innerHTML = `<span class="settings-status error">${escapeHtml(errorText(leadsR))}</span>`;
-        } else {
+        if (!leadList) leadsBox.innerHTML = `<span class="settings-status error">${escapeHtml(errorText(leadsR))}</span>`;
+        else {
             const recent = leadList.slice().reverse().slice(0, 5);
-            leadsBox.innerHTML = recent.length
-                ? recent.map(leadCardHtml).join('')
-                : '<span class="settings-status">No customer leads yet.</span>';
+            leadsBox.innerHTML = recent.length ? recent.map(leadCardHtml).join('') : '<span class="settings-status">No customer inquiries yet.</span>';
         }
     }
 
-    // Integrations render after the numbers, so a slow probe never blocks them.
     loadDashboardIntegrations();
 }
 
@@ -3051,9 +3385,12 @@ async function loadReports() {
     const grid = $('#reportMetrics');
     if (grid) grid.innerHTML = metricSkeleton().repeat(4);
 
-    const results = await Promise.allSettled([api('/api/cars'), api('/api/leads')]);
-    const carsR = results[0];
-    const leadsR = results[1];
+    const results = await Promise.allSettled([
+        api('/api/cars'), api('/api/leads'), api('/api/customers'),
+        api('/api/loans'), api('/api/showroom-partnerships/referrals'),
+        api('/api/finance/summary'), api('/api/finance/cases'), api('/api/finance/payouts')
+    ]);
+    const [carsR, leadsR, customersR, loansR, referralsR, financeSummaryR, financeCasesR, payoutsR] = results;
     const carList = carsR.status === 'fulfilled' ? (carsR.value.cars || []) : null;
     const leadList = leadsR.status === 'fulfilled' ? (leadsR.value.leads || []) : null;
 
@@ -3120,6 +3457,55 @@ async function loadReports() {
                 { label: 'Last 7 days', value: recent, sub: 'New enquiries', icon: 'fa-calendar-week' },
                 { label: 'Mention test drive', value: testDrive, sub: 'Interest text only, not bookings', icon: 'fa-car' },
             ].map(metricCard).join('');
+        }
+    }
+
+    const renderBreakdown = (selector, response, key, emptyText, statusLabels = {}) => {
+        const el = $(selector);
+        if (!el) return;
+        if (response.status !== 'fulfilled') {
+            el.innerHTML = `<span class="settings-status error">${escapeHtml(response.reason?.message || 'Data unavailable')}</span>`;
+            return;
+        }
+        const rows = response.value[key] || [];
+        if (!rows.length) { el.innerHTML = `<span class="settings-status">${escapeHtml(emptyText)}</span>`; return; }
+        const counts = rows.reduce((acc, row) => {
+            const status = String(row.status || 'unspecified');
+            acc[status] = (acc[status] || 0) + 1;
+            return acc;
+        }, {});
+        const total = rows.length;
+        el.innerHTML = Object.entries(counts).sort((a,b) => b[1]-a[1]).map(([status,count]) =>
+            `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(statusLabels[status] || status.replaceAll('_',' '))}</div><div class="row-meta">${Math.round(count * 100 / total)}% of recorded records</div></div><strong>${count}</strong></div>`
+        ).join('') + `<div class="settings-status">${total} recorded records</div>`;
+    };
+
+    renderBreakdown('#reportCustomers', customersR, 'customers', 'No customer records are available yet.', {
+        prospect: 'Prospects', active: 'Active customers', inactive: 'Inactive', archived: 'Archived'
+    });
+    renderBreakdown('#reportLoans', loansR, 'loans', 'No loan applications are available yet.', {
+        draft: 'Draft', submitted: 'Submitted', under_review: 'Under review', approved: 'Approved', rejected: 'Rejected', disbursed: 'Disbursed', withdrawn: 'Withdrawn'
+    });
+    renderBreakdown('#reportReferrals', referralsR, 'referrals', 'No showroom referrals are available yet.', {
+        sent: 'Sent', accepted: 'Accepted', visit_confirmed: 'Visit confirmed', purchase_confirmed: 'Purchase confirmed', declined: 'Declined', expired: 'Expired'
+    });
+
+    const financeEl = $('#reportFinance');
+    if (financeEl) {
+        if (financeSummaryR.status !== 'fulfilled') {
+            financeEl.innerHTML = `<span class="settings-status error">${escapeHtml(financeSummaryR.reason?.message || 'Finance data unavailable')}</span>`;
+        } else {
+            const f = financeSummaryR.value.summary || {};
+            const moneyRows = [
+                ['Commission received', f.received_rwf], ['Expected commission', f.expected_rwf],
+                ['Showroom payouts payable', f.partner_payable_rwf], ['Referrer rewards payable', f.referrer_payable_rwf],
+                ['Net after committed/paid payouts', f.net_after_payouts_rwf], ['Outstanding expected', f.outstanding_expected_rwf]
+            ];
+            financeEl.innerHTML = moneyRows.map(([label,value]) =>
+                `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(label)}</div></div><strong>${value == null ? '—' : formatRWF(Number(value))}</strong></div>`
+            ).join('');
+            if (financeCasesR.status === 'fulfilled') financeEl.innerHTML += `<div class="settings-status">${(financeCasesR.value.cases || []).length} commission cases recorded</div>`;
+            if (payoutsR.status === 'fulfilled') financeEl.innerHTML += `<div class="settings-status">${(payoutsR.value.payouts || []).length} payout records recorded</div>`;
         }
     }
 }
@@ -3219,6 +3605,11 @@ async function loadSystem() {
 function initDashboardActions() {
     $('#dashLeadsBtn')?.addEventListener('click', () => { window.location.hash = '#/leads'; });
     $('#dashAddCarBtn')?.addEventListener('click', () => openModal());
+    $('#dashCreateFollowupBtn')?.addEventListener('click', () => { window.location.hash = '#/tasks'; });
+    $('#dashSearchVehicleBtn')?.addEventListener('click', () => { window.location.hash = '#/inventory'; });
+    $('#dashOpenWhatsAppBtn')?.addEventListener('click', () => { window.location.hash = '#/whatsapp'; });
+    $('#dashScheduleTestDriveBtn')?.addEventListener('click', () => { window.location.hash = '#/testdrives'; });
+    $('#dashAddCustomerBtn')?.addEventListener('click', () => { window.location.hash = '#/customers'; });
     $('#testDriveRefresh')?.addEventListener('click', loadTestDrives);
     $('#systemRefresh')?.addEventListener('click', loadSystem);
     $('#discRefToggle')?.addEventListener('click', () => {
@@ -3254,7 +3645,11 @@ function initInventoryControls() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    initFinanceDesk();
+    initOwnerApprovals();
+    initLoans();
     initLogin();
+    initEmployeeManagement();
     initLogout();
     initModal();
     initSettings();
@@ -3264,6 +3659,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initCharging();
     initDiscovery();
     initCrm();
+    initCustomers();
     initInventoryControls();
     initDashboardActions();
     // Let admins type "34M" / "34.5M" in any price field.
@@ -3275,6 +3671,167 @@ document.addEventListener('DOMContentLoaded', () => {
     }, true);
     checkAuth();
 });
+
+/* ========================================
+   Customer Office (canonical Customer 360 profiles)
+   ======================================== */
+let customerSearchTimer = null;
+let customerEmployees = [];
+
+async function loadCustomerEmployees() {
+    if (!currentSession.isAdmin) return [];
+    try {
+        const data = await api('/api/admin/employees');
+        customerEmployees = (data.employees || []).filter((employee) => employee.status === 'active');
+    } catch { customerEmployees = []; }
+    const options = '<option value="">Select employee</option>' + customerEmployees.map((e) => `<option value="${Number(e.id)}">${escapeHtml(e.fullName)} · ${escapeHtml(e.role)}</option>`).join('');
+    const taskSelect = $('#taskEmployeeId');
+    if (taskSelect) taskSelect.innerHTML = options;
+    const taskEmployeeField = $('#taskEmployeeField');
+    if (!currentSession.isAdmin) {
+        if (taskEmployeeField) taskEmployeeField.hidden = true;
+        if (taskSelect) taskSelect.required = false;
+    }
+    return customerEmployees;
+}
+
+async function loadCustomerTasks() {
+    const tbody = $('#taskRows');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="7">Loading follow-ups…</td></tr>';
+    try {
+        const data = await api('/api/tasks');
+        const tasks = data.tasks || [];
+        tbody.innerHTML = tasks.length ? tasks.map((task) => `<tr>
+            <td><strong>${escapeHtml(task.title)}</strong>${task.description ? `<div class="muted small">${escapeHtml(task.description)}</div>` : ''}</td>
+            <td>${escapeHtml(task.customerName || '—')}</td><td>${escapeHtml(task.employeeName || '—')}</td>
+            <td>${escapeHtml((task.dueAt || '').replace('T', ' ').slice(0, 16))}</td>
+            <td><span class="status-pill">${escapeHtml(task.priority)}</span></td>
+            <td><span class="status-pill">${escapeHtml(task.status)}</span></td>
+            <td>${task.status === 'completed' || task.status === 'cancelled' ? '—' : `<button class="btn-ghost btn-sm" data-task-complete="${Number(task.id)}">Complete</button>`}</td>
+        </tr>`).join('') : '<tr><td colspan="7">No follow-ups have been created yet.</td></tr>';
+    } catch (err) { tbody.innerHTML = `<tr><td colspan="7" class="error-text">${escapeHtml(err.message || 'Could not load tasks')}</td></tr>`; }
+}
+
+async function loadCustomers() {
+    const body = $('#customerTableBody');
+    if (!body) return;
+    body.innerHTML = '<tr><td colspan="7">Loading customers…</td></tr>';
+    const params = new URLSearchParams();
+    const search = $('#customerSearch')?.value.trim();
+    const status = $('#customerStatusFilter')?.value;
+    if (search) params.set('search', search);
+    if (status) params.set('status', status);
+    try {
+        const data = await api(`/api/customers?${params.toString()}`);
+        const rows = data.customers || [];
+        const customerSelect = $('#taskCustomerId');
+        if (customerSelect) customerSelect.innerHTML = '<option value="">Select customer</option>' + rows.map((c) => `<option value="${Number(c.id)}">${escapeHtml(c.name)} · ${escapeHtml(c.phone || 'No phone')}</option>`).join('');
+        if ($('#customerCount')) $('#customerCount').textContent = `${rows.length} customer${rows.length === 1 ? '' : 's'}`;
+        const employeeOptions = '<option value="">Assign employee…</option>' + customerEmployees.map((e) => `<option value="${Number(e.id)}">${escapeHtml(e.fullName)}</option>`).join('');
+        const assignments = currentSession.isAdmin ? await Promise.all(rows.map(async (c) => { try { const a = await api(`/api/customers/${Number(c.id)}/assignment`); return [c.id, a.assignment || null]; } catch { return [c.id, null]; } })) : [];
+        const assignmentMap = new Map(assignments);
+        body.innerHTML = rows.length ? rows.map((c) => { const assignment = assignmentMap.get(c.id); return `<tr>
+            <td><strong>${escapeHtml(c.name)}</strong><div class="muted small">${escapeHtml(c.publicId)}</div></td>
+            <td>${escapeHtml(c.phone || '—')}</td><td>${escapeHtml(c.whatsapp || '—')}</td>
+            <td><span class="status-pill">${escapeHtml(c.status)}</span><div class="muted small">Source: ${escapeHtml(c.sourceType || 'unknown')} · Review: ${escapeHtml(c.sourceReviewStatus || 'pending')}</div><div class="muted small">Showroom help: ${c.showroomHelpApprovedAt ? (c.showroomHelpRequired ? 'Approved' : 'Not required') : 'Not reviewed'}</div></td>
+            <td>${escapeHtml((c.createdAt || '').slice(0, 10) || '—')}</td>
+            <td>${currentSession.isAdmin ? `<div class="customer-assignment-control"><span class="muted small">${escapeHtml(assignment?.employeeName || 'Unassigned')}</span><select aria-label="Assign employee" data-assignee-select="${Number(c.id)}">${employeeOptions}</select><button type="button" class="btn-ghost btn-sm" data-assign-customer="${Number(c.id)}">Assign</button></div>` : escapeHtml('Your assignment')}</td>
+            <td>${currentSession.isAdmin ? `<button type="button" class="btn-ghost btn-sm" data-customer-owner-review="${Number(c.id)}">Owner review</button>` : ''} <button type="button" class="btn-ghost btn-sm" data-customer-archive="${Number(c.id)}">Archive</button></td>
+        </tr>`; }).join('') : '<tr><td colspan="7">No customer profiles found. Add a customer above or link an existing inquiry.</td></tr>';
+    } catch (err) {
+        body.innerHTML = `<tr><td colspan="7" class="error-text">${escapeHtml(err.message || 'Could not load customers')}</td></tr>`;
+        if ($('#customerCount')) $('#customerCount').textContent = 'Unavailable';
+    }
+}
+
+function initCustomers() {
+    $('#customerRefresh')?.addEventListener('click', async () => { await loadCustomerEmployees(); await loadCustomers(); await loadCustomerTasks(); });
+    $('#taskRefresh')?.addEventListener('click', loadCustomerTasks);
+    $('#taskCreateForm')?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const payload = Object.fromEntries(new FormData(form).entries());
+        payload.customerId = Number(payload.customerId);
+        if (currentSession.isAdmin) payload.employeeId = Number(payload.employeeId);
+        else delete payload.employeeId;
+        payload.dueAt = new Date(payload.dueAt).toISOString();
+        const status = $('#taskCreateStatus');
+        status.textContent = 'Saving…';
+        try { await api('/api/tasks', { method: 'POST', body: JSON.stringify(payload) }); form.reset(); status.textContent = 'Follow-up created.'; await loadCustomerTasks(); }
+        catch (err) { status.textContent = err.message || 'Could not create follow-up.'; }
+    });
+    $('#taskRows')?.addEventListener('click', async (event) => {
+        const button = event.target.closest('[data-task-complete]');
+        if (!button) return;
+        button.disabled = true;
+        try { await api(`/api/tasks/${Number(button.dataset.taskComplete)}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'completed' }) }); await loadCustomerTasks(); }
+        catch (err) { showToast(err.message || 'Could not update task', 'error'); button.disabled = false; }
+    });
+    $('#customerTableBody')?.addEventListener('click', async (event) => {
+        const reviewButton = event.target.closest('[data-customer-owner-review]');
+        if (reviewButton) {
+            const customerId = Number(reviewButton.dataset.customerOwnerReview);
+            const sourceDecision = prompt('Customer source decision: approved or rejected', 'approved');
+            if (!sourceDecision) return;
+            if (!['approved', 'rejected'].includes(sourceDecision)) { showToast('Enter approved or rejected', 'error'); return; }
+            const showroomAnswer = prompt('Does this customer need showroom assistance? Enter yes or no', 'no');
+            if (!showroomAnswer) return;
+            const normalized = showroomAnswer.trim().toLowerCase();
+            if (!['yes', 'no'].includes(normalized)) { showToast('Enter yes or no', 'error'); return; }
+            try {
+                await api(`/api/customers/${customerId}/owner-approval`, { method: 'PATCH', body: JSON.stringify({ sourceDecision, showroomHelpRequired: normalized === 'yes', note: 'Owner review from Customer Office' }) });
+                await loadCustomers(); showToast('Customer source and showroom assistance decision saved.');
+            } catch (err) { showToast(err.message || 'Owner review failed', 'error'); }
+            return;
+        }
+        const assignButton = event.target.closest('[data-assign-customer]');
+        if (assignButton) {
+            const customerId = Number(assignButton.dataset.assignCustomer);
+            const employeeId = Number($(`[data-assignee-select="${customerId}"]`)?.value);
+            if (!employeeId) { showToast('Select an employee first', 'error'); return; }
+            assignButton.disabled = true;
+            try { await api(`/api/customers/${customerId}/assignment`, { method: 'POST', body: JSON.stringify({ employeeId, note: 'Assigned from Customer Office' }) }); await loadCustomers(); showToast('Customer assigned.'); }
+            catch (err) { showToast(err.message || 'Could not assign customer', 'error'); assignButton.disabled = false; }
+            return;
+        }
+    });
+    $('#customerRefresh')?.addEventListener('click', loadCustomers);
+    $('#customerStatusFilter')?.addEventListener('change', loadCustomers);
+    $('#customerSearch')?.addEventListener('input', () => {
+        clearTimeout(customerSearchTimer);
+        customerSearchTimer = setTimeout(loadCustomers, 250);
+    });
+    loadCustomerEmployees().then(() => loadCustomers());
+    loadCustomerTasks();
+    $('#customerCreateForm')?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = form.querySelector('button[type="submit"]');
+        const status = $('#customerCreateStatus');
+        const payload = Object.fromEntries(new FormData(form).entries());
+        button.disabled = true;
+        if (status) status.textContent = 'Saving…';
+        try {
+            const result = await api('/api/customers', { method: 'POST', body: JSON.stringify(payload) });
+            form.reset();
+            if (status) status.textContent = result.candidates?.length ? `Created. Review ${result.candidates.length} possible duplicate(s).` : 'Customer created.';
+            await loadCustomers();
+        } catch (err) {
+            if (status) status.textContent = err.message || 'Could not create customer.';
+        } finally { button.disabled = false; }
+    });
+    $('#customerTableBody')?.addEventListener('click', async (event) => {
+        const button = event.target.closest('[data-customer-archive]');
+        if (!button) return;
+        const id = Number(button.dataset.customerArchive);
+        if (!Number.isSafeInteger(id) || id <= 0) return;
+        if (!window.confirm('Archive this customer profile? The history will be retained.')) return;
+        button.disabled = true;
+        try { await api(`/api/customers/${id}/archive`, { method: 'POST', body: JSON.stringify({ reason: 'Archived from Customer Office' }) }); await loadCustomers(); }
+        catch (err) { showToast(err.message || 'Could not archive customer', 'error'); button.disabled = false; }
+    });
+}
 
 /* ========================================
    CRM (internal dealers, models, vehicles, offers)
@@ -3300,10 +3857,10 @@ document.addEventListener('DOMContentLoaded', () => {
  * and notes are user-controlled text.
  */
 
-const CRM_TABS = ['overview', 'dealers', 'models', 'vehicles', 'offers', 'duplicates', 'activity'];
+const CRM_TABS = ['overview', 'dealers', 'partners', 'models', 'vehicles', 'offers', 'duplicates', 'activity'];
 
 /** Cached lists so search filters without a round trip per keystroke. */
-const crmCache = { dealers: [], models: [], vehicles: [], offers: [], activity: [], listings: [], summary: null };
+const crmCache = { dealers: [], models: [], vehicles: [], offers: [], activity: [], listings: [], partnerships: [], referrals: [], summary: null };
 
 /**
  * The duplicate bands the API accepts (`DUPLICATE_SCORES` in `crm-types.ts`).
@@ -3395,6 +3952,7 @@ function crmSwitchTab(name) {
 
     if (name === 'overview') loadCrmOverview();
     if (name === 'dealers') loadCrmDealers();
+    if (name === 'partners') loadCrmPartnerships();
     if (name === 'models') loadCrmModels();
     if (name === 'vehicles') loadCrmVehicles();
     if (name === 'offers') loadCrmOffers();
@@ -3686,6 +4244,31 @@ function crmWarnDuplicateDealerName(input, warning, excludeId) {
         timer = setTimeout(check, 350);
     });
     input.addEventListener('blur', check);
+}
+
+/* ===== Showroom partnerships and customer referrals ===== */
+async function loadCrmPartnerships() {
+    const partnershipsBox = $('#crmPartnerships');
+    const referralsBox = $('#crmReferrals');
+    if (!partnershipsBox || !referralsBox) return;
+    partnershipsBox.innerHTML = '<span class="settings-status">Loading…</span>';
+    referralsBox.innerHTML = '<span class="settings-status">Loading…</span>';
+    try {
+        const [p, r] = await Promise.all([api('/api/crm/partnerships'), api('/api/crm/referrals')]);
+        crmCache.partnerships = p.partnerships || [];
+        crmCache.referrals = r.referrals || [];
+        partnershipsBox.innerHTML = crmCache.partnerships.length ? crmCache.partnerships.map((x) => `
+            <div class="crm-row"><div class="crm-row-main"><div class="crm-row-title">${escapeHtml(x.dealer_name || 'Showroom')} ${crmPill(x.status, crmToneForStatus(x.status))}</div>
+            <div class="crm-row-sub">Partner share: ${Number(x.partner_share_pct)}% of commission received · Referral protection: ${x.protection_days ? `${Number(x.protection_days)} days` : 'Not set'}</div>
+            ${x.agreement_reference ? `<div class="crm-row-note">Agreement: ${escapeHtml(x.agreement_reference)}</div>` : ''}</div></div>`).join('') : crmEmpty('No showroom partnerships have been recorded yet.');
+        referralsBox.innerHTML = crmCache.referrals.length ? crmCache.referrals.map((x) => `
+            <div class="crm-row"><div class="crm-row-main"><div class="crm-row-title">${escapeHtml(x.customer_name || 'Customer')} → ${escapeHtml(x.dealer_name || 'Showroom')} ${crmPill(x.status, crmToneForStatus(x.status))}</div>
+            <div class="crm-row-sub">Referral: ${escapeHtml(x.referral_code)} · Sent: ${escapeHtml(x.sent_at || '—')} · By: ${escapeHtml(x.sent_by || '—')}</div>
+            ${x.confirmation_note ? `<div class="crm-row-note">${escapeHtml(x.confirmation_note)}</div>` : ''}</div></div>`).join('') : crmEmpty('No customer referrals have been sent yet.');
+    } catch (err) {
+        partnershipsBox.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
+        referralsBox.innerHTML = '<span class="settings-status">Referral data could not be loaded.</span>';
+    }
 }
 
 /* ===== Vehicle models ===== */

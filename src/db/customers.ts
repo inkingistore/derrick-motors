@@ -5,7 +5,9 @@ import { buildSet, isArchived, toNumber, toRequiredNumber, toRequiredText, toEnu
 import { newPublicId, normalizeName } from '../services/crm-identity';
 import { ValidationError } from '../services/crm-validation';
 import {
+  CUSTOMER_SOURCES,
   CUSTOMER_STATUSES,
+  type CustomerSource,
   type Customer,
   type CustomerLeadLink,
   type CustomerSettableStatus,
@@ -52,6 +54,19 @@ interface Row {
   city: string | null;
   country: string | null;
   company: string | null;
+  source_type: string | null;
+  source_review_status: string | null;
+  source_approved_by: string | null;
+  source_approved_at: string | null;
+  showroom_help_required: number | null;
+  showroom_help_approved_by: string | null;
+  showroom_help_approved_at: string | null;
+  source_name: string | null;
+  referrer_name: string | null;
+  referrer_phone: string | null;
+  vehicle_interest: string | null;
+  budget_min: number | null;
+  budget_max: number | null;
   status: string | null;
   notes: string | null;
   name_key: string | null;
@@ -80,6 +95,19 @@ function parse(row: Row): Customer {
     city: toText(row.city),
     country: toRequiredText(row.country, 'RW'),
     company: toText(row.company),
+    sourceType: toEnum(row.source_type, CUSTOMER_SOURCES, 'unknown'),
+    sourceReviewStatus: toEnum(row.source_review_status, ['pending', 'approved', 'rejected'] as const, 'pending'),
+    sourceApprovedBy: toText(row.source_approved_by),
+    sourceApprovedAt: toText(row.source_approved_at),
+    showroomHelpRequired: Number(row.showroom_help_required || 0) === 1,
+    showroomHelpApprovedBy: toText(row.showroom_help_approved_by),
+    showroomHelpApprovedAt: toText(row.showroom_help_approved_at),
+    sourceName: toText(row.source_name),
+    referrerName: toText(row.referrer_name),
+    referrerPhone: toText(row.referrer_phone),
+    vehicleInterest: toText(row.vehicle_interest),
+    budgetMin: toNumber(row.budget_min),
+    budgetMax: toNumber(row.budget_max),
     status: toEnum(row.status, CUSTOMER_STATUSES, 'active'),
     notes: toText(row.notes),
     nameKey: toText(row.name_key) ?? '',
@@ -109,6 +137,13 @@ const WRITABLE = {
   city: true,
   country: true,
   company: true,
+  sourceType: true,
+  sourceName: true,
+  referrerName: true,
+  referrerPhone: true,
+  vehicleInterest: true,
+  budgetMin: true,
+  budgetMax: true,
   notes: true,
 } as const;
 
@@ -121,6 +156,13 @@ export interface CustomerInput {
   city?: string | null;
   country?: string | null;
   company?: string | null;
+  sourceType?: CustomerSource | null;
+  sourceName?: string | null;
+  referrerName?: string | null;
+  referrerPhone?: string | null;
+  vehicleInterest?: string | null;
+  budgetMin?: number | null;
+  budgetMax?: number | null;
   status?: CustomerSettableStatus;
   notes?: string | null;
 }
@@ -130,6 +172,8 @@ export interface CustomerQuery {
   search?: string;
   status?: CustomerStatus;
   includeArchived?: boolean;
+  /** Restrict results to customers with a current assignment to this employee. */
+  assignedEmployeeId?: number;
   limit?: number;
 }
 
@@ -148,8 +192,9 @@ export const customers = {
     const id = await sql.insert(
       `INSERT INTO customers
          (public_id, name, phone, email, whatsapp, location, city, country, company,
+          source_type, source_name, referrer_name, referrer_phone, vehicle_interest, budget_min, budget_max,
           status, notes, name_key)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         publicId,
         input.name,
@@ -160,6 +205,13 @@ export const customers = {
         input.city ?? null,
         input.country ?? 'RW',
         input.company ?? null,
+        input.sourceType ?? 'unknown',
+        input.sourceName ?? null,
+        input.referrerName ?? null,
+        input.referrerPhone ?? null,
+        input.vehicleInterest ?? null,
+        input.budgetMin ?? null,
+        input.budgetMax ?? null,
         status,
         input.notes ?? null,
         normalizeName(input.name),
@@ -251,6 +303,10 @@ export const customers = {
     const params: Array<string | number> = [];
 
     if (!query.includeArchived) where.push('archived_at IS NULL');
+    if (query.assignedEmployeeId) {
+      where.push('EXISTS (SELECT 1 FROM customer_assignments ca WHERE ca.customer_id = customers.id AND ca.employee_id = ? AND ca.ended_at IS NULL)');
+      params.push(query.assignedEmployeeId);
+    }
     if (query.status) {
       where.push('status = ?');
       params.push(query.status);
@@ -283,7 +339,7 @@ export const customers = {
     const current = await this.get(id);
     if (!current) return null;
 
-    const columns = Object.fromEntries(Object.keys(WRITABLE).map((k) => [k, true])) as Record<string, true>;
+    const columns = Object.fromEntries(Object.keys(WRITABLE).map((k) => [k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), true])) as Record<string, true>;
     const snake: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(patch)) {
       const col = key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);

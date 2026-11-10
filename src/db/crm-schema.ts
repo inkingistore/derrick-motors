@@ -1,6 +1,8 @@
 import { sql } from './connection';
 import { engineSql } from './driver';
 import { CRM_ADDITIONS, CRM_DDL } from './crm-ddl';
+import { PARTNERSHIP_DDL } from './partnership-ddl';
+import { FINANCE_DDL, LOAN_DDL } from './finance-ddl';
 
 /**
  * Registers the internal dealer/offer schema on the shared driver.
@@ -19,7 +21,20 @@ export function ensureCrmSchema(): void {
   registered = true;
   sql.addInit(async () => {
     await sql.exec(engineSql(sql.engine, CRM_DDL));
-    for (const [table, column, ddl] of CRM_ADDITIONS) {
+    await sql.exec(engineSql(sql.engine, PARTNERSHIP_DDL));
+    await sql.exec(engineSql(sql.engine, FINANCE_DDL));
+    await sql.exec(engineSql(sql.engine, LOAN_DDL));
+    const ownerApprovalAdditions: Array<[string, string, string]> = [
+      ['customer_referrals', 'owner_approved_by', 'TEXT'],
+      ['customer_referrals', 'owner_approved_at', 'TEXT'],
+      ['commission_cases', 'referrer_compensation_type', "TEXT NOT NULL DEFAULT 'none'"],
+      ['commission_cases', 'referrer_share_pct', 'INTEGER'],
+      ['commission_cases', 'referrer_fixed_rwf', 'INTEGER'],
+      ['commission_cases', 'referrer_agreement_note', 'TEXT'],
+      ['commission_cases', 'owner_approved_by', 'TEXT'],
+      ['commission_cases', 'owner_approved_at', 'TEXT'],
+    ];
+    for (const [table, column, ddl] of [...CRM_ADDITIONS, ...ownerApprovalAdditions]) {
       const columns = await sql.columns(table);
       if (!columns.includes(column)) {
         await sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import request from 'supertest';
 import { createApp } from '../index';
 
-const DIR = join(tmpdir(), 'opencode', 'fixtures');
+const DIR = join(__dirname, 'fixtures', 'scraper');
 const detail = readFileSync(join(DIR, 'detail-with-related.html'), 'utf8');
 
 let server: Server;
@@ -49,3 +49,4 @@ describe('POST /api/scrape/scan with a single car URL', () => {
     expect(all.some((u: string) => /hilux|prius|yaris2015/.test(u))).toBe(false);
   });
 });
+

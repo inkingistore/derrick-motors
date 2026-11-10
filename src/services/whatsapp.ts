@@ -87,35 +87,39 @@ export interface WhatsAppResult {
   text: string;
   reply?: string;
   error?: string;
+  messageId?: string;
+  replyMessageId?: string;
 }
 
 export async function handleWebhook(body: unknown, replyFn: (from: string, text: string) => Promise<string>): Promise<WhatsAppResult[]> {
   const results: WhatsAppResult[] = [];
-  const b = body as {
-    entry?: Array<{ changes?: Array<{ value?: { messages?: unknown[]; statuses?: unknown[] } }> }>;
-  };
-  const value = b && b.entry && b.entry[0] && b.entry[0].changes && b.entry[0].changes[0] && b.entry[0].changes[0].value;
-  if (!value || !Array.isArray(value.messages)) return results;
-  if (Array.isArray(value.statuses) && value.statuses.length) return results;
-
-  for (const raw of value.messages) {
-    const msg = raw as { type?: string; from?: string; text?: { body?: string } };
-    if (!msg || msg.type !== 'text') continue;
-    const from = String(msg.from || '');
-    const text = String((msg.text && msg.text.body) || '').trim();
-    if (!from || !text) continue;
-    const result: WhatsAppResult = { from, text };
-    try {
-      const reply = await replyFn(from, text);
-      if (reply) {
-        await sendText(from, reply);
-        result.reply = reply;
+  const payload = body as { entry?: Array<{ changes?: Array<{ value?: { messages?: unknown[] } }> }> };
+  for (const entry of payload?.entry || []) {
+    for (const change of entry.changes || []) {
+      const messages = change.value?.messages;
+      if (!Array.isArray(messages)) continue;
+      for (const raw of messages) {
+        const msg = raw as { id?: string; type?: string; from?: string; text?: { body?: string } };
+        if (!msg || msg.type !== 'text') continue;
+        const from = String(msg.from || '');
+        const text = String((msg.text && msg.text.body) || '').trim();
+        if (!from || !text) continue;
+        const result: WhatsAppResult = { from, text, messageId: msg.id ? String(msg.id) : undefined };
+        try {
+          const reply = await replyFn(from, text);
+          if (reply) {
+            const sent = await sendText(from, reply);
+            result.reply = reply;
+            const sentMessage = sent && Array.isArray(sent.messages) ? sent.messages[0] : null;
+            if (sentMessage?.id) result.replyMessageId = String(sentMessage.id);
+          }
+        } catch (err) {
+          console.error('[WhatsApp] message error:', (err as Error).message);
+          result.error = (err as Error).message;
+        }
+        results.push(result);
       }
-    } catch (err) {
-      console.error('[WhatsApp] message error:', (err as Error).message);
-      result.error = (err as Error).message;
     }
-    results.push(result);
   }
   return results;
 }

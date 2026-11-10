@@ -183,6 +183,10 @@ export const ACTIVITY_SUBJECTS = [
   // a second one. `activity_events.subject_type` is a soft pair, not a foreign
   // key, so extending the vocabulary is additive and needs no schema change.
   'customer',
+  'showroom_partnership',
+  'customer_referral',
+  'commission_case',
+  'commission_payout',
 ] as const;
 export type ActivitySubject = (typeof ACTIVITY_SUBJECTS)[number];
 
@@ -227,6 +231,22 @@ export const ACTIVITY_ACTIONS = [
   'customer_archived',
   'customer_lead_linked',
   'customer_lead_unlinked',
+  'customer_assigned',
+  'customer_source_owner_reviewed',
+  'customer_showroom_help_owner_decided',
+  'followup_task_created',
+  'followup_task_status_changed',
+  'showroom_partnership_created',
+  'showroom_partnership_status_changed',
+  'customer_referral_created',
+  'customer_referral_status_changed',
+  'loan_application_created',
+  'loan_status_changed',
+  'commission_case_created',
+  'commission_referrer_terms_approved',
+  'commission_receipt_recorded',
+  'commission_payout_approve',
+  'commission_payout_mark_paid',
 ] as const;
 export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
 

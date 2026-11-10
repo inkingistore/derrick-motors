@@ -377,13 +377,14 @@ function looksLikeVehicle(o: Record<string, unknown>): boolean {
 
 function fromLooseObject(o: Record<string, unknown>, baseUrl: string, pageImages: string[] = []): ScrapedCar | null {
   const name = firstScalar(getKey(o, ['name', 'title', 'heading', 'displayName', 'listingTitle', 'carTitle', 'adTitle', 'model']));
-  if (!name || name.length < 4 || name.length > 200) return null;
-  if (GENERIC_NAME.test(name) || /^https?:\/\//i.test(name)) return null;
 
   const price = priceFromUnknown(
     getKey(o, ['price', 'salePrice', 'askingPrice', 'priceValue', 'listPrice', 'amount', 'cost', 'priceNumber', 'cashPrice', 'priceAmount'])
   );
-  const imgs = imageUrls(getKey(o, ['image', 'images', 'photos', 'pictures', 'gallery', 'media', 'photoUrls', 'thumbnail', 'mainImage']))
+  const imgs = [...new Set([
+    ...imageUrls(getKey(o, ['image', 'images', 'photos', 'pictures', 'media', 'photoUrls', 'thumbnail', 'mainImage'])),
+    ...imageUrls(getKey(o, ['gallery'])),
+  ])]
     .map((u) => resolveImageAgainstPage(u, baseUrl, pageImages))
     .filter(Boolean);
   const rawUrl = firstScalar(getKey(o, ['url', 'link', 'href', 'permalink', 'detailUrl', 'webUrl', 'canonicalUrl']));
@@ -410,7 +411,7 @@ function fromLooseObject(o: Record<string, unknown>, baseUrl: string, pageImages
   // a price-like field. A real listing carries a brand or a model year.
   const genericLabels = new Set(['make', 'model', 'year', 'mileage', 'transmission', 'fuel', 'body type', 'price', 'amount']);
   if (genericLabels.has(brand.toLowerCase())) return null;
-  if (!brand && !/\\b(19[89]\\d|20[0-4]\\d)\\b/.test(name)) return null;
+  if (!brand && !/\b(19[89]\d|20[0-4]\d)\b/.test(name)) return null;
   if (/^(financing|insurance|plan(\\s+[a-z0-9]+)?|auto24)$/i.test(name.trim())) return null;
   const notes = firstScalar(getKey(o, ['description', 'notes', 'details', 'summary', 'subtitle']));
   const location = firstScalar(getKey(o, ['location', 'city', 'region', 'town']));
@@ -418,7 +419,6 @@ function fromLooseObject(o: Record<string, unknown>, baseUrl: string, pageImages
   const specs = extractSpecs(`${name} ${body} ${notes}`);
   const finalPipe = imgs.length ? imgs : [];
 
-  if (!price && !imgs.length && !carUrl && !vehicleBinarySignals(o)) return null;
 
   return {
     name: name.slice(0, 120),
@@ -532,7 +532,7 @@ export function extractEmbeddedJson(html: string): unknown[] {
   return blobs;
 }
 
-function extractEmbeddedCars(html: string, baseUrl: string): ScrapedCar[] {
+export function extractEmbeddedCars(html: string, baseUrl: string): ScrapedCar[] {
   const nodes: Record<string, unknown>[] = [];
   for (const blob of extractEmbeddedJson(html)) collectLooseVehicles(blob, nodes);
   // Next.js App Router data is streamed through self.__next_f rather than a
@@ -865,7 +865,7 @@ export function mergeImages(groups: string[] | string[][], extra: string[] = [])
   return out;
 }
 
-async function findListingPages(html: string, baseUrl: string): Promise<string[]> {
+export async function findListingPages(html: string, baseUrl: string): Promise<string[]> {
   const $ = cheerio.load(html);
   const candidates = new Map<string, number>();
   $('a[href]').each((_, el) => {
@@ -1183,8 +1183,8 @@ function structuredCars(html: string, pageUrl: string): ScrapedCar[] {
   const ld = extractJsonLdCars(html)
     .map(fromJsonLd)
     .filter((c): c is ScrapedCar => Boolean(c))
-    .map((c) => ({ ...c, source: 'json-ld', url: c.url || pageUrl }));
-  const embedded = extractEmbeddedCars(html, pageUrl).map((c) => ({ ...c, source: 'embedded-json', url: c.url || pageUrl }));
+    .map((c) => ({ ...c, source: 'json-ld', url: c.url || '' }));
+  const embedded = extractEmbeddedCars(html, pageUrl).map((c) => ({ ...c, source: 'embedded-json', url: c.url || '' }));
   return dedupe([...ld, ...embedded]);
 }
 
@@ -1199,8 +1199,8 @@ export async function scanCarUrl(url: string): Promise<{ siteName: string; count
   const jsonLdCars = extractJsonLdCars(html)
     .map(fromJsonLd)
     .filter((c): c is ScrapedCar => Boolean(c))
-    .map((c) => ({ ...c, source: 'json-ld', url: c.url || url }));
-  const embeddedCars = extractEmbeddedCars(html, url).map((c) => ({ ...c, source: 'embedded-json', url: c.url || url }));
+    .map((c) => ({ ...c, source: 'json-ld', url: c.url || '' }));
+  const embeddedCars = extractEmbeddedCars(html, url).map((c) => ({ ...c, source: 'embedded-json', url: c.url || '' }));
   const structured = dedupe([...jsonLdCars, ...embeddedCars]);
   // Trust JSON-LD for subject detection when present, so "related cars" hiding
   // in embedded JSON cannot disguise a detail page as a listing.
@@ -1260,7 +1260,16 @@ export async function scanCarUrl(url: string): Promise<{ siteName: string; count
     const pages = await Promise.allSettled(
       subset.map(async (l) => {
         const detailHtml = await fetchPage(l);
-        const detailImgs = collectPageImages(detailHtml, l);
+        // Related/recommended sections describe other cars; their photos must
+        // never be attributed to this listing.
+        const $cleanDetail = cheerio.load(detailHtml);
+        for (const sel of [
+          "[class*='related']", "[class*='recommend']", "[class*='similar']",
+          "[class*='also-view']", "[class*='recently']", "[class*='upsell']",
+        ]) {
+          $cleanDetail(sel).remove();
+        }
+        const detailImgs = collectPageImages($cleanDetail.html(), l);
         const fromLd = structuredCars(detailHtml, l);
         if (fromLd.length) {
           return fromLd.map((c) => ({

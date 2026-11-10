@@ -5,8 +5,8 @@ import { join } from 'path';
 import { tmpdir } from 'node:os';
 import { scanCarUrl } from '../services/scraper';
 
-const DIR = join(tmpdir(), 'opencode', 'fixtures');
-const grid = readFileSync(join(join(DIR, 'listing-grid.html')), 'utf8');
+const DIR = join(__dirname, 'fixtures', 'scraper');
+const grid = readFileSync(join(DIR, 'listing-grid.html'), 'utf8');
 
 let server: Server;
 let base = '';
@@ -36,3 +36,4 @@ describe('listing page URL', () => {
     expect(result.count).toBeGreaterThanOrEqual(3);
   });
 });
+

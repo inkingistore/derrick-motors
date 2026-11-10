@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { sql } from '../db/connection';
 import '../db/crm-schema';
-import '../db/customer-schema';
+import { ensureCustomerSchema } from '../db/customer-schema';
+import { ensureWorkSchema } from '../db/work-schema';
+ensureCustomerSchema();
+ensureWorkSchema();
 import { db } from '../db';
 import { activity, DEFAULT_ACTOR } from '../db/activity';
 import { customers } from '../db/customers';
@@ -27,7 +30,7 @@ import { normalizeName } from '../services/crm-identity';
  */
 
 async function reset() {
-  for (const table of ['activity_events', 'customer_leads', 'customers', 'leads']) {
+  for (const table of ['activity_events', 'followup_tasks', 'customer_assignments', 'customer_leads', 'customers', 'leads']) {
     await sql.run(`DELETE FROM ${table}`);
   }
 }
@@ -55,6 +58,26 @@ describe('Customer repository CRUD', () => {
     expect(customer.nameKey).toBe(normalizeName('Alice Uwase'));
     expect(customer.createdAt).toBeTruthy();
     expect(customer.updatedAt).toBeTruthy();
+  });
+
+  it('stores acquisition attribution, referrer and vehicle budget', async () => {
+    const customer = await customers.create({
+      name: 'Aline Uwase', sourceType: 'personal_referral', sourceName: 'Family introduction',
+      referrerName: 'Jean', referrerPhone: '+250788123456', vehicleInterest: 'BYD Song Plus',
+      budgetMin: 25000000, budgetMax: 35000000,
+    });
+    expect(customer).toMatchObject({
+      sourceType: 'personal_referral', sourceName: 'Family introduction',
+      referrerName: 'Jean', referrerPhone: '+250788123456',
+      vehicleInterest: 'BYD Song Plus', budgetMin: 25000000, budgetMax: 35000000,
+    });
+  });
+
+  it('updates camel-case attribution fields without clearing omitted fields', async () => {
+    const created = await customers.create({ name: 'Aline', sourceType: 'website', referrerName: 'Jean' });
+    const updated = await customers.update(created.id, { sourceType: 'whatsapp' });
+    expect(updated?.sourceType).toBe('whatsapp');
+    expect(updated?.referrerName).toBe('Jean');
   });
 
   it('retrieves by id and by public id', async () => {
@@ -104,6 +127,14 @@ describe('Customer repository CRUD', () => {
     expect((await customers.list({ search: 'fabrice' })).map((c) => c.name)).toEqual(['Fabrice Habimana']);
     expect((await customers.list({ search: '788000111' })).map((c) => c.name)).toEqual(['Fabrice Habimana']);
     expect((await customers.list({ search: 'grace@example' })).map((c) => c.name)).toEqual(['Grace Iradukunda']);
+  });
+
+  it('can restrict customer lists to the currently assigned employee', async () => {
+    const assigned = await customers.create({ name: 'Assigned customer' });
+    const other = await customers.create({ name: 'Other customer' });
+    await sql.run('INSERT INTO customer_assignments (customer_id, employee_id, assigned_by) VALUES (?,?,?)', [assigned.id, 7, 'admin']);
+    await sql.run('INSERT INTO customer_assignments (customer_id, employee_id, assigned_by, ended_at) VALUES (?,?,?,?)', [other.id, 7, 'admin', '2026-01-01 00:00:00']);
+    expect((await customers.list({ assignedEmployeeId: 7 })).map((c) => c.id)).toEqual([assigned.id]);
   });
 
   it('counts active customers only, unless archived are requested', async () => {

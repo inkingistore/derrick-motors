@@ -2,23 +2,24 @@ import { Router, type Request } from 'express';
 import * as whatsapp from '../services/whatsapp';
 import { agentReply } from '../services/agent';
 import type { AgentMessage } from '../services/ai-agent';
+import { requireAdmin } from '../middleware/require-admin';
+import { whatsappInbox } from '../db/whatsapp-inbox';
 
 export const whatsappRouter = Router();
 
 /** Log the unsigned-webhook warning once, not on every delivery. */
 let warnedUnsigned = false;
 
-const waHistory = new Map<string, AgentMessage[]>();
 const WA_HISTORY_MAX = 40;
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// Rebuild context from durable inbox history so serverless restarts do not erase it.
 async function waAgentReply(from: string, text: string): Promise<string> {
-  const history: AgentMessage[] = waHistory.get(from) || [];
-  history.push({ role: 'user', content: String(text).trim() } as AgentMessage);
-  const trimmed = history.slice(-WA_HISTORY_MAX);
-  const reply = await agentReply(trimmed, { senderPhone: from });
-  waHistory.set(from, [...trimmed, { role: 'assistant', content: reply } as AgentMessage].slice(-WA_HISTORY_MAX));
-  return reply;
+  const previous = await whatsappInbox.list({ phone: from, limit: WA_HISTORY_MAX });
+  const history: AgentMessage[] = previous.reverse().map((message) => ({
+    role: message.direction === 'inbound' ? 'user' : 'assistant', content: message.body,
+  }));
+  history.push({ role: 'user', content: String(text).trim() });
+  return agentReply(history.slice(-WA_HISTORY_MAX), { senderPhone: from });
 }
 
 // Webhook verification — called once by Meta when you set the webhook URL.
@@ -48,8 +49,19 @@ whatsappRouter.post('/webhook', async (req, res) => {
   // Meta wants a fast 200; the reply is sent asynchronously afterwards.
   res.status(200).json({ ok: true });
   try {
-    const results = await whatsapp.handleWebhook(req.body, waAgentReply);
+    const payload = req.body as { entry?: Array<{ changes?: Array<{ value?: { messages?: Array<{ id?: string }> } }> }> };
+    for (const entry of payload.entry || []) for (const change of entry.changes || []) {
+      const value = change.value;
+      if (value && Array.isArray(value.messages)) {
+        const fresh = [];
+        for (const message of value.messages) if (!message.id || !(await whatsappInbox.hasWamid(String(message.id)))) fresh.push(message);
+        value.messages = fresh;
+      }
+    }
+    const results = await whatsapp.handleWebhook(payload, waAgentReply);
     for (const r of results) {
+      await whatsappInbox.record({ wamid: r.messageId, phone: r.from, direction: 'inbound', body: r.text });
+      if (r.reply) await whatsappInbox.record({ wamid: r.replyMessageId, phone: r.from, direction: 'outbound', body: r.reply, status: 'sent' });
       if (r.error) console.log(`[WhatsApp] ${r.from}: ERROR ${r.error}`);
     }
     if (results.length) console.log(`[WhatsApp] handled ${results.length} message(s)`);
@@ -59,6 +71,16 @@ whatsappRouter.post('/webhook', async (req, res) => {
 });
 
 // Config status — handy to confirm the webhook is ready.
-whatsappRouter.get('/status', (_req, res) => {
-  res.json({ configured: whatsapp.isConfigured(), missing: whatsapp.missingConfig() });
+whatsappRouter.get('/status', requireAdmin, (_req, res) => {
+  res.json({ configured: whatsapp.isConfigured(), missing: whatsapp.missingConfig(), signatureConfigured: whatsapp.signatureConfigured() });
+});
+
+// Shared inbox history is available only to authenticated, authorized staff.
+whatsappRouter.get('/messages', requireAdmin, async (req, res, next) => {
+  try {
+    const phone = typeof req.query.phone === 'string' ? req.query.phone.trim() : undefined;
+    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 300) return res.status(400).json({ error: 'Invalid limit' });
+    res.json({ messages: await whatsappInbox.list({ phone, limit }) });
+  } catch (error) { next(error); }
 });

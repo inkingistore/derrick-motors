@@ -5,7 +5,7 @@ import { join } from 'path';
 import { tmpdir } from 'node:os';
 import { scanCarUrl } from '../services/scraper';
 
-const DIR = join(tmpdir(), 'opencode', 'fixtures');
+const DIR = join(__dirname, 'fixtures', 'scraper');
 const listing = readFileSync(join(DIR, 'listing.html'), 'utf8');
 const detail = readFileSync(join(DIR, 'detail.html'), 'utf8');
 
@@ -61,3 +61,4 @@ describe('scanCarUrl end-to-end', () => {
     expect(all.length).toBeLessThanOrEqual(13);
   });
 });
+

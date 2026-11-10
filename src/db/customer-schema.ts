@@ -42,4 +42,3 @@ export function ensureCustomerSchema(): void {
   });
 }
 
-ensureCustomerSchema();
