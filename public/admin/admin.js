@@ -3209,6 +3209,7 @@ const VIEWS = {
     whatsapp: { title: 'WhatsApp Inbox', subtitle: 'Official WhatsApp Business conversations', load: () => loadWhatsAppInbox() },
     testdrives: { title: 'Test Drives', subtitle: 'Filtered view of customer leads', load: () => loadTestDrives() },
     charging: { title: 'EV Charging Stations', subtitle: 'Source status and sync health', load: () => { if (window.__loadCharging) window.__loadCharging(); } },
+    catalogue: { title: 'EV Catalogue & Imports', subtitle: 'Discover and import EV drafts', load: () => { if (window.__loadDiscovery) window.__loadDiscovery(); } },
 
     crm: { title: 'CRM', subtitle: 'Dealers, models, vehicles and offers', load: () => { if (window.__loadCrm) window.__loadCrm(); } },
     ai: { title: 'AI Tools', subtitle: 'Scrape and enrich inventory', load: () => { if (window.__loadScrapedSites) window.__loadScrapedSites(); } },
