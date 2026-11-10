@@ -212,11 +212,23 @@
                 <!-- ===== Official WhatsApp Business Inbox ===== -->
                 <section class="view" id="view-whatsapp" hidden>
                     <div class="view-head"><div><h2>WhatsApp Business Inbox</h2><p class="muted">Conversation history received through the official Meta Cloud API.</p></div><div class="view-actions"><button class="btn-ghost" id="waRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div></div>
-                    <div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Connection status</h3><p class="muted small">Webhook signature verification and API configuration</p></div><span id="waConnectionStatus" class="status-pill">Checking…</span></div><div id="waConnectionDetails" class="muted small">Loading integration status…</div></div>
-                    <div class="panel"><div class="panel-head"><div><h3>Recent messages</h3><p class="muted small">Incoming and outgoing messages from the official business number.</p></div><input id="waPhoneFilter" type="search" placeholder="Filter by phone number" aria-label="Filter WhatsApp by phone" style="max-width:240px"></div><div class="table-wrap"><table class="cars-table"><thead><tr><th>Time</th><th>Customer / Phone</th><th>Direction</th><th>Message</th><th>Status</th></tr></thead><tbody id="waMessageRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Connection status</h3><p class="muted small">Webhook signature verification and API configuration</p></div><span id="waConnectionStatus" class="status-pill">Checking...</span></div><div id="waConnectionDetails" class="muted small">Loading integration status...</div></div>
+                    <div class="panel" style="margin-bottom:16px">
+                        <div class="panel-head"><div><h3>Conversations</h3><p class="muted small">Employee-owned conversation history and internal notes.</p></div></div>
+                        <div id="waConversationList" class="list-stack"></div>
+                    </div>
+                    <div class="panel" style="margin-bottom:16px">
+                        <div class="panel-head"><div><h3>Internal notes</h3><p class="muted small">Visible only to authorized staff. Never sent to customers.</p></div></div>
+                        <div id="waConversationNotes" class="list-stack"></div>
+                        <div class="disc-inline-form" style="margin-top:10px">
+                            <textarea id="waNoteInput" rows="2" placeholder="Add an internal note" aria-label="Internal note" style="flex:1"></textarea>
+                            <button type="button" class="btn-primary" id="waNoteSaveBtn"><i class="fas fa-note-sticky"></i> Add note</button>
+                        </div>
+                    </div>
+                    <div class="panel"><div class="panel-head"><div><h3>Recent messages</h3><p class="muted small">Incoming and outgoing messages from the official business number.</p></div><input id="waPhoneFilter" type="search" placeholder="Filter by phone number" aria-label="Filter WhatsApp by phone" style="max-width:240px"></div><div class="table-wrap"><table class="cars-table"><thead><tr><th>Time</th><th>Customer / Phone</th><th>Direction</th><th>Message</th><th>Status</th></tr></thead><tbody id="waMessageRows"><tr><td colspan="5">Loading...</td></tr></tbody></table></div></div>
                 </section>
 
-                <!-- ===== Vehicle Inventory ===== -->
+<!-- ===== Vehicle Inventory ===== -->
                 <section class="view" id="view-inventory" hidden>
                     <div class="view-head">
                         <div>

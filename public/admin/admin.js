@@ -3075,8 +3075,66 @@ async function loadWhatsAppInbox() {
     }
 }
 
+let selectedWhatsAppConversation = null;
+
+async function loadWhatsAppConversations() {
+    const list = $('#waConversationList');
+    if (!list) return;
+    try {
+        const data = await api('/api/whatsapp/conversations');
+        const conversations = data.conversations || [];
+        list.innerHTML = conversations.length
+            ? conversations.map((c) => `<div class="list-row" data-wa-conversation="${c.id}"><div class="row-main"><div class="row-title">${escapeHtml(c.customerPhone || 'Unknown')}</div><div class="row-meta">Employee ${escapeHtml(String(c.employeeId || 'unassigned'))} · ${escapeHtml(c.phoneNumberId || 'default number')} · ${escapeHtml(c.status || 'open')}</div></div></div>`).join('')
+            : '<span class="settings-status">No conversations recorded yet.</span>';
+        list.querySelectorAll('[data-wa-conversation]').forEach((row) => {
+            row.addEventListener('click', () => loadWhatsAppConversation(Number(row.dataset.waConversation)));
+        });
+    } catch (err) {
+        list.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load conversations')}</span>`;
+    }
+}
+
+async function loadWhatsAppConversation(id) {
+    selectedWhatsAppConversation = id;
+    const notes = $('#waConversationNotes');
+    if (!notes) return;
+    try {
+        const data = await api(`/api/whatsapp/conversations/${id}`);
+        const list = data.notes || [];
+        notes.innerHTML = list.length
+            ? list.map((n) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(n.authorLabel || 'Staff')}</div><div class="row-meta">${escapeHtml(n.createdAt || '')}</div><div>${escapeHtml(n.body || '')}</div></div></div>`).join('')
+            : '<span class="settings-status">No internal notes yet.</span>';
+    } catch (err) {
+        notes.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load notes')}</span>`;
+    }
+}
+
+async function saveWhatsAppNote() {
+    if (!selectedWhatsAppConversation) {
+        showToast('Select a conversation first', 'error');
+        return;
+    }
+    const input = $('#waNoteInput');
+    const body = input?.value?.trim();
+    if (!body) return;
+    try {
+        await api(`/api/whatsapp/conversations/${selectedWhatsAppConversation}/notes`, { method: 'POST', body: JSON.stringify({ body }) });
+        if (input) input.value = '';
+        await loadWhatsAppConversation(selectedWhatsAppConversation);
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
+
+const originalLoadWhatsAppInbox = loadWhatsAppInbox;
+loadWhatsAppInbox = async function () {
+    await originalLoadWhatsAppInbox();
+    await loadWhatsAppConversations();
+};
+
 $('#waRefreshBtn')?.addEventListener('click', loadWhatsAppInbox);
 $('#waPhoneFilter')?.addEventListener('change', loadWhatsAppInbox);
+$('#waNoteSaveBtn')?.addEventListener('click', saveWhatsAppNote);
 
 /* ======================================================================
  * App shell: one view per section, driven by the URL hash so every section

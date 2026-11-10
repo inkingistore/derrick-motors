@@ -2,9 +2,9 @@ export const EMPLOYEE_ROLES = ['sales', 'finance', 'operations', 'viewer'] as co
 export type EmployeeRole = (typeof EMPLOYEE_ROLES)[number];
 
 export const ROLE_PERMISSIONS: Record<EmployeeRole, string[]> = {
-  sales: ['customers.read', 'customers.write', 'tasks.read', 'tasks.write', 'leads.read'],
+  sales: ['customers.read', 'customers.write', 'tasks.read', 'tasks.write', 'leads.read', 'whatsapp.read', 'whatsapp.write'],
   finance: ['customers.read', 'finance.read', 'finance.write', 'tasks.read', 'tasks.write'],
-  operations: ['customers.read', 'crm.read', 'tasks.read', 'tasks.write'],
+  operations: ['customers.read', 'crm.read', 'tasks.read', 'tasks.write', 'whatsapp.read', 'whatsapp.write'],
   viewer: ['reports.read'],
 };
 

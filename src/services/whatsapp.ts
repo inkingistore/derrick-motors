@@ -2,6 +2,8 @@
 // Reuses the same AI brain as the website chat widget, but over WhatsApp.
 
 import crypto from 'node:crypto';
+import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
+import { employees } from '../db/employees';
 
 // eslint-disable-next-line prefer-const
 const WA_VERSION = (process.env.WA_API_VERSION || '').trim() || 'v21.0';
@@ -58,9 +60,10 @@ export function handleVerification(query: Record<string, unknown>): string | nul
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function sendText(to: string, text: string): Promise<any> {
-  if (!isConfigured()) throw new Error('WhatsApp not configured');
-  const res = await fetch(`https://graph.facebook.com/${WA_VERSION}/${NUMBER_ID}/messages`, {
+export async function sendText(to: string, text: string, phoneNumberId?: string): Promise<any> {
+  const senderId = (phoneNumberId || NUMBER_ID || '').trim();
+  if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
+  const res = await fetch(`https://graph.facebook.com/${WA_VERSION}/${senderId}/messages`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -89,35 +92,50 @@ export interface WhatsAppResult {
   error?: string;
   messageId?: string;
   replyMessageId?: string;
+  phoneNumberId?: string | null;
+  employeeId?: number | null;
 }
 
-export async function handleWebhook(body: unknown, replyFn: (from: string, text: string) => Promise<string>): Promise<WhatsAppResult[]> {
+export async function handleWebhook(body: unknown, replyFn: (from: string, text: string, phoneNumberId?: string | null) => Promise<string>): Promise<WhatsAppResult[]> {
   const results: WhatsAppResult[] = [];
-  const payload = body as { entry?: Array<{ changes?: Array<{ value?: { messages?: unknown[] } }> }> };
+  const payload = body as { entry?: Array<{ changes?: Array<{ value?: { messages?: unknown[]; metadata?: { phone_number_id?: string } } }> }> };
   for (const entry of payload?.entry || []) {
     for (const change of entry.changes || []) {
-      const messages = change.value?.messages;
-      if (!Array.isArray(messages)) continue;
-      for (const raw of messages) {
-        const msg = raw as { id?: string; type?: string; from?: string; text?: { body?: string } };
-        if (!msg || msg.type !== 'text') continue;
-        const from = String(msg.from || '');
-        const text = String((msg.text && msg.text.body) || '').trim();
-        if (!from || !text) continue;
-        const result: WhatsAppResult = { from, text, messageId: msg.id ? String(msg.id) : undefined };
-        try {
-          const reply = await replyFn(from, text);
-          if (reply) {
-            const sent = await sendText(from, reply);
-            result.reply = reply;
-            const sentMessage = sent && Array.isArray(sent.messages) ? sent.messages[0] : null;
-            if (sentMessage?.id) result.replyMessageId = String(sentMessage.id);
+      const value = change.value;
+      const messages = value?.messages;
+      const phoneNumberId = value?.metadata?.phone_number_id ? String(value.metadata.phone_number_id) : null;
+      const number = phoneNumberId ? await employeeWhatsAppNumbers.getByPhoneNumberId(phoneNumberId) : null;
+      let employeeActive = true;
+      if (number?.employeeId) {
+        const employee = await employees.getById(number.employeeId);
+        employeeActive = Boolean(employee && employee.status === 'active');
+      }
+      if (Array.isArray(messages)) {
+        for (const raw of messages) {
+          const msg = raw as { id?: string; type?: string; from?: string; text?: { body?: string } };
+          if (!msg || msg.type !== 'text') continue;
+          const from = String(msg.from || '');
+          const text = String((msg.text && msg.text.body) || '').trim();
+          if (!from || !text) continue;
+          const result: WhatsAppResult = { from, text, messageId: msg.id ? String(msg.id) : undefined, phoneNumberId, employeeId: number?.employeeId ?? null };
+          if (!employeeActive) {
+            result.error = 'Employee account suspended';
+          } else {
+            try {
+              const reply = await replyFn(from, text, phoneNumberId);
+              if (reply) {
+                const sent = await sendText(from, reply, phoneNumberId ?? undefined);
+                result.reply = reply;
+                const sentMessage = sent && Array.isArray(sent.messages) ? sent.messages[0] : null;
+                if (sentMessage?.id) result.replyMessageId = String(sentMessage.id);
+              }
+            } catch (err) {
+              console.error('[WhatsApp] message error:', (err as Error).message);
+              result.error = (err as Error).message;
+            }
           }
-        } catch (err) {
-          console.error('[WhatsApp] message error:', (err as Error).message);
-          result.error = (err as Error).message;
+          results.push(result);
         }
-        results.push(result);
       }
     }
   }

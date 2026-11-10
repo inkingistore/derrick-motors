@@ -1,0 +1,95 @@
+import { sql } from './connection';
+import { newPublicId } from '../services/crm-identity';
+
+export interface WhatsAppConversation {
+  id: number;
+  publicId: string;
+  customerId: number | null;
+  employeeId: number | null;
+  phoneNumberId: string | null;
+  customerPhone: string;
+  status: 'open' | 'closed' | 'transferred';
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+}
+
+type Row = {
+  id: number; public_id: string; customer_id: number | null; employee_id: number | null; phone_number_id: string | null;
+  customer_phone: string; status: string; created_at: string; updated_at: string; archived_at: string | null;
+};
+
+function shape(r: Row): WhatsAppConversation {
+  return {
+    id: Number(r.id),
+    publicId: r.public_id,
+    customerId: r.customer_id === null ? null : Number(r.customer_id),
+    employeeId: r.employee_id === null ? null : Number(r.employee_id),
+    phoneNumberId: r.phone_number_id,
+    customerPhone: r.customer_phone,
+    status: r.status as WhatsAppConversation['status'],
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    archivedAt: r.archived_at,
+  };
+}
+
+export const whatsappConversations = {
+  async get(id: number) {
+    const row = await sql.get<Row>('SELECT * FROM whatsapp_conversations WHERE id=?', [id]);
+    return row ? shape(row) : null;
+  },
+  async findOpen(customerPhone: string, phoneNumberId: string | null, employeeId: number | null) {
+    const row = await sql.get<Row>(
+      'SELECT * FROM whatsapp_conversations WHERE customer_phone=? AND COALESCE(phone_number_id,\'\')=COALESCE(?,\'\') AND COALESCE(employee_id,0)=COALESCE(?,0) AND archived_at IS NULL AND status IN (\'open\',\'transferred\') ORDER BY id DESC LIMIT 1',
+      [customerPhone, phoneNumberId, employeeId]
+    );
+    return row ? shape(row) : null;
+  },
+  async create(input: { customerPhone: string; customerId?: number | null; employeeId?: number | null; phoneNumberId?: string | null }) {
+    const id = await sql.insert(`INSERT INTO whatsapp_conversations (public_id, customer_id, employee_id, phone_number_id, customer_phone, status)
+      VALUES (?,?,?,?,?,'open')`, [newPublicId('waconv'), input.customerId ?? null, input.employeeId ?? null, input.phoneNumberId ?? null, input.customerPhone]);
+    const row = await sql.get<Row>('SELECT * FROM whatsapp_conversations WHERE id=?', [id]);
+    if (!row) throw new Error('WHATSAPP_CONVERSATION_NOT_CREATED');
+    return shape(row);
+  },
+  async getOrCreate(input: { customerPhone: string; customerId?: number | null; employeeId?: number | null; phoneNumberId?: string | null }) {
+    const existing = await this.findOpen(input.customerPhone, input.phoneNumberId ?? null, input.employeeId ?? null);
+    if (existing) return existing;
+    return this.create(input);
+  },
+  async listForEmployee(employeeId: number, limit = 100) {
+    const rows = await sql.all<Row>('SELECT * FROM whatsapp_conversations WHERE employee_id=? AND archived_at IS NULL ORDER BY updated_at DESC LIMIT ?', [employeeId, Math.min(Math.max(limit, 1), 300)]);
+    return rows.map(shape);
+  },
+  async listAll(limit = 100) {
+    const rows = await sql.all<Row>('SELECT * FROM whatsapp_conversations WHERE archived_at IS NULL ORDER BY updated_at DESC LIMIT ?', [Math.min(Math.max(limit, 1), 300)]);
+    return rows.map(shape);
+  },
+  async transfer(id: number, toEmployeeId: number, actor: string, reason?: string | null) {
+    const current = await this.get(id);
+    if (!current) return null;
+    await sql.run(`UPDATE whatsapp_conversations SET employee_id=?, status='transferred', updated_at=${sql.nowExpr} WHERE id=?`, [toEmployeeId, id]);
+    await sql.insert('INSERT INTO activity_events (subject_type,subject_id,actor,action,from_state,to_state,detail_json) VALUES (?,?,?,?,?,?,?)',
+      ['whatsapp_conversation', id, actor, 'conversation_transferred', String(current.employeeId ?? ''), String(toEmployeeId), JSON.stringify({ reason: reason || null })]);
+    return this.get(id);
+  },
+  async touch(id: number) {
+    await sql.run(`UPDATE whatsapp_conversations SET updated_at=${sql.nowExpr} WHERE id=?`, [id]);
+  },
+};
+
+export const whatsappConversationNotes = {
+  async list(conversationId: number) {
+    return sql.all<{ id: number; conversation_id: number; author_employee_id: number | null; author_label: string; body: string; created_at: string }>(
+      'SELECT * FROM whatsapp_conversation_notes WHERE conversation_id=? ORDER BY created_at ASC', [conversationId]
+    );
+  },
+  async add(input: { conversationId: number; authorEmployeeId?: number | null; authorLabel: string; body: string }) {
+    const id = await sql.insert('INSERT INTO whatsapp_conversation_notes (conversation_id, author_employee_id, author_label, body) VALUES (?,?,?,?)',
+      [input.conversationId, input.authorEmployeeId ?? null, input.authorLabel, input.body]);
+    const row = await sql.get<{ id: number; conversation_id: number; author_employee_id: number | null; author_label: string; body: string; created_at: string }>('SELECT * FROM whatsapp_conversation_notes WHERE id=?', [id]);
+    if (!row) throw new Error('WHATSAPP_NOTE_NOT_SAVED');
+    return row;
+  },
+};
