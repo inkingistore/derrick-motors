@@ -49,8 +49,14 @@ export const config = {
    * data without provider keys or endpoints.
    */
   charging: {
-    /** Master switch for the background scheduler. */
-    enabled: (process.env.CHARGING_ENABLED || 'false').toLowerCase() === 'true',
+    /**
+     * Master switch for **all** automatic charging work — the in-process
+     * scheduler and the Vercel cron. Read live from the environment so a test
+     * (or a long-lived process) sees a change without reloading this module.
+     */
+    get enabled(): boolean {
+      return (process.env.CHARGING_ENABLED || 'false').toLowerCase() === 'true';
+    },
     /** Full catalog refresh (locations, EVSEs, connectors, tariffs). */
     syncIntervalMin: Number(process.env.CHARGING_SYNC_INTERVAL_MIN || 360),
     /** Live availability refresh, only used by providers that expose status. */

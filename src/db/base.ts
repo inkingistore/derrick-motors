@@ -88,6 +88,20 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 const initTaskScope = new AsyncLocalStorage<true>();
 
 /** Shared lazy-init plumbing: queued tasks run before the first query. */
+/** True for errors that mean the schema object already exists (concurrent cold start). */
+export function isBenignSchemaError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  const code = String(e?.code || '');
+  if (['42P07', '42701', '42P06', '42710', '42P16', '23505'].includes(code)) return true;
+  const msg = String(e?.message || '').toLowerCase();
+  return (
+    msg.includes('already exists') ||
+    msg.includes('duplicate column') ||
+    msg.includes('duplicate table') ||
+    msg.includes('duplicate object')
+  );
+}
+
 export abstract class BaseDriver implements SqlDriver {
   abstract readonly engine: Engine;
   abstract readonly nowExpr: string;
@@ -95,7 +109,19 @@ export abstract class BaseDriver implements SqlDriver {
   private init: Promise<void> = Promise.resolve();
 
   addInit(task: () => Promise<void>): void {
-    this.init = this.init.then(() => initTaskScope.run(true, () => task()));
+    this.init = this.init.then(() =>
+      initTaskScope.run(true, async () => {
+        try {
+          await task();
+        } catch (err) {
+          if (isBenignSchemaError(err)) {
+            console.warn('[db] benign schema race ignored:', (err as Error).message);
+            return;
+          }
+          throw err;
+        }
+      })
+    );
   }
 
   protected ready(): Promise<void> {

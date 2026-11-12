@@ -395,6 +395,177 @@ const INV_PAGE_SIZE = 10;
 let invPage = 1;
 let invQuery = {};
 
+async function loadVehicleRequests() {
+    const box = $('#vrList');
+    if (!box) return;
+    box.innerHTML = '<span class="settings-status">Loading...</span>';
+    try {
+        const status = $('#vrStatusFilter')?.value || '';
+        const search = $('#vrSearch')?.value?.trim() || '';
+        const params = new URLSearchParams();
+        if (status) params.set('status', status);
+        if (search) params.set('search', search);
+        const data = await api(`/api/vehicle-requests?${params.toString()}`);
+        const rows = data.requests || [];
+        box.innerHTML = rows.length
+            ? rows.map((r) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(r.make)} ${escapeHtml(r.model)}</div><div class="row-meta">${escapeHtml(r.status || '')} · ${escapeHtml(r.preferredLocation || 'Any location')} · ${escapeHtml(r.currency || 'RWF')} ${escapeHtml(String(r.budgetRwf || ''))} · Brokers: ${(r.brokers || []).length}</div></div><div class="row-actions"><button type="button" class="btn-ghost" data-vr-send="${r.id}"><i class="fas fa-paper-plane"></i> Send to Brokers</button><button type="button" class="btn-ghost" data-vr-retry="${r.id}"><i class="fas fa-rotate"></i> Retry failed</button></div><span class="disc-pill muted">${escapeHtml(r.publicId || '')}</span></div>`).join('')
+            : '<span class="settings-status">No vehicle requests yet.</span>';
+        loadAmbiguousDeliveries();
+
+        box.querySelectorAll('[data-vr-send]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                if (!confirm('Send this request to the selected brokers?')) return;
+                try {
+                    const data = await api(`/api/vehicle-requests/${btn.dataset.vrSend}/send`, { method: 'POST', body: JSON.stringify({ confirm: true }) });
+                    showToast(`Sent: ${data.results?.filter((x) => x.status === 'SENT').length || 0}`);
+                    await loadVehicleRequests();
+                } catch (err) { showToast(err.message, 'error'); }
+            });
+        });
+        box.querySelectorAll('[data-vr-retry]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                try {
+                    const data = await api(`/api/vehicle-requests/${btn.dataset.vrRetry}/retry-failed`, { method: 'POST' });
+                    showToast(`Retried: ${data.results?.length || 0}`);
+                    await loadVehicleRequests();
+                } catch (err) { showToast(err.message, 'error'); }
+            });
+        });
+    } catch (err) {
+        box.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load vehicle requests')}</span>`;
+    }
+}
+
+$('#vrSearch')?.addEventListener('input', () => loadVehicleRequests());
+$('#vrStatusFilter')?.addEventListener('change', () => loadVehicleRequests());
+let vrSelectedBrokers = new Set();
+
+async function loadVrBrokers() {
+    const box = $('#vrBrokerList');
+    if (!box) return;
+    const q = ($('#vrBrokerSearch')?.value || '').trim().toLowerCase();
+    try {
+        const data = await api('/api/vehicle-requests/brokers');
+        const brokers = (data.brokers || []).filter((b) => !q || `${b.full_name || ''} ${b.phone || ''} ${b.location || ''} ${b.vehicle_categories || ''} ${b.vehicle_brands || ''}`.toLowerCase().includes(q));
+        box.innerHTML = brokers.length
+            ? brokers.map((b) => `<label class="list-row"><input type="checkbox" data-vr-broker="${b.customer_id}" ${vrSelectedBrokers.has(Number(b.customer_id)) ? 'checked' : ''}> <div class="row-main"><div class="row-title">${escapeHtml(b.full_name || 'Broker')}</div><div class="row-meta">${escapeHtml(b.phone || '')} · ${escapeHtml(b.location || '')} · ${escapeHtml(b.vehicle_categories || '')} · ${escapeHtml(b.vehicle_brands || '')}</div></div></label>`).join('')
+            : '<span class="settings-status">No approved brokers found.</span>';
+        box.querySelectorAll('input[data-vr-broker]').forEach((cb) => {
+            cb.addEventListener('change', () => {
+                const id = Number(cb.dataset.vrBroker);
+                if (cb.checked) vrSelectedBrokers.add(id); else vrSelectedBrokers.delete(id);
+                renderVrSelectedBrokers();
+                updateVrSummary();
+            });
+        });
+    } catch (err) {
+        box.innerHTML = `<span class="settings-status error">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+function renderVrSelectedBrokers() {
+    const box = $('#vrSelectedBrokers');
+    if (!box) return;
+    box.innerHTML = vrSelectedBrokers.size
+        ? [...vrSelectedBrokers].map((id) => `<div class="list-row"><div class="row-main"><div class="row-title">Broker #${id}</div></div><button type="button" class="btn-ghost" data-vr-remove="${id}">Remove</button></div>`).join('')
+        : '<span class="settings-status">No brokers selected.</span>';
+    box.querySelectorAll('[data-vr-remove]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            vrSelectedBrokers.delete(Number(btn.dataset.vrRemove));
+            renderVrSelectedBrokers();
+            updateVrSummary();
+            loadVrBrokers();
+        });
+    });
+}
+
+function updateVrSummary() {
+    const el = $('#vrSummary');
+    if (!el) return;
+    const make = $('#vrMake')?.value?.trim() || '';
+    const model = $('#vrModel')?.value?.trim() || '';
+    const budget = $('#vrBudget')?.value?.trim() || '';
+    const channel = $('#vrChannel')?.value || '';
+    el.textContent = `${make} ${model} · Budget ${budget || 'not set'} · ${vrSelectedBrokers.size} broker(s) · Channel ${channel || 'not selected'}`;
+}
+
+async function loadVrChannels() {
+    const select = $('#vrChannel');
+    if (!select) return;
+    try {
+        const data = await api('/api/whatsapp/numbers');
+        const numbers = data.numbers || [];
+        select.innerHTML = '<option value="">Select number</option>' + numbers.map((n) => `<option value="${n.id}">${escapeHtml(n.displayNumber || n.phoneNumberId)}</option>`).join('');
+    } catch (err) {
+        select.innerHTML = '<option value="">Unable to load numbers</option>';
+    }
+}
+
+function openVrModal() {
+    vrSelectedBrokers = new Set();
+    $('#vrId').value = '';
+    $('#vrMake').value = '';
+    $('#vrModel').value = '';
+    $('#vrYearMin').value = '';
+    $('#vrYearMax').value = '';
+    $('#vrCondition').value = '';
+    $('#vrBudget').value = '';
+    $('#vrLocation').value = '';
+    $('#vrBattery').value = '';
+    $('#vrMileage').value = '';
+    $('#vrSpecs').value = '';
+    $('#vrNotes').value = '';
+    $('#vrBrokerSearch').value = '';
+    renderVrSelectedBrokers();
+    updateVrSummary();
+    loadVrBrokers();
+    loadVrChannels();
+    $('#vrModal').style.display = 'flex';
+}
+
+function closeVrModal() {
+    const modal = $('#vrModal');
+    if (modal) modal.style.display = 'none';
+}
+
+$('#vrAddBtn')?.addEventListener('click', openVrModal);
+$('#vrModalClose')?.addEventListener('click', closeVrModal);
+$('#vrCancelBtn')?.addEventListener('click', closeVrModal);
+$('#vrBrokerSearch')?.addEventListener('input', () => loadVrBrokers());
+['vrMake','vrModel','vrBudget','vrChannel'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('input', updateVrSummary);
+    document.getElementById(id)?.addEventListener('change', updateVrSummary);
+});
+$('#vrSaveBtn')?.addEventListener('click', async () => {
+    const make = $('#vrMake').value.trim();
+    const model = $('#vrModel').value.trim();
+    if (!make || !model) {
+        showToast('Make and model are required', 'error');
+        return;
+    }
+    const payload = {
+        make,
+        model,
+        preferredYearMin: $('#vrYearMin').value ? Number($('#vrYearMin').value) : null,
+        preferredYearMax: $('#vrYearMax').value ? Number($('#vrYearMax').value) : null,
+        vehicleCondition: $('#vrCondition').value || null,
+        budgetRwf: normalizePriceShorthand($('#vrBudget').value),
+        preferredLocation: $('#vrLocation').value.trim() || null,
+        batteryCapacityKwh: $('#vrBattery').value.trim() || null,
+        mileageMaxKm: $('#vrMileage').value ? Number($('#vrMileage').value) : null,
+        additionalSpecs: $('#vrSpecs').value.trim() || null,
+        adminNotes: $('#vrNotes').value.trim() || null,
+        whatsappNumberId: $('#vrChannel').value ? Number($('#vrChannel').value) : null,
+        brokerIds: [...vrSelectedBrokers],
+    };
+    try {
+        await api('/api/vehicle-requests', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('Vehicle request created');
+        closeVrModal();
+        await loadVehicleRequests();
+    } catch (err) { showToast(err.message, 'error'); }
+});
+
 async function loadCars() {
     const tbody = $('#carsTableBody');
     try {
@@ -3122,7 +3293,83 @@ async function loadWhatsAppConversation(id) {
         if (thread) thread.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load thread')}</span>`;
         if (notes) notes.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load notes')}</span>`;
     }
+
+    const history = $('#waTransferHistory');
+    if (history) {
+        const events = (data.activity || []).filter((e) => String(e.action || '').includes('transfer'));
+        history.innerHTML = events.length
+            ? events.map((e) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(e.action || '')}</div><div class="row-meta">${escapeHtml(e.fromState || '')} to ${escapeHtml(e.toState || '')} by ${escapeHtml(e.actor || '')} at ${escapeHtml(e.createdAt || '')}</div></div></div>`).join('')
+            : '<span class="settings-status">No transfer history.</span>';
+    }
 }
+
+async function loadWhatsAppTemplates() {
+    const box = $('#waTemplateList');
+    if (!box) return;
+    try {
+        const data = await api('/api/whatsapp/templates');
+        const templates = data.templates || [];
+        box.innerHTML = templates.length
+            ? templates.map((t) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(t.name)} (${escapeHtml(t.language)})</div><div class="row-meta">Local status: ${escapeHtml(t.status)} — NOT VERIFIED BY META</div></div></div>`).join('')
+            : '<span class="settings-status">No templates configured.</span>';
+    } catch (err) {
+        box.innerHTML = `<span class="settings-status error">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+async function loadAmbiguousDeliveries() {
+    const box = $('#vrAmbiguous');
+    if (!box) return;
+    try {
+        const data = await api('/api/vehicle-requests/ambiguous');
+        const rows = data.distributions || [];
+        box.innerHTML = rows.length
+            ? rows.map((d) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(d.request_public_id || '')} — ${escapeHtml(d.make || '')} ${escapeHtml(d.model || '')} · ${escapeHtml(d.broker_name || `Broker ${d.brokerCustomerId}`)}</div><div class="row-meta">Queued ${escapeHtml(d.createdAt || '')} · Broker: ${escapeHtml(d.broker_whatsapp || d.broker_phone || 'no phone')} · ${escapeHtml(d.errorMessage || d.skipReason || 'Send outcome unknown')}</div></div><div class="row-actions"><button type="button" class="btn-ghost" data-ambiguous-sent="${d.id}"><i class="fas fa-check"></i> Confirm sent</button><button type="button" class="btn-ghost" data-ambiguous-failed="${d.id}"><i class="fas fa-xmark"></i> Mark undelivered</button></div></div>`).join('')
+            : '<span class="settings-status">No ambiguous deliveries.</span>';
+        box.querySelectorAll('[data-ambiguous-sent]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                if (!confirm('Confirm this message WAS delivered? It will be marked SENT and never sent again.')) return;
+                try {
+                    await api(`/api/vehicle-requests/ambiguous/${btn.dataset.ambiguousSent}/resolve`, { method: 'POST', body: JSON.stringify({ outcome: 'sent' }) });
+                    showToast('Marked as sent');
+                    await loadAmbiguousDeliveries();
+                } catch (err) { showToast(err.message, 'error'); }
+            });
+        });
+        box.querySelectorAll('[data-ambiguous-failed]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                if (!confirm('Mark this message as NOT delivered? It will be marked FAILED and can be retried explicitly.')) return;
+                try {
+                    await api(`/api/vehicle-requests/ambiguous/${btn.dataset.ambiguousFailed}/resolve`, { method: 'POST', body: JSON.stringify({ outcome: 'failed' }) });
+                    showToast('Marked as undelivered');
+                    await loadAmbiguousDeliveries();
+                } catch (err) { showToast(err.message, 'error'); }
+            });
+        });
+    } catch (err) {
+        box.innerHTML = `<span class="settings-status error">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+$('#waTemplateAddBtn')?.addEventListener('click', async () => {
+    const name = $('#waTemplateName')?.value?.trim();
+    const language = $('#waTemplateLanguage')?.value?.trim() || 'en';
+    if (!name) { showToast('Template name is required', 'error'); return; }
+    try {
+        await api('/api/whatsapp/templates', { method: 'POST', body: JSON.stringify({ name, language }) });
+        showToast('Template added');
+        if ($('#waTemplateName')) $('#waTemplateName').value = '';
+        await loadWhatsAppTemplates();
+    } catch (err) { showToast(err.message, 'error'); }
+});
+
+const originalLoadWhatsAppInbox2 = loadWhatsAppInbox;
+loadWhatsAppInbox = async function () {
+    await originalLoadWhatsAppInbox2();
+    await loadWhatsAppTemplates();
+};
+
+$('#vrAmbiguousRefreshBtn')?.addEventListener('click', loadAmbiguousDeliveries);
 
 async function saveWhatsAppNote() {
     if (!selectedWhatsAppConversation) {
@@ -3204,6 +3451,7 @@ $('#waNoteSaveBtn')?.addEventListener('click', saveWhatsAppNote);
 const VIEWS = {
     dashboard: { title: 'Dashboard', subtitle: 'Business overview', load: () => loadDashboard() },
     inventory: { title: 'Vehicle Inventory', subtitle: 'Every vehicle in stock', load: () => loadCars() },
+    'vehicle-requests': { title: 'Vehicle Requests', subtitle: 'Broker vehicle requests and selected channels', load: () => loadVehicleRequests() },
     customers: { title: 'Customer Office', subtitle: 'Customer 360 profiles', load: () => loadCustomers() },
     leads: { title: 'Customer Inquiries', subtitle: 'Original inquiries saved by the AI assistant', load: () => { if (window.__loadLeads) window.__loadLeads(); } },
     whatsapp: { title: 'WhatsApp Inbox', subtitle: 'Official WhatsApp Business conversations', load: () => loadWhatsAppInbox() },
@@ -3976,7 +4224,7 @@ function initCustomers() {
  * and notes are user-controlled text.
  */
 
-const CRM_TABS = ['overview', 'dealers', 'partners', 'models', 'vehicles', 'offers', 'duplicates', 'activity'];
+const CRM_TABS = ['overview', 'dealers', 'partners', 'models', 'vehicles', 'offers', 'duplicates', 'activity', 'brokers'];
 
 /** Cached lists so search filters without a round trip per keystroke. */
 const crmCache = { dealers: [], models: [], vehicles: [], offers: [], activity: [], listings: [], partnerships: [], referrals: [], summary: null };
@@ -4077,6 +4325,7 @@ function crmSwitchTab(name) {
     if (name === 'offers') loadCrmOffers();
     if (name === 'duplicates') loadCrmDuplicates();
     if (name === 'activity') loadCrmActivity();
+    if (name === 'brokers') loadCrmBrokers();
 }
 
 /* ===== Dashboard ===== */
@@ -5567,6 +5816,60 @@ async function loadCrmActivity() {
         crmCache.activity = data.events || [];
         crmShowGateNotice(false);
         renderCrmActivity();
+    } catch (err) {
+        crmShowGateNotice(crmLooksUninitialised(err));
+        box.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
+    }
+}
+
+async function loadCrmBrokers() {
+    const box = $('#crmBrokers');
+    if (!box) return;
+    box.innerHTML = '<span class="settings-status">Loading...</span>';
+    try {
+        const data = await api('/api/whatsapp/broker-applications');
+        const apps = data.applications || [];
+        crmShowGateNotice(false);
+        if (!apps.length) {
+            box.innerHTML = crmEmpty('No broker applications yet.');
+            return;
+        }
+        box.innerHTML = apps.map((a) => `
+            <div class="crm-row">
+                <div class="crm-row-main">
+                    <div class="crm-row-title">${escapeHtml(a.full_name || 'Unnamed applicant')}</div>
+                    <div class="crm-row-sub">${escapeHtml(a.phone || '')} · ${escapeHtml(a.location || 'Location not provided')} · ${escapeHtml(a.vehicle_categories || 'Categories not provided')}</div>
+                    <div class="crm-row-sub">Status: ${escapeHtml(a.status || 'PENDING_APPROVAL')} · Submitted ${escapeHtml(a.submitted_at || '')}</div>
+                </div>
+                <div class="crm-row-actions">
+                    ${a.status === 'PENDING_APPROVAL' ? `
+                        <button type="button" class="btn-primary" data-broker-approve="${a.id}"><i class="fas fa-check"></i> Approve</button>
+                        <button type="button" class="btn-danger" data-broker-reject="${a.id}"><i class="fas fa-xmark"></i> Reject</button>
+                    ` : ''}
+                </div>
+            </div>
+        `).join('');
+
+        box.querySelectorAll('[data-broker-approve]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                try {
+                    await api(`/api/whatsapp/broker-applications/${btn.dataset.brokerApprove}`, { method: 'PATCH', body: JSON.stringify({ action: 'approve' }) });
+                    showToast('Broker application approved');
+                    await loadCrmBrokers();
+                } catch (err) { showToast(err.message, 'error'); }
+            });
+        });
+        box.querySelectorAll('[data-broker-reject]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const reason = prompt('Rejection reason:');
+                if (!reason) return;
+                try {
+                    await api(`/api/whatsapp/broker-applications/${btn.dataset.brokerReject}`, { method: 'PATCH', body: JSON.stringify({ action: 'reject', reason }) });
+                    showToast('Broker application rejected');
+                    await loadCrmBrokers();
+                } catch (err) { showToast(err.message, 'error'); }
+            });
+        });
     } catch (err) {
         crmShowGateNotice(crmLooksUninitialised(err));
         box.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;

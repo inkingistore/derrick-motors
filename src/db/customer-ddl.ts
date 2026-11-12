@@ -58,6 +58,10 @@ export const CUSTOMER_DDL = `
       -- never to merge. There is deliberately NO unique index on it.
       name_key          TEXT NOT NULL,
       archived_at       TEXT,
+      whatsapp_opt_in   INTEGER NOT NULL DEFAULT 0,
+      whatsapp_opt_in_at TEXT,
+      whatsapp_opt_in_source TEXT,
+      whatsapp_opt_out_at TEXT,
       created_at        TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -92,6 +96,19 @@ export const CUSTOMER_DDL = `
       ON customer_leads (customer_id, lead_id);
     CREATE INDEX IF NOT EXISTS idx_customer_leads_customer ON customer_leads (customer_id);
     CREATE INDEX IF NOT EXISTS idx_customer_leads_lead ON customer_leads (lead_id);
+
+    -- Explicit WhatsApp consent audit trail (B3).
+    CREATE TABLE IF NOT EXISTS customer_consent_events (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL REFERENCES customers(id),
+      channel     TEXT NOT NULL DEFAULT 'whatsapp',
+      action      TEXT NOT NULL,
+      source      TEXT,
+      actor       TEXT,
+      note        TEXT,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_consent_events_customer ON customer_consent_events (customer_id, created_at);
 `;
 
 /**
@@ -115,4 +132,8 @@ export const CUSTOMER_ADDITIONS: Array<[string, string, string]> = [
   ['customers', 'vehicle_interest', 'TEXT'],
   ['customers', 'budget_min', 'INTEGER'],
   ['customers', 'budget_max', 'INTEGER'],
+  ['customers', 'whatsapp_opt_in', 'INTEGER NOT NULL DEFAULT 0'],
+  ['customers', 'whatsapp_opt_in_at', 'TEXT'],
+  ['customers', 'whatsapp_opt_in_source', 'TEXT'],
+  ['customers', 'whatsapp_opt_out_at', 'TEXT'],
 ];

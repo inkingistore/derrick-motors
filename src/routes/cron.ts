@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { config } from '../config';
 import { runCatalogSync } from '../services/charging/scheduler';
 import { runScheduledDiscovery } from '../services/discovery/scheduler';
+import { runDistributionRecovery } from '../services/vehicle-request-distribution';
 
 /**
  * Cron entry point for serverless hosts.
@@ -26,6 +27,9 @@ function isAuthorized(req: Request): boolean {
 cronRouter.get('/charging', async (req: Request, res: Response) => {
   if (!isAuthorized(req)) {
     return res.status(401).json({ error: 'Unauthorized' });
+  }
+  if (!config.charging.enabled) {
+    return res.json({ ok: true, skipped: true, reason: 'CHARGING_ENABLED is not set' });
   }
   try {
     const startedAt = Date.now();
@@ -58,5 +62,25 @@ cronRouter.get('/discovery', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('[cron] discovery failed:', (err as Error).message);
     return res.status(500).json({ ok: false, error: 'Discovery failed' });
+  }
+});
+
+/**
+ * Distribution queue recovery.
+ *
+ * Resumes QUEUED rows left behind by a crashed or cold-stopped in-request
+ * queue. It runs through the same pipeline as the send endpoint: consent,
+ * 24-hour-window and template checks are re-applied, rows are claimed
+ * atomically, and AMBIGUOUS rows are never resent automatically.
+ */
+cronRouter.get('/whatsapp-distribution', async (req: Request, res: Response) => {
+  if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const startedAt = Date.now();
+    const summary = await runDistributionRecovery('cron');
+    return res.json({ ok: true, ...summary, durationMs: Date.now() - startedAt });
+  } catch (err) {
+    console.error('[cron] whatsapp distribution failed:', (err as Error).message);
+    return res.status(500).json({ ok: false, error: 'WhatsApp distribution failed' });
   }
 });

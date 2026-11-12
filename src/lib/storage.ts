@@ -64,6 +64,17 @@ export function storageConfigured(): boolean {
   );
 }
 
+/**
+ * True when this process claims to be a production deployment.
+ *
+ * Read from the environment on every call (rather than the config object, which
+ * is captured at import) so the guard below is honest on hosts that set
+ * `NODE_ENV` late and testable without reloading modules.
+ */
+export function isProductionRuntime(): boolean {
+  return (process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
+}
+
 const OBJECT_RE = /\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/;
 
 /**
@@ -185,6 +196,17 @@ export async function storeUpload(
   file: { originalname: string; buffer: Buffer; mimetype: string },
   purpose: UploadPurpose
 ): Promise<string> {
+  // A serverless production host has no durable local disk: anything written
+  // there disappears on the next cold start, leaving stored `/images/...`
+  // references that 404 forever. Refuse the upload instead of silently
+  // succeeding into ephemeral storage. Local development is unaffected.
+  if (!storageConfigured() && isProductionRuntime()) {
+    throw new Error(
+      'Persistent image storage is not configured: set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. ' +
+        'Uploads are refused in production because the local disk is ephemeral.'
+    );
+  }
+
   const ext = path.extname(file.originalname).toLowerCase();
   const name = `${purpose}-${Date.now()}-${Math.round(Math.random() * 1e9)}${ext || '.jpg'}`;
 
@@ -214,18 +236,9 @@ export async function storeUpload(
     fs.writeFileSync(path.join(dir, name), file.buffer);
     return `/images/${purpose === 'hero' ? 'hero' : 'cars'}/${name}`;
   } catch (err) {
-    console.error('[storage] local write failed:', (err as Error).message);
-    // Fallback to /tmp
-    const tmpDir = '/tmp/derrick-motors';
-    try {
-      if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
-      const subdir = purpose === 'hero' ? path.join(tmpDir, 'uploads-hero') : path.join(tmpDir, 'uploads-cars');
-      if (!fs.existsSync(subdir)) fs.mkdirSync(subdir, { recursive: true });
-      fs.writeFileSync(path.join(subdir, name), file.buffer);
-      return `/images/${purpose === 'hero' ? 'hero' : 'cars'}/${name}`;
-    } catch (e2) {
-      throw new Error(`Failed to store image: ${(e2 as Error).message}`);
-    }
+    // No `/tmp` fallback: it would hand back a URL that 404s after the next
+    // cold start. Surface the failure so the operator fixes the directory.
+    throw new Error(`Failed to store image: ${(err as Error).message}`);
   }
 }
 

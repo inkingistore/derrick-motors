@@ -3,6 +3,7 @@ import { engineSql } from './driver';
 import { CRM_ADDITIONS, CRM_DDL } from './crm-ddl';
 import { PARTNERSHIP_DDL } from './partnership-ddl';
 import { FINANCE_DDL, LOAN_DDL } from './finance-ddl';
+import { ensureCustomerSchema } from './customer-schema';
 
 /**
  * Registers the internal dealer/offer schema on the shared driver.
@@ -43,4 +44,11 @@ export function ensureCrmSchema(): void {
   });
 }
 
+/**
+ * `PARTNERSHIP_DDL` and `FINANCE_DDL` reference `customers(id)`, and PostgreSQL
+ * validates a foreign-key target when the table is created (SQLite does not).
+ * Queue the customer schema first so a fresh PostgreSQL database boots; on an
+ * existing database and on SQLite this is a no-op.
+ */
+ensureCustomerSchema();
 ensureCrmSchema();

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { sql } from '../db/connection';
-import { storageConfigured } from '../lib/storage';
+import { isProductionRuntime, storageConfigured } from '../lib/storage';
 
 export const healthRouter = Router();
 
@@ -11,9 +11,12 @@ healthRouter.get('/', (_req, res) => {
     timestamp: new Date().toISOString(),
     // Non-secret diagnostics: which persistence backends are active. Handy for
     // confirming a production deploy is durable instead of writing to an
-    // ephemeral serverless /tmp.
+    // ephemeral serverless /tmp. `missing` in production means uploads are
+    // refused on purpose (see `storeUpload`).
     db: sql.engine,
-    storage: storageConfigured() ? 'supabase' : 'local',
+    storage: storageConfigured() ? 'supabase' : isProductionRuntime() ? 'missing' : 'local',
+    // `false` in production means there is no durable destination for uploads.
+    storagePersistent: storageConfigured() || !isProductionRuntime(),
     // Non-secret deploy diagnostics: which environment and build is serving, and
     // only *whether* (never the value of) the durable-storage credentials exist.
     // Used to tell a stale build apart from variables that never reached the

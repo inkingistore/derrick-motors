@@ -9,6 +9,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:postgres": "vitest run --config vitest.postgres.config.ts",
     "seed:supabase": "tsx scripts/seed-supabase.ts",
     "install:all": "copy package.json package.json.bak 2>nul && npm install"
   },

@@ -17,6 +17,7 @@ import { leadsRouter } from './routes/leads';
 import { chargingRouter } from './routes/charging';
 import { discoveryRouter } from './routes/discovery';
 import { crmRouter } from './routes/crm';
+import { vehicleRequestsRouter } from './routes/vehicle-requests';
 import { cronRouter } from './routes/cron';
 import { settingsRouter, categoriesRouter } from './routes/settings';
 import { healthRouter } from './routes/health';
@@ -33,6 +34,8 @@ import { tasksRouter } from './routes/tasks';
 import { financeRouter } from './routes/finance';
 import { loansRouter } from './routes/loans';
 import { ensureWhatsAppSchema } from './db/whatsapp-schema';
+import { ensureBrokerApplicationSchema } from './db/broker-application-schema';
+import { ensureVehicleRequestSchema } from './db/vehicle-request-schema';
 import { ownerApprovalsRouter } from './routes/owner-approvals';
 import { showroomPartnershipsRouter } from './routes/showroom-partnerships';
 
@@ -210,7 +213,10 @@ export function createApp(): Express {
   ensureEmployeeSchema();
   ensureWorkSchema();
   ensureWhatsAppSchema();
+  ensureBrokerApplicationSchema();
+  ensureVehicleRequestSchema();
   app.use('/api/crm', crmRouter);
+  app.use('/api/vehicle-requests', vehicleRequestsRouter);
   app.use('/api/customers', customersRouter);
   app.use('/api/tasks', tasksRouter);
   app.use('/api/finance', financeRouter);

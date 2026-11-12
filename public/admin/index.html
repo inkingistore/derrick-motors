@@ -77,6 +77,7 @@
                 <div class="nav-group">
                     <div class="nav-group-title">Vehicles &amp; Showrooms</div>
                     <a class="nav-item" href="#/inventory" data-view="inventory"><i class="fas fa-car-side"></i><span>Vehicle Inventory</span></a>
+                    <a class="nav-item" href="#/vehicle-requests" data-view="vehicle-requests"><i class="fas fa-clipboard-list"></i><span>Vehicle Requests</span></a>
                     <a class="nav-item" href="#/catalogue" data-view="catalogue"><i class="fas fa-globe"></i><span>EV Catalogue &amp; Imports</span></a>
                     <a class="nav-item" href="#/charging" data-view="charging"><i class="fas fa-bolt"></i><span>Charging Stations</span></a>
                 </div>
@@ -228,6 +229,19 @@
                         <div class="disc-inline-form" style="margin-top:8px">
                             <button type="button" class="btn-ghost" id="waTakeoverBtn"><i class="fas fa-user-check"></i> Take over (human)</button>
                             <button type="button" class="btn-ghost" id="waResumeAiBtn"><i class="fas fa-robot"></i> Resume AI</button>
+                        </div>
+                    </div>
+                    <div class="panel" style="margin-bottom:16px">
+                        <div class="panel-head"><div><h3>Transfer history</h3><p class="muted small">Ownership changes for the selected conversation.</p></div></div>
+                        <div id="waTransferHistory" class="list-stack"></div>
+                    </div>
+                    <div class="panel" style="margin-bottom:16px">
+                        <div class="panel-head"><div><h3>WhatsApp templates</h3><p class="muted small">Locally configured templates. Meta verification status must be confirmed separately.</p></div></div>
+                        <div id="waTemplateList" class="list-stack"></div>
+                        <div class="disc-inline-form" style="margin-top:10px">
+                            <input type="text" id="waTemplateName" placeholder="Template name" aria-label="Template name" style="flex:1">
+                            <input type="text" id="waTemplateLanguage" placeholder="Language" aria-label="Template language" value="en" style="width:120px">
+                            <button type="button" class="btn-primary" id="waTemplateAddBtn"><i class="fas fa-plus"></i> Add</button>
                         </div>
                     </div>
                     <div class="panel" style="margin-bottom:16px">
@@ -767,6 +781,7 @@
                                 <button type="button" class="disc-tab" data-crm-tab="offers" role="tab"><i class="fas fa-tags"></i> Dealer Offers</button>
                                 <button type="button" class="disc-tab" data-crm-tab="duplicates" role="tab"><i class="fas fa-clone"></i> Duplicate Review</button>
                                 <button type="button" class="disc-tab" data-crm-tab="activity" role="tab"><i class="fas fa-clock-rotate-left"></i> Activity History</button>
+                                <button type="button" class="disc-tab" data-crm-tab="brokers" role="tab"><i class="fas fa-handshake"></i> Broker Applications</button>
                             </div>
 
                             <!-- Dashboard -->
@@ -867,9 +882,146 @@
                                 </p>
                                 <div id="crmActivity" class="list-stack"></div>
                             </section>
+
+                            <section class="disc-panel" id="crm-panel-brokers" hidden>
+                                <div class="disc-inline-form" style="justify-content:space-between">
+                                    <label class="search-field">
+                                        <i class="fas fa-magnifying-glass"></i>
+                                        <input type="search" id="crmBrokerSearch" placeholder="Search applicant, phone or status" aria-label="Search broker applications">
+                                    </label>
+                                    <button type="button" class="btn-ghost" id="crmBrokerRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button>
+                                </div>
+                                <div id="crmBrokers" class="list-stack"></div>
+                            </section>
                         </div>
                     </div>
                 </section>
+
+                <!-- ===== Vehicle Requests ===== -->
+                <section class="view" id="view-vehicle-requests" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>Vehicle Requests</h2>
+                            <p class="muted">Broker vehicle requests and selected channels.</p>
+                        </div>
+                        <div class="view-actions">
+                            <button type="button" class="btn-primary" id="vrAddBtn"><i class="fas fa-plus"></i> New Request</button>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="toolbar">
+                            <label class="search-field">
+                                <i class="fas fa-magnifying-glass"></i>
+                                <input type="search" id="vrSearch" placeholder="Search make or model" aria-label="Search vehicle requests">
+                            </label>
+                            <select id="vrStatusFilter" aria-label="Filter by status">
+                                <option value="">All statuses</option>
+                                <option value="DRAFT">Draft</option>
+                                <option value="OPEN">Open</option>
+                                <option value="PAUSED">Paused</option>
+                                <option value="FULFILLED">Fulfilled</option>
+                                <option value="CANCELLED">Cancelled</option>
+                            </select>
+                        </div>
+                        <div id="vrList" class="list-stack"></div>
+                    </div>
+                    <div class="panel" style="margin-top:16px">
+                        <div class="panel-head"><div><h3>Ambiguous deliveries</h3><p class="muted small">Send outcome unknown. Confirm sent or mark undelivered — never resent automatically.</p></div><button type="button" class="btn-ghost" id="vrAmbiguousRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div>
+                        <div id="vrAmbiguous" class="list-stack"></div>
+                    </div>
+                </section>
+
+                <!-- ===== Vehicle Request Modal ===== -->
+                <div class="modal-overlay" id="vrModal" style="display:none">
+                    <div class="modal">
+                        <div class="modal-header">
+                            <h3 id="vrModalTitle">New Vehicle Request</h3>
+                            <button class="modal-close" id="vrModalClose" aria-label="Close"><i class="fas fa-times"></i></button>
+                        </div>
+                        <div class="modal-body">
+                            <input type="hidden" id="vrId" value="">
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="vrMake">Make *</label>
+                                    <input type="text" id="vrMake" placeholder="e.g. BYD" required>
+                                </div>
+                                <div class="form-group">
+                                    <label for="vrModel">Model *</label>
+                                    <input type="text" id="vrModel" placeholder="e.g. Dolphin" required>
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="vrYearMin">Year from</label>
+                                    <input type="number" id="vrYearMin" min="1990" max="2100">
+                                </div>
+                                <div class="form-group">
+                                    <label for="vrYearMax">Year to</label>
+                                    <input type="number" id="vrYearMax" min="1990" max="2100">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="vrCondition">Condition</label>
+                                    <select id="vrCondition">
+                                        <option value="">Any</option>
+                                        <option value="new">New</option>
+                                        <option value="used">Used</option>
+                                        <option value="certified">Certified</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label for="vrBudget">Budget (RWF)</label>
+                                    <input type="text" id="vrBudget" inputmode="numeric" placeholder="e.g. 34M">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="vrLocation">Preferred location</label>
+                                    <input type="text" id="vrLocation" placeholder="e.g. Kigali">
+                                </div>
+                                <div class="form-group">
+                                    <label for="vrBattery">Battery capacity</label>
+                                    <input type="text" id="vrBattery" placeholder="e.g. 45 kWh">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="vrMileage">Max mileage (km)</label>
+                                    <input type="text" id="vrMileage" inputmode="numeric" placeholder="e.g. 20000">
+                                </div>
+                                <div class="form-group">
+                                    <label for="vrChannel">WhatsApp sending number</label>
+                                    <select id="vrChannel"><option value="">Select number</option></select>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="vrSpecs">Additional specifications</label>
+                                <textarea id="vrSpecs" rows="2" placeholder="Trim, color, features..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label for="vrNotes">Admin notes</label>
+                                <textarea id="vrNotes" rows="2" placeholder="Internal notes"></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>Approved brokers</label>
+                                <div id="vrBrokerSearchWrap" class="disc-inline-form">
+                                    <input type="search" id="vrBrokerSearch" placeholder="Search brokers by name or phone" aria-label="Search brokers" style="flex:1">
+                                </div>
+                                <div id="vrBrokerList" class="list-stack" style="max-height:220px;overflow:auto;margin-top:8px"></div>
+                                <div id="vrSelectedBrokers" class="list-stack" style="margin-top:8px"></div>
+                            </div>
+                            <div class="form-group">
+                                <label>Request summary</label>
+                                <div id="vrSummary" class="settings-status"></div>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn-ghost" id="vrCancelBtn">Cancel</button>
+                            <button type="button" class="btn-primary" id="vrSaveBtn"><i class="fas fa-save"></i> Save Request</button>
+                        </div>
+                    </div>
+                </div>
 
                 <!-- ===== AI Tools ===== -->
                 <section class="view" id="view-ai" hidden>

@@ -1,4 +1,5 @@
 import { sql } from './connection';
+import { customerConsentEvents } from './customer-consent-events';
 import { activity, DEFAULT_ACTOR } from './activity';
 import { leads } from './leads';
 import { buildSet, isArchived, toNumber, toRequiredNumber, toRequiredText, toEnum, toText } from './crm-rows';
@@ -538,6 +539,24 @@ export const customers = {
     const wanted = new Set(links.map((l) => l.leadId));
     const all = await leads.all();
     return all.filter((lead) => wanted.has(lead.id));
+  },
+
+  async setWhatsAppOptIn(customerId: number, source: string, actor: string): Promise<void> {
+    const now = new Date().toISOString();
+    await sql.tx(async () => {
+      await sql.run('UPDATE customers SET whatsapp_opt_in=1, whatsapp_opt_in_at=?, whatsapp_opt_in_source=?, whatsapp_opt_out_at=NULL WHERE id=?', [now, source, customerId]);
+      const prior = await sql.get<{ id: number }>('SELECT id FROM customer_consent_events WHERE customer_id=? AND action IN (?,?,?) ORDER BY id DESC LIMIT 1', [customerId, 'opt_out', 'opt_in', 'reconsent']);
+      const action = prior ? 'reconsent' : 'opt_in';
+      await customerConsentEvents.log({ customerId, action, source, actor, note: action === 'reconsent' ? 'Re-consent after prior opt-out' : null });
+    });
+  },
+
+  async setWhatsAppOptOut(customerId: number, source: string, actor: string, note?: string | null): Promise<void> {
+    const now = new Date().toISOString();
+    await sql.tx(async () => {
+      await sql.run('UPDATE customers SET whatsapp_opt_in=0, whatsapp_opt_out_at=? WHERE id=?', [now, customerId]);
+      await customerConsentEvents.log({ customerId, action: 'opt_out', source, actor, note: note ?? null });
+    });
   },
 
   async count(options: { includeArchived?: boolean } = {}): Promise<number> {

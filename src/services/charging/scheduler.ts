@@ -22,6 +22,12 @@ function log(message: string): void {
 }
 
 export async function runCatalogSync(trigger: string): Promise<void> {
+  // The master switch must hold for every automatic caller, not only the
+  // in-process scheduler: the Vercel cron used to run regardless of it.
+  if (!config.charging.enabled) {
+    log(`catalog sync skipped (${trigger}): CHARGING_ENABLED is not set`);
+    return;
+  }
   for (const provider of CHARGING_PROVIDERS) {
     if (!provider.isConfigured()) continue;
     try {

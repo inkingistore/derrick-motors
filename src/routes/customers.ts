@@ -213,3 +213,29 @@ customersRouter.delete('/:id/leads/:leadId', requireAdmin, handle(async (req, re
   if (!await employeeCanAccess(req, id)) return void res.status(403).json({ error: 'This customer is not assigned to you' });
   res.json({ removed: await customers.unlinkLead(id, leadId, ACTOR) });
 }));
+
+
+customersRouter.post('/:id/whatsapp-consent', requireAdmin, handle(async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return void res.status(403).json({ error: 'Only the owner can manage WhatsApp consent' });
+  const id = positiveId(req.params.id);
+  if (!id) return void res.status(400).json({ error: 'Invalid customer id' });
+  const customer = await customers.get(id);
+  if (!customer) return void res.status(404).json({ error: 'Customer not found' });
+  const body = bodyOf(req.body);
+  rejectUnknownFields(body, ['action', 'source', 'note']);
+  const action = String(body.action || '').trim().toLowerCase();
+  if (action !== 'opt_in' && action !== 'opt_out' && action !== 'reconsent') {
+    throw new ValidationError("action must be 'opt_in', 'opt_out' or 'reconsent'", 'action');
+  }
+  const actor = 'owner';
+  const source = optionalText(body.source, 'source', 80) || 'admin';
+  const note = optionalText(body.note, 'note', 500);
+  if (action === 'opt_out') {
+    await customers.setWhatsAppOptOut(id, source, actor, note);
+  } else {
+    await customers.setWhatsAppOptIn(id, source, actor);
+  }
+  const updated = await customers.get(id);
+  res.json({ customer: updated });
+}));

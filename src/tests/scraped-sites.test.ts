@@ -76,10 +76,14 @@ describe('remembering the website cars came from', () => {
     const agent = await login();
 
     await scrapedSites.remember('https://carsm.com/1', { found: 1, imported: 1 });
+    // `lastSeenAt` has millisecond precision. Without a gap the two writes can
+    // share a stamp, and `all()` then falls back to the host tie-break — which
+    // made this assertion depend on whether the clock ticked between the calls.
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await scrapedSites.remember('https://dealer.example.rw/1', { found: 1, imported: 1 });
 
     const hosts = (await agent.get('/api/scrape/sites').expect(200)).body.sites.map((s: { host: string }) => s.host);
-    expect(hosts).toEqual(['carsm.com', 'dealer.example.rw']);
+    expect(hosts).toEqual(['dealer.example.rw', 'carsm.com']);
   });
 
   it('rejects items with unusable URLs and does not create drafts', async () => {
