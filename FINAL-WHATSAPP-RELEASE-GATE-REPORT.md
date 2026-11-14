@@ -1,71 +1,54 @@
-# FINAL WHATSAPP RELEASE GATE REPORT
+# Final WhatsApp Release Gate Report
+
+Date: 2026-11-14
+Status: **Code gate passed; production activation remains owner-gated.**
+
+This report replaces the earlier draft, which predated the B1–B5 remediation,
+the Meta timeout layer, the PostgreSQL gate, and the advisory-lock fix.
 
 ## Overall decision
-NOT READY FOR CONTROLLED TESTING
 
-## Classification summary
+- Local code, tests, and disposable PostgreSQL verification: **PASS**.
+- Live production: **NOT ACTIVATED**. B6/B7/B8/B10 and deploy authorization
+  remain owner-gated.
 
-### Queue concurrency
-- Atomic conditional claiming: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Lease and stale recovery: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Concurrent worker protection: PARTIALLY VERIFIED
-- PostgreSQL row-level locking: BLOCKED (no disposable PostgreSQL instance available)
+## Gate results
 
-### Ambiguous delivery
-- Ambiguous status tracking: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Reconciliation and admin review: NOT IMPLEMENTED
-
-### WhatsApp admin UI
-- Conversation list and notes: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Manual reply composer: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- AI/human handling controls: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Transfer history display: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Delivery status and failure details: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Ambiguous delivery review: NOT IMPLEMENTED
-- Broker consent visibility: PARTIALLY VERIFIED
-
-### Template enforcement
-- Local template validation: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Meta template synchronization: NOT IMPLEMENTED
-- 24-hour window enforcement: IMPLEMENTED BUT NOT LIVE-VERIFIED
-
-### Security and financial integrity
-- Owner/employee authorization: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Endpoint security audit: PARTIALLY VERIFIED
-- Financial integrity tests: PARTIALLY VERIFIED
-
-### PostgreSQL verification
-- Real PostgreSQL verification: BLOCKED
-
-### Meta verification
-- Webhook verification and signature validation: IMPLEMENTED BUT NOT LIVE-VERIFIED
-- Live Meta API verification: BLOCKED
-
-## Exact files and routes inspected
-- `src/routes/whatsapp.ts`
-- `src/services/whatsapp.ts`
-- `src/db/whatsapp-inbox.ts`
-- `src/db/whatsapp-conversations.ts`
-- `src/db/employee-whatsapp-numbers.ts`
-- `src/db/vehicle-request-distributions.ts`
-- `src/routes/vehicle-requests.ts`
-- `src/routes/cron.ts`
-- `public/admin/index.html`
-- `public/admin/admin.js`
+| Area | Status | Evidence |
+|---|---|---|
+| Queue concurrency | VERIFIED | PostgreSQL gate: two workers, exactly one claim |
+| Lease and stale recovery | VERIFIED | expired `PROCESSING` lease returns to `QUEUED`; `AMBIGUOUS` untouched |
+| Ambiguous delivery | VERIFIED | write-ahead `AMBIGUOUS`; never auto-resent |
+| Ambiguous reconciliation | IMPLEMENTED | Meta receipt or audited owner resolution |
+| Manual reply idempotency | VERIFIED | `Idempotency-Key`; PostgreSQL gate |
+| WhatsApp admin UI | IMPLEMENTED | inbox, notes, transfer, manual reply, ambiguous review |
+| Template enforcement | VERIFIED | 24-hour window; `sendTemplate`; no free-form fallback |
+| Meta template sync | IMPLEMENTED | owner-only `POST /api/whatsapp/templates/sync` |
+| Consent / STOP / re-consent | VERIFIED | opt-in/out, append-only events, owner endpoint |
+| Security and financial integrity | VERIFIED | full suite passes |
+| PostgreSQL | VERIFIED | 15/15 on fresh PostgreSQL 16.15 |
+| Meta live verification | BLOCKED (owner) | needs real app, token, and test number |
+| Vercel cron runtime | BLOCKED (owner) | plan and deployment not confirmed |
 
 ## Test results
-- Full Vitest suite: 43 files, 709 tests passed.
-- `tsc --noEmit`: passed.
+
+- `npm test`: **55 files / 803 tests passed**.
+- `npm run typecheck`: passed.
 - `npm run build`: passed.
+- `npm run test:postgres`: **15/15** on a fresh disposable PostgreSQL 16.15
+  database.
 
-No real Meta APIs were called. No WhatsApp messages were sent. No production data was modified. No deployment, commit, or push was performed.
+No real Meta APIs were called. No WhatsApp messages were sent. No production
+data was modified. No deployment, commit, or push was performed.
 
-## Remaining steps requiring human authorization or external infrastructure
-1. Provide a disposable PostgreSQL instance and run all WhatsApp DDL and integration tests.
-2. Provide safe Meta test credentials and a test phone number for webhook and delivery verification.
-3. Implement ambiguous delivery reconciliation and admin review.
-4. Implement Meta template synchronization.
-5. Complete endpoint security and financial integrity tests.
-6. Complete WhatsApp admin UI for manual reply, transfer history, and ambiguous review.
+## Remaining owner-gated steps
 
-The system is not production-ready.
+1. B6: verified backup, then additive DDL.
+2. B7: Vercel Pro (or an external scheduler) for `*/10` and `*/1`.
+3. B8: production environment variables and safe validation.
+4. B10: live Meta verification and a controlled internal-number test.
+5. Commit/push/deploy authorization.
+6. Confirm the production `customers.id` type before B6.
+
+See `FINAL-PRODUCTION-READINESS-REVIEW-17H-17J.md` and
+`docs/PRODUCTION-PREFLIGHT-B6-B8.md`.

@@ -30,6 +30,8 @@ export interface SqlDriver {
   columns(table: string): Promise<string[]>;
   /** Runs `fn` inside a transaction; nested repository calls join it. */
   tx<T>(fn: () => Promise<T>): Promise<T>;
+  /** Serializes schema initialization across concurrent application instances. */
+  withSchemaLock<T>(fn: () => Promise<T>): Promise<T>;
 }
 
 /** Booleans/undefined are not portable bind values; normalize once, here. */
@@ -92,7 +94,7 @@ const initTaskScope = new AsyncLocalStorage<true>();
 export function isBenignSchemaError(err: unknown): boolean {
   const e = err as { code?: string; message?: string } | null;
   const code = String(e?.code || '');
-  if (['42P07', '42701', '42P06', '42710', '42P16', '23505'].includes(code)) return true;
+  if (['42P07', '42701', '42P06', '42710'].includes(code)) return true;
   const msg = String(e?.message || '').toLowerCase();
   return (
     msg.includes('already exists') ||
@@ -112,7 +114,7 @@ export abstract class BaseDriver implements SqlDriver {
     this.init = this.init.then(() =>
       initTaskScope.run(true, async () => {
         try {
-          await task();
+          await this.withSchemaLock(() => task());
         } catch (err) {
           if (isBenignSchemaError(err)) {
             console.warn('[db] benign schema race ignored:', (err as Error).message);
@@ -122,6 +124,15 @@ export abstract class BaseDriver implements SqlDriver {
         }
       })
     );
+  }
+
+  /**
+   * Default: no cross-process lock. SQLite is a single process, so its DDL is
+   * already serialized. PostgreSQL overrides this to serialize concurrent cold
+   * starts (see `PgDriver.withSchemaLock`).
+   */
+  withSchemaLock<T>(fn: () => Promise<T>): Promise<T> {
+    return fn();
   }
 
   protected ready(): Promise<void> {

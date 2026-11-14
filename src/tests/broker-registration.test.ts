@@ -144,4 +144,29 @@ describe('WhatsApp consent (B3)', () => {
     expect(row?.whatsapp_opt_in).toBe(1);
     expect(row?.whatsapp_opt_out_at).toBeNull();
   });
+
+  it('processes STOP before broker-registration prompts and does not treat YES as re-consent', async () => {
+    const customer = await customers.create({ name: 'Pending Broker', phone: '250700000009', sourceType: 'direct' });
+    await customers.setWhatsAppOptIn(customer.id, 'test', 'test');
+    const application = await brokerApplications.create({ phone: '250700000009', customerId: customer.id });
+
+    await request(app).post('/api/whatsapp/webhook').send({
+      entry: [{ changes: [{ value: { messages: [{ id: 'wamid.stop-pending', type: 'text', from: '250700000009', text: { body: 'STOP' } }] } }] }],
+    }).expect(200);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const afterStop = await brokerApplications.get(application.id);
+    expect(afterStop?.registrationStep).toBe('awaiting_name');
+    const optedOut = await sql.get<{ whatsapp_opt_in: number; whatsapp_opt_out_at: string | null }>('SELECT whatsapp_opt_in, whatsapp_opt_out_at FROM customers WHERE id=?', [customer.id]);
+    expect(optedOut?.whatsapp_opt_in).toBe(0);
+    expect(optedOut?.whatsapp_opt_out_at).toBeTruthy();
+
+    await request(app).post('/api/whatsapp/webhook').send({
+      entry: [{ changes: [{ value: { messages: [{ id: 'wamid.yes-not-consent', type: 'text', from: '250700000009', text: { body: 'YES' } }] } }] }],
+    }).expect(200);
+    await new Promise((r) => setTimeout(r, 50));
+    const stillOptedOut = await sql.get<{ whatsapp_opt_in: number; whatsapp_opt_out_at: string | null }>('SELECT whatsapp_opt_in, whatsapp_opt_out_at FROM customers WHERE id=?', [customer.id]);
+    expect(stillOptedOut?.whatsapp_opt_in).toBe(0);
+    expect(stillOptedOut?.whatsapp_opt_out_at).toBeTruthy();
+  });
 });

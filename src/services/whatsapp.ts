@@ -3,12 +3,14 @@
 
 import crypto from 'node:crypto';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
-import { employees } from '../db/employees';
 import { whatsappConversations } from '../db/whatsapp-conversations';
+import { whatsappInbox } from '../db/whatsapp-inbox';
+import { whatsappManualSends } from '../db/whatsapp-manual-sends';
 import { sql } from '../db/connection';
+import { normalizeWhatsAppPhone } from '../lib/whatsapp-phone';
 
 // eslint-disable-next-line prefer-const
-const WA_VERSION = (process.env.WA_API_VERSION || '').trim() || 'v21.0';
+const WA_VERSION = (process.env.WA_API_VERSION || '').trim() || 'v26.0';
 const NUMBER_ID = (process.env.WA_PHONE_NUMBER_ID || '').trim();
 const ACCESS_TOKEN = (process.env.WA_ACCESS_TOKEN || '').trim();
 const VERIFY_TOKEN = (process.env.WA_VERIFY_TOKEN || '').trim();
@@ -17,13 +19,191 @@ function appSecret(): string {
   return (process.env.WA_APP_SECRET || '').trim();
 }
 
+/** A request may have reached Meta even though no response was received. */
+export class WhatsAppDeliveryOutcomeUnknownError extends Error {
+  readonly code = 'WHATSAPP_DELIVERY_OUTCOME_UNKNOWN';
+  constructor(message = 'WhatsApp delivery outcome is unknown') {
+    super(message);
+    this.name = 'WhatsAppDeliveryOutcomeUnknownError';
+  }
+}
+
+/** Meta explicitly rejected the request; retry only when `retryable` is true. */
+export class WhatsAppApiError extends Error {
+  constructor(message: string, readonly status: number, readonly retryable = false) {
+    super(message);
+    this.name = 'WhatsAppApiError';
+  }
+}
+
+function apiTimeoutMs(): number {
+  const configured = Number(process.env.WA_API_TIMEOUT_MS || 15000);
+  if (!Number.isFinite(configured) || configured < 1000) return 15000;
+  return Math.min(Math.floor(configured), 30000);
+}
+
+/**
+ * Base origin for the Meta Graph API.
+ *
+ * Production must use Meta's host. Outside production a loopback HTTP mock is
+ * allowed so the complete route → service → database pipeline can be exercised
+ * without a real Meta call or a real message. Read per call so a test can start
+ * its mock before the first request.
+ */
+export function metaGraphBaseUrl(): string {
+  const raw = (process.env.WA_GRAPH_BASE_URL || 'https://graph.facebook.com').trim().replace(/\/+$/, '');
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('WA_GRAPH_BASE_URL is not a valid URL');
+  }
+  if (url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
+    throw new Error('WA_GRAPH_BASE_URL must be an origin without a path, query or credentials');
+  }
+  const origin = url.origin;
+  if (origin === 'https://graph.facebook.com') return origin;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('WA_GRAPH_BASE_URL must be https://graph.facebook.com in production');
+  }
+  const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]' || url.hostname === '::1';
+  if (!loopback || url.protocol !== 'http:') {
+    throw new Error('WA_GRAPH_BASE_URL may only point to a loopback HTTP mock outside production');
+  }
+  return origin;
+}
+
+export interface MetaWhatsAppTemplate {
+  id?: string;
+  name: string;
+  language: string;
+  status: string;
+  category?: string;
+  parameter_format?: string;
+  components?: Array<{ type?: string; text?: string; format?: string }>;
+}
+
+export interface MetaWhatsAppPhoneNumber {
+  id: string;
+  display_phone_number?: string;
+  verified_name?: string;
+  quality_rating?: string;
+  platform_type?: string;
+}
+
+/** Verify a registered Phone Number ID against the Meta account token. */
+export async function verifyMetaPhoneNumber(phoneNumberId: string): Promise<MetaWhatsAppPhoneNumber> {
+  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!/^\d{5,30}$/.test(String(phoneNumberId || ''))) throw new Error('Invalid Meta Phone Number ID');
+  const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${phoneNumberId}`);
+  url.searchParams.set('fields', 'id,display_phone_number,verified_name,quality_rating,platform_type');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+  try {
+    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Meta phone verification returned unreadable JSON (HTTP ${response.status})`); }
+    if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta phone verification failed (HTTP ${response.status})`);
+    if (String(data?.id || '') !== phoneNumberId) throw new Error('Meta returned a different Phone Number ID');
+    return data as MetaWhatsAppPhoneNumber;
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('Meta phone verification timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** Read-only Meta Business Management API template sync; safe to retry. */
+export async function fetchMetaMessageTemplates(wabaId: string): Promise<MetaWhatsAppTemplate[]> {
+  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!/^\d{5,30}$/.test(String(wabaId || ''))) throw new Error('Invalid WhatsApp Business Account ID');
+  let url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${wabaId}/message_templates`);
+  url.searchParams.set('fields', 'name,language,status,category,components');
+  url.searchParams.set('limit', '100');
+  const templates: MetaWhatsAppTemplate[] = [];
+  const seen = new Set<string>();
+  while (url) {
+    if (url.origin !== metaGraphBaseUrl() || seen.has(url.toString())) throw new Error('Meta returned an invalid template pagination URL');
+    seen.add(url.toString());
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+    let data: any;
+    try {
+      const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+      try { data = await response.json(); } catch { throw new Error(`Meta template sync returned unreadable JSON (HTTP ${response.status})`); }
+      if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta template sync failed (HTTP ${response.status})`);
+    } catch (err) {
+      if (controller.signal.aborted) throw new Error('Meta template sync timed out');
+      throw err;
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (Array.isArray(data?.data)) templates.push(...data.data);
+    const next = data?.paging?.next;
+    if (next) {
+      const nextUrl = new URL(String(next));
+      if (nextUrl.origin !== metaGraphBaseUrl()) throw new Error('Meta returned an unsafe pagination URL');
+      nextUrl.searchParams.delete('access_token');
+      url = nextUrl;
+    } else {
+      break;
+    }
+    if (templates.length > 5000) throw new Error('Meta template sync exceeded the safety limit of 5000 templates');
+  }
+  return templates;
+}
+
+async function postWhatsAppMessage(senderId: string, payload: Record<string, unknown>): Promise<any> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+  try {
+    let res: Response;
+    try {
+      res = await fetch(`${metaGraphBaseUrl()}/${WA_VERSION}/${senderId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACCESS_TOKEN}`,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      const reason = controller.signal.aborted ? 'Meta WhatsApp API request timed out' : `Meta WhatsApp API network failure: ${(err as Error)?.message || 'unknown network error'}`;
+      throw new WhatsAppDeliveryOutcomeUnknownError(reason);
+    }
+
+    let data: any = null;
+    try { data = await res.json(); } catch {
+      if (res.ok || res.status >= 500) {
+        throw new WhatsAppDeliveryOutcomeUnknownError(`Meta returned an unreadable response (HTTP ${res.status})`);
+      }
+    }
+    if (!res.ok || (data && data.error)) {
+      const message = data?.error?.message || `HTTP ${res.status}`;
+      if (res.status >= 500) {
+        throw new WhatsAppDeliveryOutcomeUnknownError(`Meta server response may have an uncertain delivery outcome: ${message}`);
+      }
+      throw new WhatsAppApiError(message, res.status, res.status === 429);
+    }
+    if (!data || !Array.isArray(data.messages) || !data.messages[0]?.id) {
+      throw new WhatsAppDeliveryOutcomeUnknownError('Meta response did not contain a WhatsApp message ID');
+    }
+    return data;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export function isConfigured(): boolean {
-  return Boolean(NUMBER_ID && ACCESS_TOKEN && VERIFY_TOKEN);
+  // Multi-number deployments resolve the sender from phone_number_id on each
+  // conversation/request. WA_PHONE_NUMBER_ID is only a single-number fallback.
+  return Boolean(ACCESS_TOKEN && VERIFY_TOKEN);
 }
 
 export function missingConfig(): string[] {
   const missing: string[] = [];
-  if (!NUMBER_ID) missing.push('WA_PHONE_NUMBER_ID');
   if (!ACCESS_TOKEN) missing.push('WA_ACCESS_TOKEN');
   if (!VERIFY_TOKEN) missing.push('WA_VERIFY_TOKEN');
   if (!appSecret()) missing.push('WA_APP_SECRET');
@@ -64,27 +244,15 @@ export function handleVerification(query: Record<string, unknown>): string | nul
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function sendText(to: string, text: string, phoneNumberId?: string): Promise<any> {
   const senderId = (phoneNumberId || NUMBER_ID || '').trim();
+  const recipient = normalizeWhatsAppPhone(to);
   if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
-  const res = await fetch(`https://graph.facebook.com/${WA_VERSION}/${senderId}/messages`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${ACCESS_TOKEN}`,
-    },
-    body: JSON.stringify({
-      messaging_product: 'whatsapp',
-      to,
-      type: 'text',
-      text: { body: text, preview_url: false },
-    }),
+  if (!recipient) throw new Error('A valid WhatsApp recipient number is required');
+  return postWhatsAppMessage(senderId, {
+    messaging_product: 'whatsapp',
+    to: recipient,
+    type: 'text',
+    text: { body: text, preview_url: false },
   });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const data: any = await res.json().catch(() => null);
-  if (!res.ok || (data && data.error)) {
-    const msg = data && data.error ? data.error.message : `HTTP ${res.status}`;
-    throw new Error(msg);
-  }
-  return data;
 }
 
 /**
@@ -104,7 +272,9 @@ export async function sendTemplate(
   phoneNumberId?: string,
 ): Promise<any> {
   const senderId = (phoneNumberId || NUMBER_ID || '').trim();
+  const recipient = normalizeWhatsAppPhone(to);
   if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
+  if (!recipient) throw new Error('A valid WhatsApp recipient number is required');
   const name = String(templateName || '').trim();
   if (!name) throw new Error('WhatsApp template name is required');
   const lang = String(language || 'en').trim() || 'en';
@@ -113,23 +283,12 @@ export async function sendTemplate(
     : undefined;
   const template: Record<string, unknown> = { name, language: { code: lang } };
   if (components) template.components = components;
-  const res = await fetch(`https://graph.facebook.com/${WA_VERSION}/${senderId}/messages`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ACCESS_TOKEN}` },
-    body: JSON.stringify({
-      messaging_product: 'whatsapp',
-      to,
-      type: 'template',
-      template,
-    }),
+  return postWhatsAppMessage(senderId, {
+    messaging_product: 'whatsapp',
+    to: recipient,
+    type: 'template',
+    template,
   });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const data: any = await res.json().catch(() => null);
-  if (!res.ok || (data && data.error)) {
-    const msg = data && data.error ? data.error.message : `HTTP ${res.status}`;
-    throw new Error(msg);
-  }
-  return data;
 }
 export interface WhatsAppResult {
   from: string;
@@ -159,14 +318,21 @@ export async function handleStatusUpdates(body: unknown): Promise<void> {
         const rank: Record<string, number> = { sent: 1, delivered: 2, read: 3, failed: 0 };
         const currentRank = rank[String(existing?.delivery_status || '').toLowerCase()] ?? -1;
         const nextRank = rank[next] ?? -1;
-        if (existing && nextRank < currentRank && next !== 'failed') continue;
+        if (existing && nextRank < currentRank) continue;
 
         const now = new Date().toISOString();
         const errorText = status.errors?.map((e) => e.message || e.title || String(e.code || '')).filter(Boolean).join('; ') || null;
         await sql.run('UPDATE whatsapp_messages SET delivery_status=? WHERE wamid=?', [next, id]);
+        const manualSend = await whatsappManualSends.reconcileByWamid(id, next, errorText);
+        if (manualSend) {
+          let stored: Record<string, unknown> = {};
+          try { stored = JSON.parse(manualSend.payload) as Record<string, unknown>; } catch { /* keep a safe fallback body */ }
+          const body = String(stored.body || (stored.name ? `Template ${stored.name} (${stored.language || 'en'})` : 'WhatsApp message'));
+          await whatsappInbox.record({ wamid: id, phone: manualSend.recipientPhone, direction: 'outbound', messageType: manualSend.messageType, body, status: next, phoneNumberId: manualSend.phoneNumberId, employeeId: manualSend.employeeId });
+        }
         if (next === 'delivered') await sql.run('UPDATE vehicle_request_distributions SET status=?, delivered_at=COALESCE(delivered_at, ?) WHERE wamid=? AND status IN (?,?,?,?)', ['DELIVERED', now, id, 'SENT', 'QUEUED', 'PROCESSING', 'AMBIGUOUS']);
         if (next === 'read') await sql.run('UPDATE vehicle_request_distributions SET status=?, read_at=COALESCE(read_at, ?) WHERE wamid=?', ['READ', now, id]);
-        if (next === 'failed') await sql.run('UPDATE vehicle_request_distributions SET status=?, error_message=COALESCE(error_message,?), failed_at=COALESCE(failed_at, ?) WHERE wamid=?', ['FAILED', errorText, now, id]);
+        if (next === 'failed') await sql.run("UPDATE vehicle_request_distributions SET status=?, error_message=COALESCE(error_message,?), failed_at=COALESCE(failed_at, ?) WHERE wamid=? AND status IN ('SENT','QUEUED','PROCESSING','AMBIGUOUS')", ['FAILED', errorText, now, id]);
       }
     }
   }
@@ -185,11 +351,7 @@ export async function handleWebhook(
       const messages = value?.messages;
       const phoneNumberId = (value?.metadata?.phone_number_id ? String(value.metadata.phone_number_id) : null) as any;
       const number = phoneNumberId ? await employeeWhatsAppNumbers.getByPhoneNumberId(phoneNumberId) : null;
-      let employeeActive = true;
-      if (number?.employeeId) {
-        const employee = await employees.getById(number.employeeId);
-        employeeActive = Boolean(employee && employee.status === 'active');
-      }
+      const numberActive = number ? number.connectionStatus === 'connected' && number.verificationStatus === 'verified' : Boolean(process.env.WA_PHONE_NUMBER_ID && process.env.WA_PHONE_NUMBER_ID === phoneNumberId);
       // Look up the conversation early so AI can be paused for human takeover.
       const conversation = await (async () => {
         if (!messages || !Array.isArray(messages) || !messages.length) return null;
@@ -206,26 +368,32 @@ export async function handleWebhook(
           const text = String((msg.text && msg.text.body) || '').trim();
           if (!from || !text) continue;
           const result: WhatsAppResult = { from, text, messageId: msg.id ? String(msg.id) : undefined, phoneNumberId, employeeId: number?.employeeId ?? null };
-          if (!employeeActive) {
-            result.error = 'Employee account suspended';
-          } else if (conversation?.handlingMode === 'human') {
-            result.error = 'Conversation is in human handling mode';
-          } else {
-            try {
-              let reply: any = null;
-              const pid = phoneNumberId as any;
-              if (intercept) reply = await intercept(from, text, pid);
-              if (reply === undefined) reply = await (replyFn as any)(from, text);
+          try {
+            // STOP/START consent keywords are processed before outbound-number
+            // eligibility checks so opt-out can never be blocked by config.
+            let reply: any = null;
+            const pid = phoneNumberId as any;
+            if (intercept) reply = await intercept(from, text, pid);
+            if (reply === undefined) reply = null;
+            if (!numberActive) {
+              // Consent changes and broker applications may already have been
+              // persisted by the interceptor, but never attempt an outbound
+              // reply from an unverified/disconnected business number.
+              result.error = 'WhatsApp number is not connected';
+            } else if (!reply && conversation?.handlingMode === 'human') {
+              result.error = 'Conversation is in human handling mode';
+            } else {
+              if (!reply) reply = await replyFn(from, text, phoneNumberId);
               if (reply) {
                 const sent = await sendText(from, reply, phoneNumberId ?? undefined);
                 result.reply = reply;
                 const sentMessage = sent && Array.isArray(sent.messages) ? sent.messages[0] : null;
                 if (sentMessage?.id) result.replyMessageId = String(sentMessage.id);
               }
-            } catch (err) {
-              console.error('[WhatsApp] message error:', (err as Error).message);
-              result.error = (err as Error).message;
             }
+          } catch (err) {
+            console.error('[WhatsApp] message error:', (err as Error).message);
+            result.error = (err as Error).message;
           }
           results.push(result);
         }

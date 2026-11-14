@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 
 // sendText must never reach Meta from a test. Everything else in the WhatsApp
@@ -17,6 +17,7 @@ import { employees } from '../db/employees';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
 import { whatsappInbox } from '../db/whatsapp-inbox';
 import { vehicleRequestDistributions } from '../db/vehicle-request-distributions';
+import { runDistributionRecovery } from '../services/vehicle-request-distribution';
 import * as whatsappService from '../services/whatsapp';
 
 let app: ReturnType<typeof createApp>;
@@ -46,6 +47,8 @@ async function reset() {
   }
 }
 
+afterEach(() => vi.restoreAllMocks());
+
 beforeEach(async () => {
   vi.mocked(whatsappService.sendText).mockReset();
   vi.mocked(whatsappService.sendTemplate).mockReset();
@@ -53,7 +56,7 @@ beforeEach(async () => {
   await reset();
 });
 
-/** Give the fire-and-forget in-request queue a moment to settle. */
+/** Small wait for asynchronous webhook/test-side persistence to settle. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 interface SeedOptions {
@@ -61,6 +64,7 @@ interface SeedOptions {
   optOut?: boolean;
   inboundWithin24h?: boolean;
   templateName?: string | null;
+  inboundPhoneNumberId?: string;
 }
 
 /** Creates an OPEN request for one approved broker with one QUEUED row. */
@@ -73,7 +77,7 @@ async function seedQueuedDistribution(opts: SeedOptions = {}) {
 
   const employee = await employees.create({ fullName: 'Agent', email: 'cron-agent@example.com', role: 'sales', password: 'a-long-test-password-123' });
   const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-cron', displayNumber: '+250700900001' });
-  await employeeWhatsAppNumbers.markConnected(number.id);
+  await employeeWhatsAppNumbers.markVerified(number.id);
 
   const created = await owner.post('/api/vehicle-requests').send({
     make: 'BYD', model: 'Atto 3', whatsappNumberId: number.id, whatsappTemplateName: opts.templateName ?? null,
@@ -83,7 +87,7 @@ async function seedQueuedDistribution(opts: SeedOptions = {}) {
   await owner.patch(`/api/vehicle-requests/${requestId}/status`).send({ status: 'OPEN' }).expect(200);
 
   if (opts.inboundWithin24h) {
-    await whatsappInbox.record({ wamid: `wamid.seed-in-${requestId}`, phone: '+250700100001', direction: 'inbound', body: 'hello' });
+    await whatsappInbox.record({ wamid: `wamid.seed-in-${requestId}`, phone: '+250700100001', direction: 'inbound', body: 'hello', phoneNumberId: opts.inboundPhoneNumberId || number.phoneNumberId });
   }
 
   const dist = await vehicleRequestDistributions.upsertPending(requestId, customer.id, number.phoneNumberId);
@@ -96,6 +100,28 @@ async function distributionRow(requestId: number, distId: number) {
 }
 
 describe('WhatsApp distribution cron recovery', () => {
+  it('protects confirmed delivery states and binds SENT persistence to the active worker', async () => {
+    const { distId } = await seedQueuedDistribution({ inboundWithin24h: true });
+    await sql.run("UPDATE vehicle_request_distributions SET status='DELIVERED' WHERE id=?", [distId]);
+    await vehicleRequestDistributions.markFailed(distId, 'late local failure');
+    expect((await sql.get<{ status: string }>('SELECT status FROM vehicle_request_distributions WHERE id=?', [distId]))?.status).toBe('DELIVERED');
+
+    await sql.run("UPDATE vehicle_request_distributions SET status='AMBIGUOUS', claimed_by='worker-a' WHERE id=?", [distId]);
+    expect(await vehicleRequestDistributions.markSent(distId, 'wamid.wrong-worker', 'worker-b')).toBe(0);
+    expect((await sql.get<{ status: string }>('SELECT status FROM vehicle_request_distributions WHERE id=?', [distId]))?.status).toBe('AMBIGUOUS');
+    expect(await vehicleRequestDistributions.markSent(distId, 'wamid.right-worker', 'worker-a')).toBe(1);
+    expect((await sql.get<{ status: string; wamid: string }>('SELECT status, wamid FROM vehicle_request_distributions WHERE id=?', [distId]))).toMatchObject({ status: 'SENT', wamid: 'wamid.right-worker' });
+  });
+
+  it('does not let the worker claim FAILED rows without an explicit owner retry transition', async () => {
+    const { distId } = await seedQueuedDistribution({ inboundWithin24h: true });
+    await sql.run("UPDATE vehicle_request_distributions SET status='FAILED' WHERE id=?", [distId]);
+
+    expect(await vehicleRequestDistributions.claim(distId, 'worker-without-owner-retry', 60000)).toBe(false);
+    await sql.run("UPDATE vehicle_request_distributions SET status='QUEUED' WHERE id=? AND status='FAILED'", [distId]);
+    expect(await vehicleRequestDistributions.claim(distId, 'owner-authorized-retry', 60000)).toBe(true);
+  });
+
   it('never sends to a broker who has not opted in', async () => {
     const { requestId, distId } = await seedQueuedDistribution({ optIn: false, inboundWithin24h: true });
 
@@ -107,6 +133,21 @@ describe('WhatsApp distribution cron recovery', () => {
     expect(dist.status).toBe('SKIPPED');
     expect(dist.skipReason).toContain('not opted in');
     expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+  });
+
+  it('rechecks consent after the queue claim and skips a broker who opts out during the claim race', async () => {
+    const { customer, requestId } = await seedQueuedDistribution({ inboundWithin24h: true });
+    const originalClaim = vehicleRequestDistributions.claim.bind(vehicleRequestDistributions);
+    vi.spyOn(vehicleRequestDistributions, 'claim').mockImplementation(async (id, workerId, leaseMs) => {
+      const claimed = await originalClaim(id, workerId, leaseMs);
+      if (claimed) await sql.run('UPDATE customers SET whatsapp_opt_in=0, whatsapp_opt_out_at=? WHERE id=?', [new Date().toISOString(), customer.id]);
+      return claimed;
+    });
+
+    const summary = await runDistributionRecovery();
+    expect(summary.skipped).toBe(1);
+    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    expect((await distributionRow(requestId, (await vehicleRequestDistributions.forRequest(requestId))[0].id)).status).toBe('SKIPPED');
   });
 
   it('never sends to a broker who opted out after queueing', async () => {
@@ -128,6 +169,15 @@ describe('WhatsApp distribution cron recovery', () => {
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('SKIPPED');
     expect(dist.skipReason).toContain('24-hour window');
+    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse a 24-hour window opened on a different business number', async () => {
+    const { requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true, inboundPhoneNumberId: 'another-business-number' });
+    const res = await request(app).get('/api/cron/whatsapp-distribution').expect(200);
+    expect(res.body.sent).toBe(0);
+    expect(res.body.skipped).toBe(1);
+    expect((await distributionRow(requestId, distId)).status).toBe('SKIPPED');
     expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
   });
 
@@ -228,7 +278,7 @@ describe('WhatsApp distribution cron recovery', () => {
   });
 
   it('retries a transient failure with backoff and waits before retrying', async () => {
-    vi.mocked(whatsappService.sendText).mockRejectedValueOnce(new Error('HTTP 429'));
+    vi.mocked(whatsappService.sendText).mockRejectedValueOnce(new whatsappService.WhatsAppApiError('Rate limit', 429, true));
     const { requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
 
     const first = await request(app).get('/api/cron/whatsapp-distribution').expect(200);
@@ -247,6 +297,41 @@ describe('WhatsApp distribution cron recovery', () => {
 
     dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('QUEUED');
+  });
+
+  it('keeps timeout/network outcomes AMBIGUOUS and never automatically resends them', async () => {
+    vi.mocked(whatsappService.sendText).mockRejectedValueOnce(
+      new whatsappService.WhatsAppDeliveryOutcomeUnknownError('Meta request timed out after submission'),
+    );
+    const { requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
+
+    const first = await request(app).get('/api/cron/whatsapp-distribution').expect(200);
+    expect(first.body.ambiguous).toBe(1);
+    expect(first.body.requeued).toBe(0);
+
+    const afterTimeout = await distributionRow(requestId, distId);
+    expect(afterTimeout.status).toBe('AMBIGUOUS');
+    expect(afterTimeout.errorMessage).toContain('timed out');
+    expect(afterTimeout.claimedBy).toBeNull();
+
+    await request(app).get('/api/cron/whatsapp-distribution').expect(200);
+    expect(vi.mocked(whatsappService.sendText)).toHaveBeenCalledTimes(1);
+    expect((await distributionRow(requestId, distId)).status).toBe('AMBIGUOUS');
+  });
+
+  it('keeps a Meta-accepted message AMBIGUOUS if local SENT persistence fails', async () => {
+    vi.mocked(whatsappService.sendText).mockResolvedValueOnce({ messages: [{ id: 'wamid.accepted-before-db-error' }] });
+    const markSent = vi.spyOn(vehicleRequestDistributions, 'markSent').mockRejectedValueOnce(new Error('database temporarily unavailable'));
+    const { requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
+
+    const first = await request(app).get('/api/cron/whatsapp-distribution').expect(200);
+    expect(first.body.ambiguous).toBe(1);
+    expect((await distributionRow(requestId, distId)).status).toBe('AMBIGUOUS');
+
+    await request(app).get('/api/cron/whatsapp-distribution').expect(200);
+    expect(vi.mocked(whatsappService.sendText)).toHaveBeenCalledTimes(1);
+    expect((await distributionRow(requestId, distId)).status).toBe('AMBIGUOUS');
+    markSent.mockRestore();
   });
 
   it('never resends an AMBIGUOUS distribution', async () => {
@@ -284,9 +369,17 @@ describe('status-only WhatsApp webhook deliveries', () => {
 });
 
 describe('ambiguous distribution resolution', () => {
+  it('does not allow admin resolution while a worker still holds a live lease', async () => {
+    const { owner, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
+    await sql.run("UPDATE vehicle_request_distributions SET status='AMBIGUOUS', claimed_by='active-worker', lease_expires_at=? WHERE id=?", [new Date(Date.now() + 60000).toISOString(), distId]);
+
+    await owner.post(`/api/vehicle-requests/ambiguous/${distId}/resolve`).send({ outcome: 'failed', note: 'premature' }).expect(409);
+    expect((await sql.get<{ status: string; claimed_by: string }>('SELECT status, claimed_by FROM vehicle_request_distributions WHERE id=?', [distId]))).toMatchObject({ status: 'AMBIGUOUS', claimed_by: 'active-worker' });
+  });
+
   it('resolves an ambiguous row as sent and never resends it', async () => {
     const { owner, requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
-    await sql.run("UPDATE vehicle_request_distributions SET status='AMBIGUOUS', claimed_by='dead-worker' WHERE id=?", [distId]);
+    await sql.run("UPDATE vehicle_request_distributions SET status='AMBIGUOUS', claimed_by='dead-worker', lease_expires_at=? WHERE id=?", [new Date(Date.now() - 60000).toISOString(), distId]);
 
     const resolved = await owner.post(`/api/vehicle-requests/ambiguous/${distId}/resolve`).send({ outcome: 'sent' }).expect(200);
     expect(resolved.body.distribution.status).toBe('SENT');

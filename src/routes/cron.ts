@@ -4,6 +4,7 @@ import { config } from '../config';
 import { runCatalogSync } from '../services/charging/scheduler';
 import { runScheduledDiscovery } from '../services/discovery/scheduler';
 import { runDistributionRecovery } from '../services/vehicle-request-distribution';
+import { runWhatsAppWebhookRecovery } from '../services/whatsapp-webhook-processor';
 
 /**
  * Cron entry point for serverless hosts.
@@ -82,5 +83,18 @@ cronRouter.get('/whatsapp-distribution', async (req: Request, res: Response) => 
   } catch (err) {
     console.error('[cron] whatsapp distribution failed:', (err as Error).message);
     return res.status(500).json({ ok: false, error: 'WhatsApp distribution failed' });
+  }
+});
+
+/** Durable inbound WhatsApp event recovery. */
+cronRouter.get('/whatsapp-webhook-events', async (req: Request, res: Response) => {
+  if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const startedAt = Date.now();
+    const summary = await runWhatsAppWebhookRecovery(10);
+    return res.json({ ok: true, ...summary, durationMs: Date.now() - startedAt });
+  } catch (err) {
+    console.error('[cron] WhatsApp webhook recovery failed:', (err as Error).message);
+    return res.status(500).json({ ok: false, error: 'WhatsApp webhook recovery failed' });
   }
 });

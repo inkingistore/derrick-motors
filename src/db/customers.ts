@@ -5,6 +5,7 @@ import { leads } from './leads';
 import { buildSet, isArchived, toNumber, toRequiredNumber, toRequiredText, toEnum, toText } from './crm-rows';
 import { newPublicId, normalizeName } from '../services/crm-identity';
 import { ValidationError } from '../services/crm-validation';
+import { whatsappPhoneVariants } from '../lib/whatsapp-phone';
 import {
   CUSTOMER_SOURCES,
   CUSTOMER_STATUSES,
@@ -240,6 +241,18 @@ export const customers = {
 
   async findByPublicId(publicId: string): Promise<Customer | null> {
     const row = await sql.get<Row>('SELECT * FROM customers WHERE public_id = ?', [publicId]);
+    return row ? parse(row) : null;
+  },
+
+  async findByWhatsAppPhone(phone: string): Promise<Customer | null> {
+    const variants = whatsappPhoneVariants(phone);
+    if (!variants.length) return null;
+    const placeholders = variants.map(() => '?').join(',');
+    const compact = (column: string) => `replace(replace(replace(replace(replace(replace(coalesce(${column},''),'+',''),' ',''),'-',''),'(',''),')',''),'.','')`;
+    const row = await sql.get<Row>(
+      `SELECT * FROM customers WHERE ${compact('phone')} IN (${placeholders}) OR ${compact('whatsapp')} IN (${placeholders}) ORDER BY id DESC LIMIT 1`,
+      [...variants, ...variants],
+    );
     return row ? parse(row) : null;
   },
 

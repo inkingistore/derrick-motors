@@ -11,6 +11,9 @@ import { vehicleRequests, type VehicleRequest } from '../db/vehicle-requests';
 import { vehicleRequestDistributions, type VehicleRequestDistribution } from '../db/vehicle-request-distributions';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
 import * as whatsappService from './whatsapp';
+import { WhatsAppApiError, WhatsAppDeliveryOutcomeUnknownError } from './whatsapp';
+import { whatsappPhoneVariants, compactPhoneSql } from '../lib/whatsapp-phone';
+import { isWithinWindow } from '../lib/database-time';
 
 /** The broker-facing message for a request (identical on both send paths). */
 export function composeRequestMessage(request: VehicleRequest): string {
@@ -45,8 +48,12 @@ export async function checkBrokerDistribution(request: VehicleRequest, brokerCus
   // 24-hour service window: allow free-form text only when the broker has
   // messaged us within the last 24 hours. Otherwise require an approved
   // template; never silently fall back to free-form text.
-  const lastInbound = await sql.get<{ created_at: string }>('SELECT created_at FROM whatsapp_messages WHERE (phone=? OR phone=?) AND direction=\'inbound\' ORDER BY created_at DESC LIMIT 1', [phone, phone]);
-  const windowOpen = lastInbound?.created_at ? (Date.now() - new Date(lastInbound.created_at).getTime()) <= 24 * 60 * 60 * 1000 : false;
+  const selectedNumber = request.whatsappNumberId ? await employeeWhatsAppNumbers.get(request.whatsappNumberId) : null;
+  const phoneVariants = whatsappPhoneVariants(phone);
+  const lastInbound = phoneVariants.length && selectedNumber?.phoneNumberId
+    ? await sql.get<{ created_at: string }>(`SELECT created_at FROM whatsapp_messages WHERE ${compactPhoneSql()} IN (${phoneVariants.map(() => '?').join(',')}) AND phone_number_id=? AND direction='inbound' ORDER BY created_at DESC LIMIT 1`, [...phoneVariants, selectedNumber.phoneNumberId])
+    : null;
+  const windowOpen = isWithinWindow(lastInbound?.created_at, 24 * 60 * 60 * 1000);
   if (!windowOpen) {
     if (!request.whatsappTemplateName) {
       return { status: 'SKIPPED', reason: 'No approved WhatsApp template available outside the 24-hour window', label: 'No approved template' };
@@ -65,35 +72,103 @@ export async function checkBrokerDistribution(request: VehicleRequest, brokerCus
  * The row is marked AMBIGUOUS before the network call so a crash between
  * that call and Meta's response can never be mistaken for "not sent" — an
  * AMBIGUOUS row is only ever resolved by an explicit admin decision or a
- * Meta delivery receipt, never resent automatically. Retryable failures go
- * back to QUEUED with exponential backoff (capped, max 3 retries).
+ * Meta delivery receipt, never resent automatically. Only a definitive Meta
+ * 429 rejection is retried with bounded exponential backoff.
  */
-async function sendClaimed(dist: VehicleRequestDistribution, workerId: string, phone: string, phoneNumberId: string, request: VehicleRequest): Promise<'SENT' | 'REQUEUED' | 'FAILED'> {
+async function sendClaimed(dist: VehicleRequestDistribution, workerId: string, phone: string, phoneNumberId: string, request: VehicleRequest): Promise<'SENT' | 'REQUEUED' | 'FAILED' | 'AMBIGUOUS' | 'SKIPPED'> {
+  // Re-read the request, number and consent after claiming. The request may have
+  // been cancelled, the sender disconnected, or the broker may have opted out
+  // while this row was waiting in the queue.
+  const activeRequest = await vehicleRequests.get(request.id);
+  if (!activeRequest || activeRequest.status !== 'OPEN') {
+    await vehicleRequestDistributions.markSkipped(dist.id, 'Vehicle request is no longer open');
+    return 'SKIPPED';
+  }
+  const activeNumber = activeRequest.whatsappNumberId ? await employeeWhatsAppNumbers.get(activeRequest.whatsappNumberId) : null;
+  if (!activeNumber || activeNumber.connectionStatus !== 'connected' || activeNumber.verificationStatus !== 'verified' || activeNumber.phoneNumberId !== phoneNumberId) {
+    await vehicleRequestDistributions.markSkipped(dist.id, 'Selected WhatsApp sending number is no longer connected or selected');
+    return 'SKIPPED';
+  }
+  const finalCheck = await checkBrokerDistribution(activeRequest, dist.brokerCustomerId);
+  if (finalCheck.status === 'SKIPPED') {
+    await vehicleRequestDistributions.markSkipped(dist.id, finalCheck.reason || 'Broker is no longer eligible');
+    return 'SKIPPED';
+  }
+  if (finalCheck.status === 'FAILED') {
+    await vehicleRequestDistributions.markFailed(dist.id, finalCheck.reason || 'Broker is no longer eligible');
+    return 'FAILED';
+  }
+  phone = finalCheck.phone || phone;
+  request = activeRequest;
+
   // Decide the delivery shape up front: free-form text only inside the 24-hour
   // window; an approved template outside it. Never fall back to free-form text.
-  const lastInbound = await sql.get<{ created_at: string }>("SELECT created_at FROM whatsapp_messages WHERE phone=? AND direction='inbound' ORDER BY created_at DESC LIMIT 1", [phone]);
-  const windowOpen = lastInbound?.created_at ? (Date.now() - new Date(lastInbound.created_at).getTime()) <= 24 * 60 * 60 * 1000 : false;
-  const useTemplate = !windowOpen && !!request.whatsappTemplateName;
+  const phoneVariants = whatsappPhoneVariants(phone);
+  const lastInbound = phoneVariants.length
+    ? await sql.get<{ created_at: string }>(`SELECT created_at FROM whatsapp_messages WHERE ${compactPhoneSql()} IN (${phoneVariants.map(() => '?').join(',')}) AND phone_number_id=? AND direction='inbound' ORDER BY created_at DESC LIMIT 1`, [...phoneVariants, phoneNumberId])
+    : null;
+  const windowOpen = isWithinWindow(lastInbound?.created_at, 24 * 60 * 60 * 1000);
+  const useTemplate = !windowOpen;
+  if (useTemplate && !request.whatsappTemplateName) {
+    await vehicleRequestDistributions.markFailed(dist.id, 'No approved WhatsApp template available outside the 24-hour window');
+    return 'FAILED';
+  }
 
+  // Persist the conservative state BEFORE making the external request. If the
+  // process dies at any point after this write, recovery must not resend it.
+  const armed = await sql.run("UPDATE vehicle_request_distributions SET status='AMBIGUOUS', claimed_by=?, claimed_at=?, error_message=NULL WHERE id=? AND status='PROCESSING' AND claimed_by=?", [workerId, new Date().toISOString(), dist.id, workerId]);
+  if (armed.changes <= 0) return 'AMBIGUOUS';
+
+  let sent: any;
   try {
-    await sql.run("UPDATE vehicle_request_distributions SET status='AMBIGUOUS', claimed_by=?, claimed_at=? WHERE id=? AND claimed_by=?", [workerId, new Date().toISOString(), dist.id, workerId]);
-    const sent = useTemplate
-      ? await whatsappService.sendTemplate(phone, request.whatsappTemplateName!, request.whatsappTemplateLanguage || 'en', request.whatsappTemplateParameters || [], phoneNumberId)
-      : (windowOpen ? await whatsappService.sendText(phone, composeRequestMessage(request), phoneNumberId) : (function(){ throw new Error('No approved WhatsApp template available outside the 24-hour window'); })());
-    const sentMessage = sent && Array.isArray(sent.messages) ? sent.messages[0] : null;
-    await vehicleRequestDistributions.markSent(dist.id, sentMessage?.id ? String(sentMessage.id) : null);
+    if (useTemplate) {
+      sent = await whatsappService.sendTemplate(phone, request.whatsappTemplateName!, request.whatsappTemplateLanguage || 'en', request.whatsappTemplateParameters || [], phoneNumberId);
+    } else if (windowOpen) {
+      sent = await whatsappService.sendText(phone, composeRequestMessage(request), phoneNumberId);
+    }
+  } catch (err) {
+    const msg = (err as Error)?.message || 'Unknown WhatsApp send error';
+
+    // Only a typed HTTP response proves Meta rejected the request. A 429 is
+    // explicitly retryable; other 4xx responses are definitive failures.
+    if (err instanceof WhatsAppApiError) {
+      if (err.retryable && err.status === 429) {
+        const retryCount = (dist.retryCount || 0) + 1;
+        if (retryCount <= 3) {
+          const delay = Math.min(30000, 1000 * Math.pow(2, retryCount));
+          await sql.run("UPDATE vehicle_request_distributions SET status='QUEUED', retry_count=?, next_retry_at=?, error_message=?, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", [retryCount, new Date(Date.now() + delay).toISOString(), msg, dist.id, workerId]);
+          return 'REQUEUED';
+        }
+      }
+      await vehicleRequestDistributions.markFailed(dist.id, msg);
+      return 'FAILED';
+    }
+
+    // Any unclassified exception is treated as uncertain, not as a rejection.
+    // This includes timeouts, connection loss, 5xx and unexpected local errors.
+    const detail = err instanceof WhatsAppDeliveryOutcomeUnknownError ? msg : `Unclassified send error; delivery outcome conservatively unknown: ${msg}`;
+    await sql.run("UPDATE vehicle_request_distributions SET error_message=? WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", [detail, dist.id, workerId]);
+    return 'AMBIGUOUS';
+  }
+
+  const sentMessage = sent && Array.isArray(sent.messages) ? sent.messages[0] : null;
+  const wamid = sentMessage?.id ? String(sentMessage.id) : '';
+  if (!wamid) {
+    const msg = 'Meta response did not include a message ID; delivery outcome is unknown';
+    await sql.run("UPDATE vehicle_request_distributions SET error_message=? WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", [msg, dist.id, workerId]);
+    return 'AMBIGUOUS';
+  }
+
+  // Once Meta has returned a message ID, a local persistence failure must
+  // also remain AMBIGUOUS. Never requeue a message known to have been accepted.
+  try {
+    const changed = await vehicleRequestDistributions.markSent(dist.id, wamid, workerId);
+    if (changed <= 0) throw new Error('Distribution row was not updated to SENT');
     return 'SENT';
   } catch (err) {
-    const msg = (err as Error).message;
-    const retryable = /timeout|429|5\d\d|network|fetch/i.test(msg);
-    const retryCount = (dist.retryCount || 0) + 1;
-    if (retryable && retryCount <= 3) {
-      const delay = Math.min(30000, 1000 * Math.pow(2, retryCount));
-      await sql.run('UPDATE vehicle_request_distributions SET status=?, retry_count=?, next_retry_at=?, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND claimed_by=?', ['QUEUED', retryCount, new Date(Date.now() + delay).toISOString(), dist.id, workerId]);
-      return 'REQUEUED';
-    }
-    await vehicleRequestDistributions.markFailed(dist.id, msg);
-    return 'FAILED';
+    const msg = `Meta accepted message ${wamid}, but local status persistence failed: ${(err as Error)?.message || 'unknown database error'}`;
+    await sql.run("UPDATE vehicle_request_distributions SET error_message=? WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", [msg, dist.id, workerId]).catch(() => {});
+    return 'AMBIGUOUS';
   }
 }
 
@@ -108,13 +183,13 @@ export async function processVehicleRequestDistributions(requestId: number): Pro
   if (!request || request.status !== 'OPEN') return;
   if (!request.whatsappNumberId) return;
   const number = await employeeWhatsAppNumbers.get(request.whatsappNumberId);
-  if (!number || number.connectionStatus !== 'connected') return;
+  if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') return;
 
   const workerId = `worker-${process.pid}-${Date.now()}`;
-  const queued = (await vehicleRequestDistributions.forRequest(requestId)).filter((d) => d.status === 'QUEUED' || d.status === 'FAILED');
+  const queued = (await vehicleRequestDistributions.forRequest(requestId)).filter((d) => d.status === 'QUEUED');
   for (const dist of queued) {
-    // AMBIGUOUS is never processed here (filtered above); FAILED retries go
-    // through the same consent/eligibility/window/template checks.
+    // Only explicitly queued rows are processed here. FAILED rows must first be
+    // moved to QUEUED by the owner retry action; AMBIGUOUS is never processed.
     const check = await checkBrokerDistribution(request, dist.brokerCustomerId);
     if (check.status === 'FAILED') {
       await vehicleRequestDistributions.markFailed(dist.id, check.reason!);
@@ -146,6 +221,7 @@ export interface DistributionRecoverySummary {
   failed: number;
   /** Rows put back in the queue by the retry backoff. */
   requeued: number;
+  ambiguous: number;
 }
 
 /**
@@ -162,7 +238,7 @@ export async function runDistributionRecovery(trigger: string = 'cron'): Promise
   await vehicleRequestDistributions.recoverStale();
   const workerId = `${trigger}-${process.pid}-${Date.now()}`;
   const queued = await vehicleRequestDistributions.queued();
-  const summary: DistributionRecoverySummary = { considered: queued.length, sent: 0, skipped: 0, failed: 0, requeued: 0 };
+  const summary: DistributionRecoverySummary = { considered: queued.length, sent: 0, skipped: 0, failed: 0, requeued: 0, ambiguous: 0 };
 
   for (const dist of queued) {
     // Respect the retry backoff: a row scheduled for later stays queued.
@@ -185,7 +261,7 @@ export async function runDistributionRecovery(trigger: string = 'cron'): Promise
       continue;
     }
     const number = await employeeWhatsAppNumbers.get(request.whatsappNumberId);
-    if (!number || number.connectionStatus !== 'connected') {
+    if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') {
       await vehicleRequestDistributions.markFailed(dist.id, 'Selected WhatsApp number is not connected');
       summary.failed++;
       continue;
@@ -209,7 +285,7 @@ export async function runDistributionRecovery(trigger: string = 'cron'): Promise
     if (!claimed) continue; // another worker owns this row right now
     const outcome = await sendClaimed(dist, workerId, check.phone!, number.phoneNumberId, request);
     await vehicleRequestDistributions.releaseClaim(dist.id, workerId);
-    summary[outcome === 'SENT' ? 'sent' : outcome === 'REQUEUED' ? 'requeued' : 'failed']++;
+    summary[outcome === 'SENT' ? 'sent' : outcome === 'REQUEUED' ? 'requeued' : outcome === 'AMBIGUOUS' ? 'ambiguous' : outcome === 'SKIPPED' ? 'skipped' : 'failed']++;
   }
   return summary;
 }

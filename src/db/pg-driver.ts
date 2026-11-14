@@ -13,6 +13,13 @@ import {
 const { Pool } = pg;
 
 /**
+ * Advisory-lock key for schema initialization, constant per database. It is
+ * scoped to the transaction that runs the DDL, so a transaction-mode pooler
+ * (Supabase PgBouncer) keeps the lock on one connection for its duration.
+ */
+const SCHEMA_LOCK_KEY = 0x44524d53; // "DRMS"
+
+/**
  * PostgreSQL driver for Supabase.
  *
  * - Queries are issued through a pool; inside `tx()` they are pinned to a
@@ -46,14 +53,16 @@ export class PgDriver extends BaseDriver {
   constructor(url: string) {
     super();
     this.url = url;
+    // Create the pool object eagerly (no socket is opened until the first
+    // query) so `withSchemaLock` can wrap even the first init task.
+    this.pool = new Pool({
+      connectionString: this.url,
+      max: 5,
+      ...pgSslFor(this.url),
+    });
     this.addInit(async () => {
-      this.pool = new Pool({
-        connectionString: this.url,
-        max: 5,
-        ...pgSslFor(this.url),
-      });
       // Fail fast and loudly on boot rather than on the first user request.
-      await this.pool.query('SELECT 1');
+      await this.all('SELECT 1');
     });
   }
 
@@ -132,5 +141,31 @@ export class PgDriver extends BaseDriver {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * Serializes schema initialization across concurrent cold starts.
+   *
+   * Two instances booting at once both run `CREATE TABLE IF NOT EXISTS`. On
+   * PostgreSQL that can still raise 23505 on the catalog index
+   * (`pg_class_relname_nsp_index`), which is deliberately not treated as
+   * benign because the same SQLSTATE covers genuine application unique
+   * violations. A transaction-scoped advisory lock makes the second instance
+   * wait for the first to commit; every statement it then runs is a true
+   * no-op. Transaction scope also works through a transaction-mode pooler,
+   * where session-level advisory locks are unsafe.
+   */
+  async withSchemaLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.tx(async () => {
+      await this.run('SELECT pg_advisory_xact_lock(?::bigint)', [SCHEMA_LOCK_KEY]);
+      return fn();
+    });
+  }
+
+  /** Ends the pool (used by tests that create isolated driver instances). */
+  async close(): Promise<void> {
+    const pool = this.pool;
+    this.pool = null;
+    if (pool) await pool.end();
   }
 }

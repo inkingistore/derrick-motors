@@ -17,6 +17,9 @@ import { customers } from '../../db/customers';
 import { customerRoles } from '../../db/customer-roles';
 import { vehicleRequests } from '../../db/vehicle-requests';
 import { vehicleRequestDistributions } from '../../db/vehicle-request-distributions';
+import { whatsappWebhookEvents } from '../../db/whatsapp-webhook-events';
+import { whatsappManualSends } from '../../db/whatsapp-manual-sends';
+import { PgDriver } from '../../db/pg-driver';
 
 /**
  * PostgreSQL verification for the 17H–17J schema and the distribution queue.
@@ -70,6 +73,7 @@ let customerId = 0;
 let brokerId = 0;
 let requestId = 0;
 let distributionId = 0;
+const webhookEventIds: number[] = [];
 
 beforeAll(async () => {
   assertDisposable(TARGET);
@@ -103,6 +107,8 @@ beforeAll(async () => {
     'vehicle_request_brokers',
     'vehicle_request_distributions',
     'whatsapp_templates',
+    'whatsapp_webhook_events',
+    'whatsapp_manual_sends',
   ]) {
     expect(tables, `missing table ${table}`).toContain(table);
   }
@@ -129,6 +135,8 @@ beforeAll(async () => {
 afterAll(async () => {
   // Delete only the rows this suite created; the schema stays for inspection.
   try {
+    for (const eventId of webhookEventIds) await sql.run('DELETE FROM whatsapp_webhook_events WHERE id=?', [eventId]);
+    await sql.run("DELETE FROM whatsapp_manual_sends WHERE idempotency_key LIKE 'pg-%'");
     if (requestId) {
       await sql.run('DELETE FROM vehicle_request_distributions WHERE request_id=?', [requestId]);
       await sql.run('DELETE FROM vehicle_request_brokers WHERE request_id=?', [requestId]);
@@ -273,5 +281,98 @@ describe('distribution queue on PostgreSQL', () => {
 
     const gone = await sql.get<{ id: number }>("SELECT id FROM customers WHERE phone='+250700000903'");
     expect(gone).toBeUndefined();
+  });
+});
+
+
+describe('manual WhatsApp send idempotency on PostgreSQL', () => {
+  it('stores one accepted manual send for a repeated idempotency key', async () => {
+    const input = { idempotencyKey: 'pg-manual-send-idempotency-0001', conversationId: 1, employeeId: null, phoneNumberId: 'pg-phone-number', recipientPhone: '250700000001', messageType: 'text', payload: { body: 'Hello' } };
+    const first = await whatsappManualSends.createOrGet(input);
+    const duplicate = await whatsappManualSends.createOrGet(input);
+    expect(first.inserted).toBe(true);
+    expect(duplicate.inserted).toBe(false);
+    expect(duplicate.event.id).toBe(first.event.id);
+    expect(await whatsappManualSends.markSent(first.event.id, input.idempotencyKey, 'wamid.pg-manual-1')).toBe(true);
+    const after = await whatsappManualSends.createOrGet(input);
+    expect(after.event.status).toBe('SENT');
+    expect(after.event.wamid).toBe('wamid.pg-manual-1');
+    await sql.run('DELETE FROM whatsapp_manual_sends WHERE id=?', [first.event.id]);
+  });
+
+  it('reconciles an ambiguous manual send from a real Meta WAMID receipt', async () => {
+    const input = { idempotencyKey: 'pg-manual-send-reconcile-0001', conversationId: 1, employeeId: null, phoneNumberId: 'pg-phone-number', recipientPhone: '250700000001', messageType: 'text', payload: { body: 'Receipt recovery' } };
+    const created = await whatsappManualSends.createOrGet(input);
+    await whatsappManualSends.markAmbiguous(created.event.id, input.idempotencyKey, 'local persistence uncertain', 'wamid.pg-reconcile');
+    const reconciled = await whatsappManualSends.reconcileByWamid('wamid.pg-reconcile', 'delivered');
+    expect(reconciled?.status).toBe('SENT');
+    expect(reconciled?.wamid).toBe('wamid.pg-reconcile');
+    await sql.run('DELETE FROM whatsapp_manual_sends WHERE id=?', [created.event.id]);
+  });
+
+  it('recovers a killed manual-send handler to AMBIGUOUS without retrying it', async () => {
+    const input = { idempotencyKey: 'pg-manual-send-stale-0001', conversationId: 1, employeeId: null, phoneNumberId: 'pg-phone-number', recipientPhone: '250700000001', messageType: 'text', payload: { body: 'Maybe sent' } };
+    const created = await whatsappManualSends.createOrGet(input);
+    const live = await whatsappManualSends.createOrGet({ ...input, idempotencyKey: 'pg-manual-send-live-0001' });
+    const formatDbTime = (date: Date) => date.toISOString().replace('T', ' ').slice(0, 19);
+    await sql.run('UPDATE whatsapp_manual_sends SET updated_at=? WHERE id=?', [formatDbTime(new Date(Date.now() - 300000)), created.event.id]);
+    await sql.run('UPDATE whatsapp_manual_sends SET updated_at=? WHERE id=?', [formatDbTime(new Date(Date.now() - 60000)), live.event.id]);
+    expect(await whatsappManualSends.recoverStale()).toBe(1);
+    const ambiguous = await whatsappManualSends.listAmbiguous();
+    expect(ambiguous.some((event) => event.id === created.event.id)).toBe(true);
+    expect(ambiguous.some((event) => event.id === live.event.id)).toBe(false);
+    await sql.run('DELETE FROM whatsapp_manual_sends WHERE id IN (?,?)', [created.event.id, live.event.id]);
+  });
+});
+
+describe('durable webhook queue on PostgreSQL', () => {
+  it('deduplicates event payloads and claims each queued event once', async () => {
+    const first = await whatsappWebhookEvents.enqueue('pg-gate-event-digest', { entry: [] });
+    webhookEventIds.push(first.event.id);
+    const duplicate = await whatsappWebhookEvents.enqueue('pg-gate-event-digest', { entry: [] });
+    expect(first.inserted).toBe(true);
+    expect(duplicate.inserted).toBe(false);
+    expect(duplicate.event.id).toBe(first.event.id);
+
+    const [a, b] = await Promise.all([
+      whatsappWebhookEvents.claim(first.event.id, 'pg-worker-a', 60000),
+      whatsappWebhookEvents.claim(first.event.id, 'pg-worker-b', 60000),
+    ]);
+    expect([a, b].filter(Boolean)).toHaveLength(1);
+  });
+
+  it('parks expired webhook workers as AMBIGUOUS and does not automatically requeue them', async () => {
+    const queued = await whatsappWebhookEvents.enqueue('pg-gate-expired-event', { entry: [] });
+    webhookEventIds.push(queued.event.id);
+    expect(await whatsappWebhookEvents.claim(queued.event.id, 'pg-dead-worker', 60000)).toBe(true);
+    await sql.run('UPDATE whatsapp_webhook_events SET lease_expires_at=? WHERE id=?', [new Date(Date.now() - 60000).toISOString(), queued.event.id]);
+    expect(await whatsappWebhookEvents.recoverStale()).toBe(1);
+    expect((await whatsappWebhookEvents.get(queued.event.id))?.status).toBe('AMBIGUOUS');
+    expect((await whatsappWebhookEvents.queued()).map((event) => event.id)).not.toContain(queued.event.id);
+    expect(await whatsappWebhookEvents.markReviewed(queued.event.id, 'PG gate manual review')).toBe(true);
+  });
+});
+
+describe('concurrent cold start on PostgreSQL', () => {
+  it('serializes two initializations racing to create the same table', async () => {
+    // Two independent drivers stand in for two application instances booting
+    // at the same moment. Both run the same DDL. Without serialization,
+    // PostgreSQL raises 23505 on pg_class_relname_nsp_index for one of them;
+    // the transaction-scoped advisory lock makes the second wait instead.
+    const a = new PgDriver(TARGET);
+    const b = new PgDriver(TARGET);
+    const ddl = 'CREATE TABLE IF NOT EXISTS race_gate_probe (id SERIAL PRIMARY KEY, note TEXT)';
+    try {
+      a.addInit(() => a.exec(ddl));
+      b.addInit(() => b.exec(ddl));
+      await Promise.all([a.all('SELECT 1'), b.all('SELECT 1')]);
+      const row = await sql.get<{ n: number }>(
+        "SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema='public' AND table_name='race_gate_probe'"
+      );
+      expect(row?.n).toBe(1);
+    } finally {
+      await sql.run('DROP TABLE IF EXISTS race_gate_probe').catch(() => undefined);
+      await Promise.all([a.close(), b.close()]);
+    }
   });
 });

@@ -1,10 +1,20 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
+// Outbound Meta calls are mocked; the route, window policy, database and authorization remain real.
+vi.mock('../services/whatsapp', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/whatsapp')>();
+  return { ...actual, sendText: vi.fn().mockResolvedValue({ messages: [{ id: 'wamid.mock-text' }] }), sendTemplate: vi.fn().mockResolvedValue({ messages: [{ id: 'wamid.mock-template' }] }) };
+});
+
 import { createApp } from '../app';
 import { sql } from '../db/connection';
 import { employees } from '../db/employees';
+import { customers } from '../db/customers';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
 import { whatsappConversations, whatsappConversationNotes } from '../db/whatsapp-conversations';
+import { whatsappInbox } from '../db/whatsapp-inbox';
+import { whatsappManualSends } from '../db/whatsapp-manual-sends';
+import * as whatsappService from '../services/whatsapp';
 
 let app: ReturnType<typeof createApp>;
 
@@ -14,43 +24,67 @@ async function ownerAgent() {
   return agent;
 }
 
+async function employeeAgent(email: string, password: string) {
+  const agent = request.agent(app);
+  await agent.post('/api/admin/employee-login').send({ email, password }).expect(200);
+  return agent;
+}
+
 async function reset() {
   for (const t of [
+    'whatsapp_webhook_events',
+    'whatsapp_manual_sends',
     'whatsapp_conversation_notes',
-    'whatsapp_conversations',
     'whatsapp_messages',
+    'whatsapp_conversations',
     'employee_whatsapp_numbers',
     'customers',
     'employees',
+    'whatsapp_templates',
     'rate_limits',
   ]) {
     await sql.run(`DELETE FROM ${t}`).catch(() => {});
   }
 }
 
+afterEach(() => vi.restoreAllMocks());
+
 beforeEach(async () => {
+  vi.mocked(whatsappService.sendText).mockReset();
+  vi.mocked(whatsappService.sendTemplate).mockReset();
   app = createApp();
   await reset();
 });
 
 describe('WhatsApp routing security completion', () => {
-  it('employee A cannot access employee B conversation by direct ID', async () => {
+  it('sales employees share the inbox and can work another employee’s conversation', async () => {
     const empA = await employees.create({ fullName: 'Agent A', email: 'a@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const empB = await employees.create({ fullName: 'Agent B', email: 'b@example.com', role: 'sales', password: 'a-long-test-password-123' });
-    await employeeWhatsAppNumbers.create({ employeeId: empB.id, phoneNumberId: 'num-b', displayNumber: '+250700000002' });
+    const numberB = await employeeWhatsAppNumbers.create({ employeeId: empB.id, phoneNumberId: 'num-b', displayNumber: '+250700000002' });
+    await employeeWhatsAppNumbers.markVerified(numberB.id);
 
     const owner = await ownerAgent();
     const conv = await whatsappConversations.create({ customerPhone: '+250700000002', employeeId: empB.id, phoneNumberId: 'num-b' });
 
     const agentA = request.agent(app);
     await agentA.post('/api/admin/employee-login').send({ email: 'a@example.com', password: 'a-long-test-password-123' }).expect(200);
-    await agentA.get(`/api/whatsapp/conversations/${conv.id}`).expect(403);
-    await agentA.post(`/api/whatsapp/conversations/${conv.id}/notes`).send({ body: 'note' }).expect(403);
+    await agentA.get('/api/whatsapp/conversations').expect(200).then((res) => expect(res.body.conversations.some((row: any) => row.id === conv.id)).toBe(true));
+    await agentA.get(`/api/whatsapp/conversations/${conv.id}`).expect(200);
+    await agentA.get(`/api/whatsapp/conversations/${conv.id}/messages`).expect(200);
+    await agentA.post(`/api/whatsapp/conversations/${conv.id}/notes`).send({ body: 'shared team note' }).expect(201);
+    await whatsappInbox.record({ wamid: 'wamid.shared-window', phone: conv.customerPhone, direction: 'inbound', body: 'Hello', phoneNumberId: numberB.phoneNumberId, employeeId: empB.id });
+    vi.mocked(whatsappService.sendText).mockResolvedValueOnce({ messages: [{ id: 'wamid.shared-reply' }] } as any);
+    await agentA.post(`/api/whatsapp/conversations/${conv.id}/reply`).set('Idempotency-Key', 'shared-reply-test-key-0001').send({ body: 'Shared team reply' }).expect(201);
+    expect(whatsappService.sendText).toHaveBeenCalledWith(conv.customerPhone, 'Shared team reply', numberB.phoneNumberId);
+    expect(whatsappService.sendText).toHaveBeenCalledTimes(1);
+    await agentA.post(`/api/whatsapp/conversations/${conv.id}/reply`).set('Idempotency-Key', 'shared-reply-test-key-0001').send({ body: 'Shared team reply' }).expect(200);
+    expect(whatsappService.sendText).toHaveBeenCalledTimes(1);
     await agentA.post(`/api/whatsapp/conversations/${conv.id}/transfer`).send({ toEmployeeId: empA.id }).expect(403);
 
     const agentB = request.agent(app);
     await agentB.post('/api/admin/employee-login').send({ email: 'b@example.com', password: 'a-long-test-password-123' }).expect(200);
-    await agentB.get(`/api/whatsapp/conversations/${conv.id}`).expect(200);
+    const agentBDetail = await agentB.get(`/api/whatsapp/conversations/${conv.id}`).expect(200);
+    expect(agentBDetail.body.notes).toHaveLength(1);
   });
 
   it('owner can access all conversations and notes', async () => {
@@ -63,6 +97,78 @@ describe('WhatsApp routing security completion', () => {
     expect(res.body.conversation.id).toBe(conv.id);
     expect(res.body.notes).toHaveLength(1);
     expect(res.body.notes[0].body).toBe('private note');
+  });
+
+  it('reconciles an ambiguous manual send when a real Meta status receipt arrives', async () => {
+    const created = await whatsappManualSends.createOrGet({ idempotencyKey: 'manual-reconcile-test-key-0001', conversationId: 1, employeeId: null, phoneNumberId: 'manual-reconcile-phone', recipientPhone: '+250700000011', messageType: 'text', payload: { messageType: 'text', body: 'Receipt recovery' } });
+    await whatsappManualSends.markAmbiguous(created.event.id, 'manual-reconcile-test-key-0001', 'Meta accepted but local write failed', 'wamid.manual-reconcile');
+    await whatsappService.handleStatusUpdates({ entry: [{ changes: [{ value: { statuses: [{ id: 'wamid.manual-reconcile', status: 'delivered' }] } }] }] });
+    const reconciled = await whatsappManualSends.createOrGet({ idempotencyKey: 'manual-reconcile-test-key-0001', conversationId: 1, employeeId: null, phoneNumberId: 'manual-reconcile-phone', recipientPhone: '+250700000011', messageType: 'text', payload: { messageType: 'text', body: 'Receipt recovery' } });
+    expect(reconciled.event.status).toBe('SENT');
+    expect((await whatsappInbox.list({ phone: '+250700000011', phoneNumberId: 'manual-reconcile-phone' })).some((message) => message.wamid === 'wamid.manual-reconcile' && message.deliveryStatus === 'delivered')).toBe(true);
+  });
+
+  it('parks uncertain manual replies and prevents duplicate sends until owner review', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Manual Send Agent', email: 'manual-send@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'manual-send-phone', displayNumber: '+250700000010' });
+    await employeeWhatsAppNumbers.markVerified(number.id);
+    const customer = await customers.create({ name: 'Manual Send Customer', phone: '+250700000010', whatsapp: '+250700000010' });
+    const conversation = await whatsappConversations.getOrCreate({ customerPhone: customer.phone!, customerId: customer.id, employeeId: employee.id, phoneNumberId: number.phoneNumberId });
+    await whatsappInbox.record({ wamid: 'wamid.manual-window', phone: customer.phone!, direction: 'inbound', body: 'Hi', phoneNumberId: number.phoneNumberId, employeeId: employee.id });
+    vi.mocked(whatsappService.sendText).mockRejectedValueOnce(new whatsappService.WhatsAppDeliveryOutcomeUnknownError('Meta request timed out'));
+
+    const agent = await employeeAgent('manual-send@example.com', 'a-long-test-password-123');
+    await agent.post(`/api/whatsapp/conversations/${conversation.id}/reply`).set('Idempotency-Key', 'manual-send-ambiguous-key-0001').send({ body: 'Hello' }).expect(202);
+    await agent.post(`/api/whatsapp/conversations/${conversation.id}/reply`).set('Idempotency-Key', 'manual-send-ambiguous-key-0001').send({ body: 'Hello' }).expect(409);
+    expect(whatsappService.sendText).toHaveBeenCalledTimes(1);
+    const pending = await owner.get('/api/whatsapp/manual-sends/ambiguous').expect(200);
+    expect(pending.body.events).toHaveLength(1);
+    await owner.post(`/api/whatsapp/manual-sends/${pending.body.events[0].id}/review`).send({ note: 'Checked Meta inbox; no automatic resend' }).expect(200);
+    expect((await owner.get('/api/whatsapp/manual-sends/ambiguous')).body.events).toHaveLength(0);
+  });
+
+  it('only marks a WhatsApp number connected after successful Meta verification', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Meta Number Owner', email: 'meta-number@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '123456789012345', wabaId: '1234567890', displayNumber: '+250700000020' });
+    await owner.patch(`/api/whatsapp/numbers/${number.id}`).send({ connectionStatus: 'connected' }).expect(400);
+    vi.spyOn(whatsappService, 'verifyMetaPhoneNumber').mockResolvedValueOnce({ id: '123456789012345', display_phone_number: '+250700000020', verified_name: 'Derrick Motors', quality_rating: 'GREEN' });
+    const response = await owner.post(`/api/whatsapp/numbers/${number.id}/verify`).send({}).expect(200);
+    expect(response.body.number.connectionStatus).toBe('connected');
+    expect(response.body.number.verificationStatus).toBe('verified');
+    expect(whatsappService.verifyMetaPhoneNumber).toHaveBeenCalledWith('123456789012345');
+  });
+
+  it('syncs actual Meta template approval states into the local send registry', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'WhatsApp Number Owner', email: 'template-number@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'template-phone-id', wabaId: '1234567890', displayNumber: '+250700000009' });
+    await sql.run("INSERT INTO whatsapp_templates (name, language, status, parameter_count) VALUES (?,?,?,?)", ['deleted_old_template', 'en_US', 'APPROVED', 0]);
+    vi.spyOn(whatsappService, 'fetchMetaMessageTemplates').mockResolvedValueOnce([
+      { id: 'meta-template-1', name: 'vehicle_request', language: 'en_US', status: 'APPROVED', components: [{ type: 'BODY', text: 'Hello {{1}}, vehicle {{2}} is available' }] },
+      { id: 'meta-template-2', name: 'pending_notice', language: 'en_US', status: 'PENDING', components: [{ type: 'BODY', text: 'Hello {{1}}' }] },
+      { id: 'meta-template-3', name: 'named_template', language: 'en_US', status: 'APPROVED', parameter_format: 'NAMED', components: [{ type: 'BODY', text: 'Hello {{customer_name}}' }] },
+      { id: 'meta-template-4', name: 'header_parameter_template', language: 'en_US', status: 'APPROVED', components: [{ type: 'HEADER', format: 'TEXT', text: 'Hello {{1}}' }, { type: 'BODY', text: 'Body' }] },
+    ]);
+    const response = await owner.post('/api/whatsapp/templates/sync').send({}).expect(200);
+    expect(response.body.synced).toBe(4);
+    const approved = await sql.get<{ status: string; parameter_count: number }>("SELECT status, parameter_count FROM whatsapp_templates WHERE name='vehicle_request' AND language='en_US'");
+    const pending = await sql.get<{ status: string; parameter_count: number }>("SELECT status, parameter_count FROM whatsapp_templates WHERE name='pending_notice' AND language='en_US'");
+    expect(approved).toMatchObject({ status: 'APPROVED', parameter_count: 2 });
+    expect(pending).toMatchObject({ status: 'PENDING', parameter_count: 1 });
+    expect((await sql.get<{ status: string; parameter_count: number }>("SELECT status, parameter_count FROM whatsapp_templates WHERE name='named_template' AND language='en_US'"))).toMatchObject({ status: 'PENDING', parameter_count: 0 });
+    const templateRow = await sql.get<{ id: number }>("SELECT id FROM whatsapp_templates WHERE name='pending_notice' AND language='en_US'");
+    await owner.patch(`/api/whatsapp/templates/${templateRow!.id}`).send({ status: 'APPROVED' }).expect(400);
+    expect((await sql.get<{ status: string; parameter_count: number }>("SELECT status, parameter_count FROM whatsapp_templates WHERE name='header_parameter_template' AND language='en_US'"))).toMatchObject({ status: 'PENDING', parameter_count: 0 });
+    expect((await sql.get<{ status: string }>("SELECT status FROM whatsapp_templates WHERE name='deleted_old_template' AND language='en_US'"))?.status).toBe('PENDING');
+  });
+
+  it('finance employees cannot access the shared WhatsApp inbox', async () => {
+    const finance = await employees.create({ fullName: 'Finance Agent', email: 'finance@example.com', role: 'finance', password: 'a-long-test-password-123' });
+    const agent = request.agent(app);
+    await agent.post('/api/admin/employee-login').send({ email: 'finance@example.com', password: 'a-long-test-password-123' }).expect(200);
+    await agent.get('/api/whatsapp/conversations').expect(403);
   });
 
   it('suspended employee cannot access protected WhatsApp endpoints', async () => {
@@ -106,6 +212,36 @@ describe('WhatsApp routing security completion', () => {
     expect(convA.id).not.toBe(convB.id);
     expect(convA.phoneNumberId).toBe('num-a');
     expect(convB.phoneNumberId).toBe('num-b');
+    await whatsappInbox.record({ wamid: 'wamid.number-a', phone, direction: 'inbound', body: 'Message to A', phoneNumberId: 'num-a', employeeId: empA.id });
+    await whatsappInbox.record({ wamid: 'wamid.number-b', phone, direction: 'inbound', body: 'Message to B', phoneNumberId: 'num-b', employeeId: empB.id });
+    expect((await whatsappInbox.list({ phone, phoneNumberId: 'num-a' })).map((m) => m.wamid)).toEqual(['wamid.number-a']);
+    expect((await whatsappInbox.list({ phone, phoneNumberId: 'num-b' })).map((m) => m.wamid)).toEqual(['wamid.number-b']);
+  });
+
+  it('blocks free-form manual replies when the 24-hour service window is closed', async () => {
+    const employee = await employees.create({ fullName: 'Reply Agent', email: 'reply@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-reply', displayNumber: '+250700000010' });
+    await employeeWhatsAppNumbers.markVerified(number.id);
+    const conversation = await whatsappConversations.create({ customerPhone: '+250700000011', employeeId: employee.id, phoneNumberId: number.phoneNumberId });
+    const owner = await ownerAgent();
+
+    const response = await owner.post(`/api/whatsapp/conversations/${conversation.id}/reply`).send({ body: 'Hello again' }).expect(409);
+    expect(response.body.code).toBe('whatsapp_template_required');
+    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+  });
+
+  it('sends only locally approved templates through the template reply endpoint', async () => {
+    vi.mocked(whatsappService.sendTemplate).mockResolvedValue({ messages: [{ id: 'wamid.manual-template' }] });
+    const employee = await employees.create({ fullName: 'Reply Agent', email: 'reply2@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-template', displayNumber: '+250700000012' });
+    await employeeWhatsAppNumbers.markVerified(number.id);
+    const conversation = await whatsappConversations.create({ customerPhone: '+250700000013', employeeId: employee.id, phoneNumberId: number.phoneNumberId });
+    await sql.run("INSERT INTO whatsapp_templates (name, language, status, parameter_count) VALUES (?,?,?,?)", ['approved_reply', 'en', 'APPROVED', 1]);
+    const owner = await ownerAgent();
+
+    const response = await owner.post(`/api/whatsapp/conversations/${conversation.id}/template`).set('Idempotency-Key', 'template-reply-test-key-0001').send({ name: 'approved_reply', language: 'en', parameters: ['Hello'] }).expect(201);
+    expect(vi.mocked(whatsappService.sendTemplate)).toHaveBeenCalledWith('+250700000013', 'approved_reply', 'en', ['Hello'], number.phoneNumberId);
+    expect(response.body.message.messageType).toBe('template');
   });
 
   it('invalid webhook signature is rejected when configured', async () => {

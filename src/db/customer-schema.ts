@@ -15,10 +15,12 @@ import { CUSTOMER_ADDITIONS, CUSTOMER_DDL } from './customer-ddl';
  * `activity_events`, `discovery_*`, `charging_*`, `scrape_history`) is created,
  * altered or dropped here.
  *
- * **Deliberately NOT imported by `app.ts`.** Booting the application must not
- * create the customer tables — that is the same gated, unauthorised step the CRM
- * schema holds back (`crm-schema.ts`). This module is imported explicitly by the
- * isolated tests today; wiring it into startup is a separate, authorised change.
+ * **Activated by `app.ts`.** `ensureCrmSchema()` queues this schema first
+ * because the partnership/finance tables declare PostgreSQL foreign keys to
+ * `customers(id)`; `app.ts` also calls it explicitly before the remaining
+ * `ensure*Schema()` functions. Booting a fresh PostgreSQL database must create
+ * customers before those foreign-key targets (finding F1). This is the
+ * authorised startup path; the isolated tests call the same function.
  *
  * **Dependency: the shared activity log.** A Customer change is appended to the
  * one `activity_events` table, which `CRM_DDL` owns — the Customer foundation

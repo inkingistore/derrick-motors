@@ -83,9 +83,9 @@ async function migrateFromJson(): Promise<void> {
  * Resolves once the legacy-JSON import has finished. The HTTP app awaits this
  * before the first request reaches a route, so no handler ever races it.
  */
-export const dbReady: Promise<void> = migrateFromJson().catch((err) => {
-  console.error('[db] migration error:', (err as Error).message);
-});
+// Keep initialization failures observable. The HTTP readiness middleware returns
+// 503 instead of allowing handlers to run against a partially initialized DB.
+export const dbReady: Promise<void> = migrateFromJson();
 
 export {
   cars,

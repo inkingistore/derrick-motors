@@ -48,3 +48,7 @@ data/
 # Generated export of the local database (contains business data)
 supabase-seed.sql
 .openchamber/
+
+# Database backups (contain production data; never commit)
+*.dump
+*.backup

@@ -84,13 +84,13 @@
 
                 <div class="nav-group">
                     <div class="nav-group-title">Communication Center</div>
-                    <a class="nav-item owner-only" href="#/whatsapp" data-view="whatsapp"><i class="fab fa-whatsapp"></i><span>WhatsApp Inbox</span></a>
+                    <a class="nav-item" href="#/whatsapp" data-view="whatsapp"><i class="fab fa-whatsapp"></i><span>WhatsApp Inbox</span></a>
                     <a class="nav-item" href="#/ai" data-view="ai"><i class="fas fa-robot"></i><span>AI Assistant</span></a>
                 </div>
 
                 <div class="nav-group">
                     <div class="nav-group-title">Purchase &amp; Financing</div>
-                    <a class="nav-item owner-only" href="#/finance" data-view="finance"><i class="fas fa-wallet"></i><span>Finance Desk</span></a>
+                    <a class="nav-item" href="#/finance" data-view="finance"><i class="fas fa-wallet"></i><span>Finance Desk</span></a>
                     <a class="nav-item owner-only" href="#/loans" data-view="loans"><i class="fas fa-building-columns"></i><span>Loan Applications</span></a>
                 </div>
 
@@ -215,8 +215,20 @@
                 <section class="view" id="view-whatsapp" hidden>
                     <div class="view-head"><div><h2>WhatsApp Business Inbox</h2><p class="muted">Conversation history received through the official Meta Cloud API.</p></div><div class="view-actions"><button class="btn-ghost" id="waRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div></div>
                     <div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Connection status</h3><p class="muted small">Webhook signature verification and API configuration</p></div><span id="waConnectionStatus" class="status-pill">Checking...</span></div><div id="waConnectionDetails" class="muted small">Loading integration status...</div></div>
+                    <div class="panel owner-only" style="margin-bottom:16px">
+                        <div class="panel-head"><div><h3>Registered WhatsApp numbers</h3><p class="muted small">Both business numbers can be used by the shared sales/operations inbox. Mark a number connected only after verifying its Meta Phone Number ID and token access.</p></div><button type="button" class="btn-ghost btn-sm" id="waNumbersRefreshBtn">Refresh</button></div>
+                        <form id="waNumberCreateForm" class="disc-inline-form" style="flex-wrap:wrap">
+                            <select id="waNumberEmployeeId" name="employeeId" required aria-label="Number owner" style="min-width:180px"><option value="">Assigned employee</option></select>
+                            <input id="waNumberPhoneId" name="phoneNumberId" required placeholder="Meta Phone Number ID" aria-label="Meta Phone Number ID" style="flex:1;min-width:180px">
+                            <input id="waNumberDisplay" name="displayNumber" required placeholder="Display number e.g. +2507…" aria-label="Display number" style="flex:1;min-width:160px">
+                            <input id="waNumberWabaId" name="wabaId" placeholder="WABA ID" aria-label="WhatsApp Business Account ID" style="width:170px">
+                            <button type="submit" class="btn-primary">Register number</button>
+                        </form>
+                        <div id="waNumberCreateStatus" class="muted small" role="status"></div>
+                        <div id="waNumberList" class="list-stack"></div>
+                    </div>
                     <div class="panel" style="margin-bottom:16px">
-                        <div class="panel-head"><div><h3>Conversations</h3><p class="muted small">Employee-owned conversation history and internal notes.</p></div></div>
+                        <div class="panel-head"><div><h3>Conversations</h3><p class="muted small">Shared team inbox for authorized sales and operations employees.</p></div></div>
                         <div id="waConversationList" class="list-stack"></div>
                     </div>
                     <div class="panel" style="margin-bottom:16px">
@@ -227,6 +239,12 @@
                             <button type="button" class="btn-primary" id="waReplyBtn"><i class="fas fa-paper-plane"></i> Send</button>
                         </div>
                         <div class="disc-inline-form" style="margin-top:8px">
+                            <select id="waReplyTemplate" aria-label="Approved WhatsApp template" style="flex:1"><option value="">Choose approved template</option></select>
+                            <input type="text" id="waReplyTemplateParams" placeholder="Body parameters, separated by |" aria-label="Template body parameters" style="flex:1">
+                            <button type="button" class="btn-ghost" id="waSendTemplateBtn"><i class="fas fa-file-lines"></i> Send template</button>
+                        </div>
+                        <p class="muted small">Free-form replies are available only within 24 hours of the customer's last message. Outside that window, use a Meta-approved template.</p>
+                        <div class="disc-inline-form" style="margin-top:8px">
                             <button type="button" class="btn-ghost" id="waTakeoverBtn"><i class="fas fa-user-check"></i> Take over (human)</button>
                             <button type="button" class="btn-ghost" id="waResumeAiBtn"><i class="fas fa-robot"></i> Resume AI</button>
                         </div>
@@ -235,8 +253,8 @@
                         <div class="panel-head"><div><h3>Transfer history</h3><p class="muted small">Ownership changes for the selected conversation.</p></div></div>
                         <div id="waTransferHistory" class="list-stack"></div>
                     </div>
-                    <div class="panel" style="margin-bottom:16px">
-                        <div class="panel-head"><div><h3>WhatsApp templates</h3><p class="muted small">Locally configured templates. Meta verification status must be confirmed separately.</p></div></div>
+                    <div class="panel owner-only" style="margin-bottom:16px">
+                        <div class="panel-head"><div><h3>WhatsApp templates</h3><p class="muted small">Only templates approved by Meta are sendable. Sync the registered WABA before using templates.</p></div><button type="button" class="btn-ghost btn-sm" id="waTemplateSyncBtn">Sync from Meta</button></div>
                         <div id="waTemplateList" class="list-stack"></div>
                         <div class="disc-inline-form" style="margin-top:10px">
                             <input type="text" id="waTemplateName" placeholder="Template name" aria-label="Template name" style="flex:1">
@@ -252,6 +270,7 @@
                             <button type="button" class="btn-primary" id="waNoteSaveBtn"><i class="fas fa-note-sticky"></i> Add note</button>
                         </div>
                     </div>
+                    <div class="panel owner-only" style="margin-bottom:16px"><div class="panel-head"><div><h3>Webhook events requiring review</h3><p class="muted small">Unknown processing outcomes are never replayed automatically. Review the inbox and Meta delivery status before closing an event.</p></div><button type="button" class="btn-ghost btn-sm" id="waWebhookReviewRefresh">Refresh</button></div><div id="waWebhookReviewEvents" class="list-stack"></div><div class="divider"></div><h4>Manual replies with uncertain delivery</h4><div id="waManualSendReviewEvents" class="list-stack"></div></div>
                     <div class="panel"><div class="panel-head"><div><h3>Recent messages</h3><p class="muted small">Incoming and outgoing messages from the official business number.</p></div><input id="waPhoneFilter" type="search" placeholder="Filter by phone number" aria-label="Filter WhatsApp by phone" style="max-width:240px"></div><div class="table-wrap"><table class="cars-table"><thead><tr><th>Time</th><th>Customer / Phone</th><th>Direction</th><th>Message</th><th>Status</th></tr></thead><tbody id="waMessageRows"><tr><td colspan="5">Loading...</td></tr></tbody></table></div></div>
                 </section>
 
@@ -328,6 +347,14 @@
                                 <button type="button" class="btn-ghost" id="invNext">Next <i class="fas fa-chevron-right"></i></button>
                             </div>
                         </div>
+                    </div>
+                </section>
+
+                <!-- ===== Role access notice ===== -->
+                <section class="view" id="view-access-denied" hidden>
+                    <div class="panel" style="max-width:720px;margin:48px auto;padding:28px">
+                        <div class="panel-head"><h2>Access not assigned</h2></div>
+                        <p class="muted">Your employee account is active, but the owner has not assigned a workspace to your role. Contact the owner if you need access to a Derrick Motors module.</p>
                     </div>
                 </section>
 

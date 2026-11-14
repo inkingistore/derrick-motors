@@ -72,6 +72,44 @@ describe('the CRM view is present in the admin page', () => {
     }
   });
 
+  it('exposes the shared WhatsApp inbox to sales and operations employees', () => {
+    const html = readAdmin('index.html');
+    const js = readAdmin('admin.js');
+    expect(html).toMatch(/<a class="nav-item" href="#\/whatsapp" data-view="whatsapp"/);
+    expect(js).toContain("sales: ['customers', 'tasks', 'leads', 'whatsapp']");
+    expect(js).toContain("operations: ['customers', 'tasks', 'whatsapp']");
+    expect(js).toContain("finance: ['customers', 'tasks', 'finance']");
+  });
+
+  it('shows an owner-only review panel for ambiguous inbound WhatsApp events', () => {
+    const html = readAdmin('index.html');
+    const js = readAdmin('admin.js');
+    expect(html).toContain('id="waWebhookReviewEvents"');
+    expect(html).toContain('id="waManualSendReviewEvents"');
+    expect(html).toContain('id="waNumberCreateForm"');
+    expect(html).toContain('id="waNumberWabaId"');
+    expect(html).toMatch(/class="panel owner-only"[^>]*>[\s\S]*?<h3>WhatsApp templates<\/h3>/);
+    expect(html).toContain('class="panel owner-only"');
+    expect(js).toContain('/api/whatsapp/webhook-events/ambiguous');
+    expect(js).toContain('/api/whatsapp/manual-sends/ambiguous');
+    expect(js).toContain('/api/whatsapp/numbers/${Number(button.dataset.waNumberVerify)}/verify');
+    expect(js).toContain('headers: { ...defaultHeaders, ...(options.headers || {}) }');
+    expect(js).toContain('/review`');
+  });
+
+  it('routes the Tasks & Reminders navigation into the customer workspace where task tools live', () => {
+    const html = readAdmin('index.html');
+    const js = readAdmin('admin.js');
+    expect(html).toMatch(/href="#\/tasks" data-view="tasks"><i class="fas fa-list-check"/);
+    expect(js).toMatch(/tasks:\s*\{[^}]*section:\s*'customers'/);
+  });
+
+  it('routes viewer employees to the aggregate reports workspace', () => {
+    const js = readAdmin('admin.js');
+    expect(js).toContain("viewer: ['reports']");
+    expect(js).toContain("api('/api/reports')");
+  });
+
   it('registers the view in the router so #/crm resolves instead of falling back', () => {
     const js = readAdmin('admin.js');
     expect(js).toMatch(/crm:\s*\{\s*title:\s*'CRM'/);

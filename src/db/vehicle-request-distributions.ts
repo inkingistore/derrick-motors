@@ -79,22 +79,23 @@ export const vehicleRequestDistributions = {
     if (!row) throw new Error('DISTRIBUTION_NOT_CREATED');
     return shape(row);
   },
-  async markSent(id: number, wamid: string | null) {
-    await sql.run(`UPDATE vehicle_request_distributions SET status='SENT', wamid=?, sent_at=${sql.nowExpr}, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=?`, [wamid, id]);
+  async markSent(id: number, wamid: string | null, workerId: string): Promise<number> {
+    const result = await sql.run(`UPDATE vehicle_request_distributions SET status='SENT', wamid=?, sent_at=${sql.nowExpr}, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?`, [wamid, id, workerId]);
+    return result.changes;
   },
   async markFailed(id: number, error: string) {
-    await sql.run(`UPDATE vehicle_request_distributions SET status='FAILED', error_message=?, failed_at=${sql.nowExpr}, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=?`, [error, id]);
+    await sql.run(`UPDATE vehicle_request_distributions SET status='FAILED', error_message=?, failed_at=${sql.nowExpr}, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND status NOT IN ('SENT','DELIVERED','READ')`, [error, id]);
   },
   async claim(id: number, workerId: string, leaseMs: number) {
     const leaseExpires = new Date(Date.now() + leaseMs).toISOString();
-    const r = await sql.run(`UPDATE vehicle_request_distributions SET status='PROCESSING', claimed_by=?, claimed_at=${sql.nowExpr}, lease_expires_at=? WHERE id=? AND status IN ('QUEUED','FAILED') AND (claimed_by IS NULL OR lease_expires_at IS NULL OR lease_expires_at < ?)`, [workerId, leaseExpires, id, new Date().toISOString()]);
+    const r = await sql.run(`UPDATE vehicle_request_distributions SET status='PROCESSING', claimed_by=?, claimed_at=${sql.nowExpr}, lease_expires_at=? WHERE id=? AND status='QUEUED' AND (claimed_by IS NULL OR lease_expires_at IS NULL OR lease_expires_at < ?)`, [workerId, leaseExpires, id, new Date().toISOString()]);
     return r.changes > 0;
   },
   async releaseClaim(id: number, workerId: string) {
     await sql.run(`UPDATE vehicle_request_distributions SET claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND claimed_by=?`, [id, workerId]);
   },
   async markSkipped(id: number, reason: string) {
-    await sql.run(`UPDATE vehicle_request_distributions SET status='SKIPPED', skip_reason=? WHERE id=?`, [reason, id]);
+    await sql.run(`UPDATE vehicle_request_distributions SET status='SKIPPED', skip_reason=? WHERE id=? AND status NOT IN ('SENT','DELIVERED','READ')`, [reason, id]);
   },
   async markDelivered(wamid: string) {
     // A delivery receipt is proof the message went out, so it also settles a
@@ -115,8 +116,8 @@ export const vehicleRequestDistributions = {
    */
   async resolveAmbiguous(id: number, outcome: 'sent' | 'failed', opts: { wamid?: string | null; note?: string | null } = {}) {
     const changed = outcome === 'sent'
-      ? await sql.run(`UPDATE vehicle_request_distributions SET status='SENT', wamid=COALESCE(?, wamid), sent_at=${sql.nowExpr}, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND status='AMBIGUOUS'`, [opts.wamid ?? null, id])
-      : await sql.run(`UPDATE vehicle_request_distributions SET status='FAILED', error_message=?, failed_at=${sql.nowExpr}, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND status='AMBIGUOUS'`, [(opts.note || '').trim() || 'Marked undelivered by admin review', id]);
+      ? await sql.run(`UPDATE vehicle_request_distributions SET status='SENT', wamid=COALESCE(?, wamid), sent_at=${sql.nowExpr}, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND status='AMBIGUOUS' AND (claimed_by IS NULL OR (lease_expires_at IS NOT NULL AND lease_expires_at < ?))`, [opts.wamid ?? null, id, new Date().toISOString()])
+      : await sql.run(`UPDATE vehicle_request_distributions SET status='FAILED', error_message=?, failed_at=${sql.nowExpr}, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND status='AMBIGUOUS' AND (claimed_by IS NULL OR (lease_expires_at IS NOT NULL AND lease_expires_at < ?))`, [(opts.note || '').trim() || 'Marked undelivered by admin review', id, new Date().toISOString()]);
     if (!changed || changed.changes <= 0) return null;
     const row = await sql.get<Row>('SELECT * FROM vehicle_request_distributions WHERE id=?', [id]);
     return row ? shape(row) : null;

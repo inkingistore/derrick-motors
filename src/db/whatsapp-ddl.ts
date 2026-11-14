@@ -62,4 +62,43 @@ export const WHATSAPP_DDL = `
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_employee_whatsapp_numbers_employee ON employee_whatsapp_numbers(employee_id);
+
+
+  -- Durable, idempotent webhook inbox. The raw payload is stored before the
+  -- Meta callback is acknowledged, so a serverless cold stop cannot discard it.
+  CREATE TABLE IF NOT EXISTS whatsapp_webhook_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_key TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'QUEUED',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    claimed_by TEXT,
+    claimed_at TEXT,
+    lease_expires_at TEXT,
+    error_message TEXT,
+    received_at TEXT NOT NULL DEFAULT (datetime('now')),
+    processed_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_whatsapp_webhook_events_status ON whatsapp_webhook_events(status, received_at);
+  CREATE INDEX IF NOT EXISTS idx_whatsapp_webhook_events_lease ON whatsapp_webhook_events(status, lease_expires_at);
+
+
+  CREATE TABLE IF NOT EXISTS whatsapp_manual_sends (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    conversation_id INTEGER NOT NULL,
+    employee_id INTEGER,
+    phone_number_id TEXT NOT NULL,
+    recipient_phone TEXT NOT NULL,
+    message_type TEXT NOT NULL DEFAULT 'text',
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PROCESSING',
+    wamid TEXT,
+    error_message TEXT,
+    reviewed_at TEXT,
+    review_note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_whatsapp_manual_sends_status ON whatsapp_manual_sends(status, created_at);
 `;

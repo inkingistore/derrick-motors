@@ -13,10 +13,11 @@ const NO_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%
 
 /* ===== Helpers ===== */
 async function api(url, options = {}) {
+    const defaultHeaders = options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' };
     const res = await fetch(url, {
         credentials: 'include',
-        headers: options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' },
-        ...options
+        ...options,
+        headers: { ...defaultHeaders, ...(options.headers || {}) }
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -25,7 +26,10 @@ async function api(url, options = {}) {
             $('#dashboard').style.display = 'none';
             throw new Error('Session expired — please sign in again');
         }
-        throw new Error(data.error || 'Request failed');
+        const error = new Error(data.error || 'Request failed');
+        error.status = res.status;
+        error.data = data;
+        throw error;
     }
     return data;
 }
@@ -2994,16 +2998,28 @@ function initDiscovery() {
     window.__loadDiscovery = loadDiscovery;
 }
 
+function employeeAllowedViews() {
+    if (currentSession.isAdmin) return Object.keys(VIEWS);
+    const role = currentSession.employee?.role;
+    const byRole = {
+        sales: ['customers', 'tasks', 'leads', 'whatsapp'],
+        operations: ['customers', 'tasks', 'whatsapp'],
+        finance: ['customers', 'tasks', 'finance'],
+        viewer: ['reports'],
+    };
+    return byRole[role] || [];
+}
+
 function applyRoleNavigation() {
     const owner = !!currentSession.isAdmin;
+    const allowed = new Set(employeeAllowedViews());
     document.querySelectorAll('.owner-only').forEach((el) => { el.hidden = !owner; });
     document.querySelectorAll('.nav-item[data-view]').forEach((el) => {
-        if (owner) { el.hidden = false; return; }
         const view = el.dataset.view;
-        el.hidden = !['customers', 'leads'].includes(view);
+        el.hidden = owner ? false : !allowed.has(view);
     });
-    if (!owner && ['employees', 'crm', 'inventory', 'dashboard', 'reports', 'settings', 'system', 'charging', 'testdrives', 'ai'].includes(viewFromHash())) {
-        window.location.hash = '#/customers';
+    if (!owner && !allowed.has(viewFromHash())) {
+        window.location.hash = allowed.has('customers') ? '#/customers' : allowed.has('reports') ? '#/reports' : '#/access-denied';
     }
 }
 
@@ -3239,10 +3255,50 @@ async function loadWhatsAppInbox() {
         if (status) { status.textContent = ready ? 'Connected & signed' : 'Needs configuration'; status.className = `status-pill ${ready ? 'status-active' : 'status-pending'}`; }
         if (details) details.textContent = connection.missing?.length ? `Missing server settings: ${connection.missing.join(', ')}` : 'Meta Cloud API credentials are present. Webhook signature verification is enabled.';
         const messages = history.messages || [];
+        await loadAmbiguousWebhookEvents();
         rows.innerHTML = messages.length ? messages.map(m => `<tr><td>${escapeHtml(new Date(m.createdAt).toLocaleString())}</td><td>${escapeHtml(m.phone)}</td><td>${m.direction === 'inbound' ? 'Incoming' : 'Outgoing'}</td><td class="wa-message-cell">${escapeHtml(m.body)}</td><td>${escapeHtml(m.deliveryStatus)}</td></tr>`).join('') : '<tr><td colspan="5">No WhatsApp messages recorded yet.</td></tr>';
     } catch (err) {
         rows.innerHTML = `<tr><td colspan="5">${escapeHtml(err.message || 'Could not load WhatsApp inbox')}</td></tr>`;
         if (status) status.textContent = 'Unavailable';
+    }
+}
+
+async function loadAmbiguousWebhookEvents() {
+    const box = $('#waWebhookReviewEvents');
+    if (!box || !currentSession.isAdmin) return;
+    try {
+        const data = await api('/api/whatsapp/webhook-events/ambiguous');
+        const events = data.events || [];
+        box.innerHTML = events.length ? events.map((event) => `<div class="list-row"><div class="row-main"><div class="row-title">Webhook event #${Number(event.id)} · ${escapeHtml(event.status)}</div><div class="row-meta">Received ${escapeHtml(event.receivedAt || '')} · Attempts ${Number(event.attempts || 0)}</div><div class="muted small">${escapeHtml(event.errorMessage || 'Processing outcome unknown')}</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-event-review="${Number(event.id)}">Mark reviewed</button></div></div>`).join('') : '<span class="settings-status">No webhook events require review.</span>';
+        box.querySelectorAll('[data-wa-event-review]').forEach((button) => button.addEventListener('click', async () => {
+            const note = prompt('Record how you reviewed this event. Do not choose resend unless you have independently confirmed the previous reply was not sent.', 'Checked WhatsApp inbox and Meta delivery status; handled manually');
+            if (!note?.trim()) return;
+            try {
+                await api(`/api/whatsapp/webhook-events/${Number(button.dataset.waEventReview)}/review`, { method: 'POST', body: JSON.stringify({ note }) });
+                showToast('Webhook event marked reviewed. No message was resent.');
+                await loadAmbiguousWebhookEvents();
+            } catch (err) { showToast(err.message || 'Could not review webhook event', 'error'); }
+        }));
+    } catch (err) {
+        box.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load webhook review events')}</span>`;
+    }
+    const manualBox = $('#waManualSendReviewEvents');
+    if (!manualBox || !currentSession.isAdmin) return;
+    try {
+        const data = await api('/api/whatsapp/manual-sends/ambiguous');
+        const events = data.events || [];
+        manualBox.innerHTML = events.length ? events.map((event) => `<div class="list-row"><div class="row-main"><div class="row-title">Manual ${escapeHtml(event.messageType)} send #${Number(event.id)} · ${escapeHtml(event.status)}</div><div class="row-meta">Conversation #${Number(event.conversationId)} · ${escapeHtml(event.recipientPhone)} · ${escapeHtml(event.createdAt || '')}</div><div class="muted small">${escapeHtml(event.errorMessage || 'Delivery outcome unknown')}${event.wamid ? ` · Meta ID ${escapeHtml(event.wamid)}` : ''}</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-manual-review="${Number(event.id)}">Mark reviewed</button></div></div>`).join('') : '<span class="settings-status">No manual sends require review.</span>';
+        manualBox.querySelectorAll('[data-wa-manual-review]').forEach((button) => button.addEventListener('click', async () => {
+            const note = prompt('Record how you verified this manual send. Marking reviewed does not resend it.', 'Checked WhatsApp conversation and Meta delivery status');
+            if (!note?.trim()) return;
+            try {
+                await api(`/api/whatsapp/manual-sends/${Number(button.dataset.waManualReview)}/review`, { method: 'POST', body: JSON.stringify({ note }) });
+                showToast('Manual send marked reviewed. No message was resent.');
+                await loadAmbiguousWebhookEvents();
+            } catch (err) { showToast(err.message || 'Could not review manual send', 'error'); }
+        }));
+    } catch (err) {
+        manualBox.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load manual send review events')}</span>`;
     }
 }
 
@@ -3303,14 +3359,60 @@ async function loadWhatsAppConversation(id) {
     }
 }
 
+async function loadWhatsAppApprovedReplyTemplates() {
+    const select = $('#waReplyTemplate');
+    if (!select) return;
+    try {
+        const data = await api('/api/whatsapp/templates/approved');
+        const templates = data.templates || [];
+        select.innerHTML = '<option value="">Choose approved template</option>' + templates.map((t) => {
+            const value = `${t.name}::${t.language}`;
+            return `<option value="${escapeHtml(value)}" data-count="${Number(t.parameter_count || 0)}">${escapeHtml(t.name)} (${escapeHtml(t.language)}) — ${Number(t.parameter_count || 0)} parameter(s)</option>`;
+        }).join('');
+    } catch (err) {
+        select.innerHTML = '<option value="">Could not load approved templates</option>';
+    }
+}
+
+async function loadWhatsAppNumbers() {
+    if (!currentSession.isAdmin) return;
+    const list = $('#waNumberList');
+    if (!list) return;
+    try {
+        const [numberData, employeeData] = await Promise.all([api('/api/whatsapp/numbers'), api('/api/admin/employees')]);
+        const employees = employeeData.employees || [];
+        const employeeSelect = $('#waNumberEmployeeId');
+        if (employeeSelect) employeeSelect.innerHTML = '<option value="">Assigned employee</option>' + employees.filter((e) => e.status === 'active').map((e) => `<option value="${Number(e.id)}">${escapeHtml(e.fullName)} · ${escapeHtml(e.role)}</option>`).join('');
+        const numbers = numberData.numbers || [];
+        const employeeNames = new Map(employees.map((employee) => [Number(employee.id), employee.fullName]));
+        list.innerHTML = numbers.length ? numbers.map((number) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(number.displayNumber || number.phoneNumberId)} <span class="status-pill">${escapeHtml(number.connectionStatus)}</span> <span class="muted small">Meta: ${escapeHtml(number.verificationStatus || 'unverified')}</span></div><div class="row-meta">Phone Number ID: ${escapeHtml(number.phoneNumberId)} · WABA: ${escapeHtml(number.wabaId || 'not set')} · Assigned: ${escapeHtml(employeeNames.get(Number(number.employeeId)) || `Employee #${Number(number.employeeId)}`)}</div></div><div class="row-actions">${number.connectionStatus === 'connected' && number.verificationStatus === 'verified' ? `<button type="button" class="btn-ghost btn-sm" data-wa-number-status="${Number(number.id)}" data-status="disconnected">Disconnect</button>` : `<button type="button" class="btn-primary btn-sm" data-wa-number-verify="${Number(number.id)}">Verify with Meta</button>`}</div></div>`).join('') : '<span class="settings-status">No WhatsApp numbers registered.</span>';
+        list.querySelectorAll('[data-wa-number-verify]').forEach((button) => button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                const result = await api(`/api/whatsapp/numbers/${Number(button.dataset.waNumberVerify)}/verify`, { method: 'POST', body: JSON.stringify({}) });
+                showToast(`Meta verified ${result.meta?.display_phone_number || result.number?.displayNumber || 'WhatsApp number'}.`);
+                await loadWhatsAppNumbers();
+                await loadWhatsAppInbox();
+            } catch (err) { showToast(err.message || 'Meta phone verification failed', 'error'); button.disabled = false; }
+        }));
+        list.querySelectorAll('[data-wa-number-status]').forEach((button) => button.addEventListener('click', async () => {
+            const nextStatus = button.dataset.status;
+            try { await api(`/api/whatsapp/numbers/${Number(button.dataset.waNumberStatus)}`, { method: 'PATCH', body: JSON.stringify({ connectionStatus: nextStatus }) }); await loadWhatsAppNumbers(); await loadWhatsAppInbox(); }
+            catch (err) { showToast(err.message || 'Could not update WhatsApp number', 'error'); }
+        }));
+    } catch (err) { list.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load WhatsApp numbers')}</span>`; }
+}
+
 async function loadWhatsAppTemplates() {
+    if (!currentSession.isAdmin) return;
     const box = $('#waTemplateList');
     if (!box) return;
     try {
         const data = await api('/api/whatsapp/templates');
         const templates = data.templates || [];
+        await loadWhatsAppApprovedReplyTemplates();
         box.innerHTML = templates.length
-            ? templates.map((t) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(t.name)} (${escapeHtml(t.language)})</div><div class="row-meta">Local status: ${escapeHtml(t.status)} — NOT VERIFIED BY META</div></div></div>`).join('')
+            ? templates.map((t) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(t.name)} (${escapeHtml(t.language)})</div><div class="row-meta">Meta sync status: ${escapeHtml(t.status)} · Updated ${escapeHtml(t.updated_at || 'not synced')}</div></div></div>`).join('')
             : '<span class="settings-status">No templates configured.</span>';
     } catch (err) {
         box.innerHTML = `<span class="settings-status error">${escapeHtml(err.message)}</span>`;
@@ -3371,6 +3473,69 @@ loadWhatsAppInbox = async function () {
 
 $('#vrAmbiguousRefreshBtn')?.addEventListener('click', loadAmbiguousDeliveries);
 
+const waPendingIdempotency = new Map();
+function getWhatsAppIdempotencyKey(conversationId, kind) {
+    const storageKey = `derrick:wa-send:${conversationId}:${kind}`;
+    let key = waPendingIdempotency.get(storageKey) || null;
+    try { key = sessionStorage.getItem(storageKey) || key; } catch (_) {}
+    if (!key) {
+        key = globalThis.crypto?.randomUUID?.() || `wa-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+        waPendingIdempotency.set(storageKey, key);
+        try { sessionStorage.setItem(storageKey, key); } catch (_) {}
+    }
+    return { key, storageKey };
+}
+function clearWhatsAppIdempotencyKey(storageKey) {
+    waPendingIdempotency.delete(storageKey);
+    try { sessionStorage.removeItem(storageKey); } catch (_) {}
+}
+function shouldKeepWhatsAppIdempotencyKey(error) {
+    return !error?.status || error.status === 409 && ['send_outcome_unknown', 'send_in_progress'].includes(error.data?.code);
+}
+
+async function sendWhatsAppTemplateReply() {
+    if (!selectedWhatsAppConversation) {
+        showToast('Select a conversation first', 'error');
+        return;
+    }
+    const select = $('#waReplyTemplate');
+    const selected = select?.value || '';
+    if (!selected) {
+        showToast('Choose an approved template', 'error');
+        return;
+    }
+    const [name, language] = selected.split('::');
+    const raw = $('#waReplyTemplateParams')?.value?.trim() || '';
+    const parameters = raw ? raw.split('|').map((value) => value.trim()) : [];
+    const button = $('#waSendTemplateBtn');
+    if (button) button.disabled = true;
+    const pending = getWhatsAppIdempotencyKey(selectedWhatsAppConversation, 'template');
+    try {
+        const result = await api(`/api/whatsapp/conversations/${selectedWhatsAppConversation}/template`, {
+            method: 'POST',
+            headers: { 'Idempotency-Key': pending.key },
+            body: JSON.stringify({ name, language, parameters }),
+        });
+        if (result.ambiguous) {
+            showToast('WhatsApp delivery outcome is uncertain. Do not resend; review the conversation and Meta status.', 'error');
+            await loadAmbiguousWebhookEvents();
+            return;
+        }
+        clearWhatsAppIdempotencyKey(pending.storageKey);
+        if ($('#waReplyTemplateParams')) $('#waReplyTemplateParams').value = '';
+        showToast(result.historySaved === false ? 'Meta accepted the template, but CRM history could not be saved.' : 'WhatsApp template sent');
+        await loadWhatsAppConversation(selectedWhatsAppConversation);
+    } catch (err) {
+        if (!shouldKeepWhatsAppIdempotencyKey(err)) clearWhatsAppIdempotencyKey(pending.storageKey);
+        if (err.data?.code === 'send_outcome_unknown') await loadAmbiguousWebhookEvents();
+        showToast(err.message || 'Could not send template', 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+$('#waSendTemplateBtn')?.addEventListener('click', sendWhatsAppTemplateReply);
+
 async function saveWhatsAppNote() {
     if (!selectedWhatsAppConversation) {
         showToast('Select a conversation first', 'error');
@@ -3398,12 +3563,22 @@ async function sendWhatsAppReply() {
     if (!body) return;
     const btn = $('#waReplyBtn');
     if (btn) btn.disabled = true;
+    const pending = getWhatsAppIdempotencyKey(selectedWhatsAppConversation, 'text');
     try {
-        await api(`/api/whatsapp/conversations/${selectedWhatsAppConversation}/reply`, { method: 'POST', body: JSON.stringify({ body }) });
+        const result = await api(`/api/whatsapp/conversations/${selectedWhatsAppConversation}/reply`, { method: 'POST', headers: { 'Idempotency-Key': pending.key }, body: JSON.stringify({ body }) });
+        if (result.ambiguous) {
+            showToast('WhatsApp delivery outcome is uncertain. Do not resend; review the conversation and Meta status.', 'error');
+            await loadAmbiguousWebhookEvents();
+            return;
+        }
+        clearWhatsAppIdempotencyKey(pending.storageKey);
         if (input) input.value = '';
+        if (result.historySaved === false) showToast('Meta accepted the message, but CRM history could not be saved.', 'error');
         await loadWhatsAppConversation(selectedWhatsAppConversation);
         await loadWhatsAppInbox();
     } catch (err) {
+        if (!shouldKeepWhatsAppIdempotencyKey(err)) clearWhatsAppIdempotencyKey(pending.storageKey);
+        if (err.data?.code === 'send_outcome_unknown') await loadAmbiguousWebhookEvents();
         showToast(err.message, 'error');
     } finally {
         if (btn) btn.disabled = false;
@@ -3437,9 +3612,37 @@ const originalLoadWhatsAppInbox = loadWhatsAppInbox;
 loadWhatsAppInbox = async function () {
     await originalLoadWhatsAppInbox();
     await loadWhatsAppConversations();
+    await loadWhatsAppNumbers();
 };
 
 $('#waRefreshBtn')?.addEventListener('click', loadWhatsAppInbox);
+$('#waNumbersRefreshBtn')?.addEventListener('click', loadWhatsAppNumbers);
+$('#waNumberCreateForm')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const payload = Object.fromEntries(new FormData(form).entries());
+    payload.employeeId = Number(payload.employeeId);
+    const status = $('#waNumberCreateStatus');
+    status.textContent = 'Registering…';
+    try {
+        await api('/api/whatsapp/numbers', { method: 'POST', body: JSON.stringify(payload) });
+        form.reset();
+        status.textContent = 'WhatsApp number registered. Verify it in Meta, then mark it connected.';
+        await loadWhatsAppNumbers();
+        await loadWhatsAppInbox();
+    } catch (err) { status.textContent = err.message || 'Could not register WhatsApp number.'; }
+});
+$('#waWebhookReviewRefresh')?.addEventListener('click', loadAmbiguousWebhookEvents);
+$('#waTemplateSyncBtn')?.addEventListener('click', async () => {
+    const entered = prompt('WABA ID (leave blank to use the registered WhatsApp number)');
+    if (entered === null) return;
+    const wabaId = entered.trim();
+    try {
+        const result = await api('/api/whatsapp/templates/sync', { method: 'POST', body: JSON.stringify(wabaId ? { wabaId } : {}) });
+        showToast(`Synced ${Number(result.synced || 0)} templates from Meta.`);
+        await loadWhatsAppTemplates();
+    } catch (err) { showToast(err.message || 'Meta template sync failed', 'error'); }
+});
 $('#waPhoneFilter')?.addEventListener('change', loadWhatsAppInbox);
 $('#waNoteSaveBtn')?.addEventListener('click', saveWhatsAppNote);
 
@@ -3450,9 +3653,11 @@ $('#waNoteSaveBtn')?.addEventListener('click', saveWhatsAppNote);
  * ==================================================================== */
 const VIEWS = {
     dashboard: { title: 'Dashboard', subtitle: 'Business overview', load: () => loadDashboard() },
+    'access-denied': { title: 'Access not assigned', subtitle: 'Contact the owner to request access', load: () => {} },
     inventory: { title: 'Vehicle Inventory', subtitle: 'Every vehicle in stock', load: () => loadCars() },
     'vehicle-requests': { title: 'Vehicle Requests', subtitle: 'Broker vehicle requests and selected channels', load: () => loadVehicleRequests() },
     customers: { title: 'Customer Office', subtitle: 'Customer 360 profiles', load: () => loadCustomers() },
+    tasks: { title: 'Tasks & Reminders', subtitle: 'Follow-ups inside the customer workspace', section: 'customers', load: () => loadCustomers() },
     leads: { title: 'Customer Inquiries', subtitle: 'Original inquiries saved by the AI assistant', load: () => { if (window.__loadLeads) window.__loadLeads(); } },
     whatsapp: { title: 'WhatsApp Inbox', subtitle: 'Official WhatsApp Business conversations', load: () => loadWhatsAppInbox() },
     testdrives: { title: 'Test Drives', subtitle: 'Filtered view of customer leads', load: () => loadTestDrives() },
@@ -3480,11 +3685,12 @@ function viewFromHash() {
 
 function switchView(name, options = {}) {
     if (!VIEWS[name]) name = 'dashboard';
-    if (!currentSession.isAdmin && currentSession.employee && !['customers', 'leads'].includes(name)) name = 'customers';
+    if (!currentSession.isAdmin && currentSession.employee && !employeeAllowedViews().includes(name)) name = employeeAllowedViews()[0] || 'access-denied';
     if (currentView === name && !options.force) return;
     currentView = name;
 
-    document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${name}`; });
+    const sectionName = VIEWS[name].section || name;
+    document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${sectionName}`; });
     document.querySelectorAll('.nav-item[data-view]').forEach((a) => {
         a.classList.toggle('active', a.dataset.view === name);
     });
@@ -3752,11 +3958,20 @@ async function loadReports() {
     const grid = $('#reportMetrics');
     if (grid) grid.innerHTML = metricSkeleton().repeat(4);
 
-    const results = await Promise.allSettled([
-        api('/api/cars'), api('/api/leads'), api('/api/customers'),
-        api('/api/loans'), api('/api/showroom-partnerships/referrals'),
-        api('/api/finance/summary'), api('/api/finance/cases'), api('/api/finance/payouts')
-    ]);
+    let reportData = null;
+    let reportError = null;
+    try { reportData = await api('/api/reports'); }
+    catch (err) { reportError = err; }
+    const results = reportData ? [
+        { status: 'fulfilled', value: { cars: reportData.cars || [] } },
+        { status: 'fulfilled', value: { leads: reportData.leads || [] } },
+        { status: 'fulfilled', value: { customers: reportData.customers || [] } },
+        { status: 'fulfilled', value: { loans: reportData.loans || [] } },
+        { status: 'fulfilled', value: { referrals: reportData.referrals || [] } },
+        { status: 'fulfilled', value: reportData.financeSummary || { summary: {} } },
+        { status: 'fulfilled', value: reportData.financeCases || { cases: [] } },
+        { status: 'fulfilled', value: reportData.payouts || { payouts: [] } },
+    ] : Array.from({ length: 8 }, () => ({ status: 'rejected', reason: reportError }));
     const [carsR, leadsR, customersR, loansR, referralsR, financeSummaryR, financeCasesR, payoutsR] = results;
     const carList = carsR.status === 'fulfilled' ? (carsR.value.cars || []) : null;
     const leadList = leadsR.status === 'fulfilled' ? (leadsR.value.leads || []) : null;
@@ -4081,6 +4296,9 @@ async function loadCustomerTasks() {
 }
 
 async function loadCustomers() {
+    const canWriteCustomers = currentSession.isAdmin || currentSession.employee?.role === 'sales';
+    const createPanel = document.querySelector('.customer-create-panel');
+    if (createPanel) createPanel.hidden = !canWriteCustomers;
     const body = $('#customerTableBody');
     if (!body) return;
     body.innerHTML = '<tr><td colspan="7">Loading customers…</td></tr>';
@@ -4104,7 +4322,7 @@ async function loadCustomers() {
             <td><span class="status-pill">${escapeHtml(c.status)}</span><div class="muted small">Source: ${escapeHtml(c.sourceType || 'unknown')} · Review: ${escapeHtml(c.sourceReviewStatus || 'pending')}</div><div class="muted small">Showroom help: ${c.showroomHelpApprovedAt ? (c.showroomHelpRequired ? 'Approved' : 'Not required') : 'Not reviewed'}</div></td>
             <td>${escapeHtml((c.createdAt || '').slice(0, 10) || '—')}</td>
             <td>${currentSession.isAdmin ? `<div class="customer-assignment-control"><span class="muted small">${escapeHtml(assignment?.employeeName || 'Unassigned')}</span><select aria-label="Assign employee" data-assignee-select="${Number(c.id)}">${employeeOptions}</select><button type="button" class="btn-ghost btn-sm" data-assign-customer="${Number(c.id)}">Assign</button></div>` : escapeHtml('Your assignment')}</td>
-            <td>${currentSession.isAdmin ? `<button type="button" class="btn-ghost btn-sm" data-customer-owner-review="${Number(c.id)}">Owner review</button>` : ''} <button type="button" class="btn-ghost btn-sm" data-customer-archive="${Number(c.id)}">Archive</button></td>
+            <td>${currentSession.isAdmin ? `<button type="button" class="btn-ghost btn-sm" data-customer-owner-review="${Number(c.id)}">Owner review</button>` : ''} ${canWriteCustomers ? `<button type="button" class="btn-ghost btn-sm" data-customer-archive="${Number(c.id)}">Archive</button>` : ''}</td>
         </tr>`; }).join('') : '<tr><td colspan="7">No customer profiles found. Add a customer above or link an existing inquiry.</td></tr>';
     } catch (err) {
         body.innerHTML = `<tr><td colspan="7" class="error-text">${escapeHtml(err.message || 'Could not load customers')}</td></tr>`;

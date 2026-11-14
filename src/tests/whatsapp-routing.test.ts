@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+vi.mock('../services/whatsapp', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/whatsapp')>();
+  return { ...actual, sendText: vi.fn(), sendTemplate: vi.fn() };
+});
 import request from 'supertest';
 import { createApp } from '../app';
 import { sql } from '../db/connection';
@@ -15,6 +20,7 @@ async function ownerAgent() {
 
 async function reset() {
   for (const t of [
+    'whatsapp_webhook_events',
     'whatsapp_conversation_notes',
     'whatsapp_conversations',
     'whatsapp_messages',
@@ -57,7 +63,7 @@ describe('WhatsApp multi-number routing and security', () => {
     }).expect(403);
   });
 
-  it('isolates conversations by employee', async () => {
+  it('shares the team inbox while keeping conversations separated by WhatsApp number', async () => {
     const employeeA = await employees.create({ fullName: 'Agent A', email: 'a@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const employeeB = await employees.create({ fullName: 'Agent B', email: 'b@example.com', role: 'sales', password: 'a-long-test-password-123' });
     await employeeWhatsAppNumbers.create({ employeeId: employeeA.id, phoneNumberId: 'num-a', displayNumber: '+250700000001' });
@@ -81,7 +87,7 @@ describe('WhatsApp multi-number routing and security', () => {
     expect(allConversations.body.conversations.length).toBeGreaterThan(0);
 
     const conversationId = allConversations.body.conversations[0].id;
-    await agentB.get(`/api/whatsapp/conversations/${conversationId}`).expect(403);
+    await agentB.get(`/api/whatsapp/conversations/${conversationId}`).expect(200);
   });
 
   it('rejects an invalid webhook signature when configured', async () => {

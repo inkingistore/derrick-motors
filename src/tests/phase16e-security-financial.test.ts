@@ -4,6 +4,7 @@ import { createApp } from '../app';
 import { sql } from '../db/connection';
 import { customers } from '../db/customers';
 import { employees } from '../db/employees';
+import { dealers } from '../db/dealers';
 
 let app: ReturnType<typeof createApp>;
 
@@ -14,7 +15,7 @@ async function ownerAgent() {
 }
 
 async function reset() {
-  for (const t of ['commission_payouts', 'commission_receipts', 'commission_cases', 'activity_events', 'customers', 'employees', 'rate_limits']) {
+  for (const t of ['commission_payouts', 'commission_receipts', 'commission_cases', 'customer_referrals', 'showroom_partnerships', 'customer_consent_events', 'customer_roles', 'customer_leads', 'dealers', 'activity_events', 'customers', 'employees', 'rate_limits']) {
     await sql.run(`DELETE FROM ${t}`).catch(() => {});
   }
 }
@@ -82,5 +83,61 @@ describe('security and financial integrity', () => {
       receivedAt: new Date().toISOString(),
       paymentReference: 'REF-2',
     }).expect(400);
+  });
+
+  it('calculates the standard 20% showroom share before the 10% referrer reward', async () => {
+    const owner = await ownerAgent();
+    const customer = await customers.create({ name: 'Referred Customer', phone: '+250700000003', sourceType: 'personal_referral', sourceName: 'Referral', referrerName: 'External Referrer', referrerPhone: '+250700000004' });
+    const dealer = await dealers.create({ name: 'Partner Showroom', status: 'active' });
+    await owner.patch(`/api/customers/${customer.id}/owner-approval`).send({ sourceDecision: 'approved' }).expect(200);
+    const created = await owner.post('/api/finance/cases').send({
+      customerId: customer.id,
+      dealerId: dealer.id,
+      vehicleDescription: 'BYD Atto 3',
+      expectedCommissionRwf: 1000000,
+    }).expect(201);
+    const caseId = created.body.commissionCase.id;
+    expect(created.body.commissionCase.partner_share_pct).toBe(20);
+    await owner.patch(`/api/finance/cases/${caseId}/owner-approval`).send({
+      compensationType: 'percentage_of_net',
+      sharePct: 10,
+      partnerSharePct: 20,
+      agreementNote: 'Standard 10% of Derrick Motors net commission after showroom share',
+    }).expect(200);
+    await owner.post(`/api/finance/cases/${caseId}/receipts`).send({
+      amountRwf: 1000000,
+      receivedAt: new Date().toISOString(),
+      paymentReference: 'POLICY-20-10',
+    }).expect(201);
+    const payouts = await sql.all<{ payout_type: string; amount_rwf: number }>('SELECT payout_type, amount_rwf FROM commission_payouts WHERE case_id=? ORDER BY payout_type', [caseId]);
+    expect(payouts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ payout_type: 'showroom_partner', amount_rwf: 200000 }),
+      expect.objectContaining({ payout_type: 'referrer_reward', amount_rwf: 80000 }),
+    ]));
+  });
+
+  it('serializes concurrent receipts so they cannot exceed the expected commission', async () => {
+    const owner = await ownerAgent();
+    const customer = await customers.create({ name: 'Concurrent Customer', phone: '+250700000002', sourceType: 'personal_referral', sourceName: 'Test source' });
+    await owner.patch(`/api/customers/${customer.id}/owner-approval`).send({ sourceDecision: 'approved' }).expect(200);
+    const created = await owner.post('/api/finance/cases').send({
+      customerId: customer.id,
+      vehicleDescription: 'BYD Dolphin',
+      expectedCommissionRwf: 1000000,
+    }).expect(201);
+    const caseId = created.body.commissionCase.id;
+    await owner.patch(`/api/finance/cases/${caseId}/owner-approval`).send({
+      compensationType: 'none', partnerSharePct: 20,
+    }).expect(200);
+
+    const postReceipt = (paymentReference: string) => owner.post(`/api/finance/cases/${caseId}/receipts`).send({
+      amountRwf: 600000,
+      receivedAt: new Date().toISOString(),
+      paymentReference,
+    });
+    const responses = await Promise.all([postReceipt('CONCURRENT-1'), postReceipt('CONCURRENT-2')]);
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 400]);
+    const total = await sql.get<{ total: number }>('SELECT COALESCE(SUM(amount_rwf),0) AS total FROM commission_receipts WHERE case_id=?', [caseId]);
+    expect(Number(total?.total || 0)).toBeLessThanOrEqual(1000000);
   });
 });

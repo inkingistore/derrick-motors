@@ -17,6 +17,19 @@ function handle(fn: (req: Request, res: Response) => Promise<void>) {
   };
 }
 
+/**
+ * A request may only reference a sending number that Meta has verified and that
+ * is connected. Checked on create and update so an unverified number cannot be
+ * stored and later picked up by a distribution path.
+ */
+async function sendingNumberIsVerified(value: unknown): Promise<boolean> {
+  if (value === undefined || value === null || value === '') return true;
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id <= 0) return false;
+  const number = await employeeWhatsAppNumbers.get(id);
+  return Boolean(number && number.connectionStatus === 'connected' && number.verificationStatus === 'verified');
+}
+
 vehicleRequestsRouter.get('/brokers', requireAdmin, handle(async (_req, res) => {
   const rows = await sql.all<any>(`SELECT ba.id, ba.customer_id, ba.full_name, ba.phone, ba.location, ba.vehicle_categories, ba.vehicle_brands, ba.alternative_phone, ba.status
     FROM broker_applications ba WHERE ba.status='APPROVED' ORDER BY ba.full_name`);
@@ -60,6 +73,9 @@ vehicleRequestsRouter.get('/', requireAdmin, handle(async (req, res) => {
 vehicleRequestsRouter.post('/', requireAdmin, handle(async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   if (!body.make || !body.model) return void res.status(400).json({ error: 'make and model are required' });
+  if (!(await sendingNumberIsVerified(body.whatsappNumberId))) {
+    return void res.status(400).json({ error: 'The selected WhatsApp number must be verified with Meta and connected' });
+  }
   const session = (req as any).session || {};
   const created = await vehicleRequests.create(body, session.isAdmin ? 'admin' : `employee:${session.employeeId}`);
   if (Array.isArray(body.brokerIds)) {
@@ -91,6 +107,9 @@ vehicleRequestsRouter.put('/:id', requireAdmin, handle(async (req, res) => {
   const existing = await vehicleRequests.get(id);
   if (!existing) return void res.status(404).json({ error: 'Vehicle request not found' });
   const body = (req.body ?? {}) as Record<string, unknown>;
+  if (!(await sendingNumberIsVerified(body.whatsappNumberId))) {
+    return void res.status(400).json({ error: 'The selected WhatsApp number must be verified with Meta and connected' });
+  }
   const updated = await vehicleRequests.update(id, body);
   res.json({ request: updated });
 }));
@@ -127,7 +146,7 @@ vehicleRequestsRouter.post('/:id/send', requireAdmin, handle(async (req, res) =>
   if (!existing.brokers.length) return void res.status(400).json({ error: 'Select at least one approved broker' });
 
   const number = await employeeWhatsAppNumbers.get(existing.whatsappNumberId);
-  if (!number || number.connectionStatus !== 'connected') return void res.status(400).json({ error: 'The selected WhatsApp number is not connected' });
+  if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') return void res.status(400).json({ error: 'The selected WhatsApp number must be verified with Meta and connected' });
 
   const body = (req.body ?? {}) as Record<string, unknown>;
   if (body.confirm !== true) return void res.status(400).json({ error: 'confirm=true is required before sending' });
@@ -156,8 +175,11 @@ vehicleRequestsRouter.post('/:id/send', requireAdmin, handle(async (req, res) =>
       results.push({ brokerCustomerId: brokerId, status: 'SKIPPED', error: check.label });
       continue;
     }
-    await sql.run('UPDATE vehicle_request_distributions SET status=? WHERE id=?', ['QUEUED', dist.id]);
-    results.push({ brokerCustomerId: brokerId, status: 'QUEUED' });
+    const queued = await sql.run(
+      "UPDATE vehicle_request_distributions SET status='QUEUED', phone_number_id=?, error_message=NULL, skip_reason=NULL WHERE id=? AND status IN ('PENDING','FAILED','SKIPPED')",
+      [number.phoneNumberId, dist.id],
+    );
+    results.push({ brokerCustomerId: brokerId, status: queued.changes > 0 ? 'QUEUED' : dist.status });
   }
 
   // Durable in-request processing: completes before the response returns, so no
@@ -183,7 +205,7 @@ vehicleRequestsRouter.post('/:id/retry-failed', requireAdmin, handle(async (req,
   if (existing.status !== 'OPEN') return void res.status(409).json({ error: 'Only OPEN requests can be retried' });
   if (!existing.whatsappNumberId) return void res.status(400).json({ error: 'No WhatsApp sending number' });
   const number = await employeeWhatsAppNumbers.get(existing.whatsappNumberId);
-  if (!number || number.connectionStatus !== 'connected') return void res.status(400).json({ error: 'Selected WhatsApp number is not connected' });
+  if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') return void res.status(400).json({ error: 'Selected WhatsApp number must be verified with Meta and connected' });
 
   const failed = (await vehicleRequestDistributions.forRequest(id)).filter((d) => d.status === 'FAILED');
   const results: Array<{ brokerCustomerId: number; status: string; error?: string }> = [];
@@ -199,8 +221,9 @@ vehicleRequestsRouter.post('/:id/retry-failed', requireAdmin, handle(async (req,
       results.push({ brokerCustomerId: dist.brokerCustomerId, status: 'SKIPPED', error: check.label });
       continue;
     }
-    await sql.run('UPDATE vehicle_request_distributions SET status=? WHERE id=?', ['QUEUED', dist.id]);
-    results.push({ brokerCustomerId: dist.brokerCustomerId, status: 'QUEUED' });
+    const queued = await sql.run("UPDATE vehicle_request_distributions SET status='QUEUED', error_message=NULL, skip_reason=NULL WHERE id=? AND status='FAILED'", [dist.id]);
+    if (queued.changes > 0) results.push({ brokerCustomerId: dist.brokerCustomerId, status: 'QUEUED' });
+    else results.push({ brokerCustomerId: dist.brokerCustomerId, status: dist.status });
   }
 
   await processVehicleRequestDistributions(id);

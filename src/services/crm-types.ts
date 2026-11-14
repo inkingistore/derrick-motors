@@ -189,6 +189,10 @@ export const ACTIVITY_SUBJECTS = [
   'commission_case',
   'commission_payout',
   'whatsapp_conversation',
+  'whatsapp_webhook_event',
+  'whatsapp_template',
+  'whatsapp_manual_send',
+  'whatsapp_number',
 ] as const;
 export type ActivitySubject = (typeof ACTIVITY_SUBJECTS)[number];
 
@@ -252,6 +256,12 @@ export const ACTIVITY_ACTIONS = [
   'human_takeover',
   'ai_resumed',
   'broker_application_submitted',
+  'whatsapp_webhook_event_reviewed',
+  'manual_whatsapp_reply_sent',
+  'manual_whatsapp_template_sent',
+  'whatsapp_templates_synced',
+  'manual_whatsapp_send_reviewed',
+  'whatsapp_number_verified',
 ] as const;
 export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
 

@@ -6,6 +6,7 @@ import morgan from 'morgan';
 import path from 'path';
 import { config } from './config';
 import { createStatelessSession } from './middleware/stateless-session';
+import { assertProductionEnv } from './lib/production-env';
 import { ensureDirs, PUBLIC_DIR, DATA_DIR, UPLOAD_DIR, HERO_UPLOAD_DIR } from './lib/paths';
 import { adminAuthRouter } from './routes/admin-auth';
 import { carsRouter } from './routes/cars';
@@ -33,6 +34,7 @@ import { ensureWorkSchema } from './db/work-schema';
 import { tasksRouter } from './routes/tasks';
 import { financeRouter } from './routes/finance';
 import { loansRouter } from './routes/loans';
+import { reportsRouter } from './routes/reports';
 import { ensureWhatsAppSchema } from './db/whatsapp-schema';
 import { ensureBrokerApplicationSchema } from './db/broker-application-schema';
 import { ensureVehicleRequestSchema } from './db/vehicle-request-schema';
@@ -119,12 +121,9 @@ export function createApp(): Express {
 
   // Admin sessions (stateless signed cookies — no server-side store).
   // Works on Vercel serverless without external DB/KV.
-  if (config.nodeEnv === 'production' && !process.env.SESSION_SECRET) {
-    throw new Error('SESSION_SECRET must be set in production');
-  }
-  if (config.nodeEnv === 'production' && !process.env.ADMIN_PASSWORD) {
-    throw new Error('ADMIN_PASSWORD must be set in production');
-  }
+  // Fail fast, with a list of names (never values), when a production deploy is
+  // missing a required variable.
+  assertProductionEnv();
 
   // Vercel sits behind a proxy; trust the forwarded headers so `secure` cookies
   // and `req.protocol` are correct.
@@ -183,11 +182,15 @@ export function createApp(): Express {
   );
 
   // Routes
-  // Waits for the database driver and the one-time JSON import to settle
-  // before any request reaches a handler (SQLite boot and Postgres lazy init
-  // both finish through this promise; failures are logged, never fatal).
-  app.use((_req, _res, next) => {
-    dbReady.then(() => next(), () => next());
+  // Wait for the one-time local JSON import before entering API handlers.
+  // Initialization errors fail closed with 503; requests must not run against
+  // a partially initialized database. PostgreSQL schema init remains lazy and
+  // is checked by the driver's ready promise on the first query.
+  app.use((_req, res, next) => {
+    dbReady.then(() => next(), (err) => {
+      console.error('[db] startup initialization failed:', (err as Error)?.message || 'unknown error');
+      res.status(503).json({ error: 'Database initialization failed' });
+    });
   });
 
   app.use('/api/admin', adminAuthRouter);
@@ -207,8 +210,9 @@ export function createApp(): Express {
   // tables to read and write. It creates only new CRM tables and never touches
   // `cars`, `leads` or any public table.
   ensureCrmSchema();
-  // Customer 360 is additive and depends on the shared CRM activity_events table.
-  // Register it after CRM so both schemas are ready before protected requests run.
+  // Customer 360 is additive. crm-schema.ts queues customers first because its
+  // partnership/finance tables declare PostgreSQL foreign keys to customers(id);
+  // CRM then creates the shared activity_events table before requests are served.
   ensureCustomerSchema();
   ensureEmployeeSchema();
   ensureWorkSchema();
@@ -221,6 +225,7 @@ export function createApp(): Express {
   app.use('/api/tasks', tasksRouter);
   app.use('/api/finance', financeRouter);
   app.use('/api/loans', loansRouter);
+  app.use('/api/reports', reportsRouter);
   app.use('/api/owner-approvals', ownerApprovalsRouter);
   app.use('/api/showroom-partnerships', showroomPartnershipsRouter);
   app.use('/api/cron', cronRouter);

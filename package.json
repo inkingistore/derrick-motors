@@ -1,17 +1,21 @@
 {
-  "name": "derick-motors",
+  "name": "derrick-motors",
   "version": "1.0.0",
-  "description": "AI-powered car dealership website for DERRICK Motors Rwanda with chat agent, WhatsApp assistant and car listing scraper",
+  "description": "AI-powered electric vehicle brokerage and CRM platform for Rwanda with inventory, financing, WhatsApp and broker distribution.",
   "main": "dist/index.js",
   "scripts": {
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:postgres": "vitest run --config vitest.postgres.config.ts",
     "seed:supabase": "tsx scripts/seed-supabase.ts",
-    "install:all": "copy package.json package.json.bak 2>nul && npm install"
+    "migrate": "tsx scripts/migrate.ts",
+    "check:env": "tsx scripts/check-env.ts",
+    "meta:check": "tsx scripts/meta-check.ts",
+    "meta:subscribe": "tsx scripts/meta-subscribe.ts",
+    "backup:verify": "powershell -ExecutionPolicy Bypass -File scripts/backup-verify.ps1"
   },
   "license": "ISC",
   "dependencies": {
@@ -48,6 +52,6 @@
     "vitest": "^5.0.1"
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22 <23"
   }
 }

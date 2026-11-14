@@ -116,7 +116,8 @@ export const CUSTOMER_DDL = `
  *
  * Mirrors `CRM_ADDITIONS` / `CHARGING_ADDITIONS`: each entry is
  * [table, column, column DDL] so an existing database gains a new field without
- * a rewrite. Empty today — the foundation is new.
+ * a rewrite. The WhatsApp consent columns were added by 17H–17J and are present
+ * in the base DDL as well, so a fresh database and an existing one converge.
  */
 export const CUSTOMER_ADDITIONS: Array<[string, string, string]> = [
   ['customers', 'source_type', "TEXT NOT NULL DEFAULT 'unknown'"],

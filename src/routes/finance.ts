@@ -69,9 +69,10 @@ financeRouter.post('/cases', requireAdmin, handle(async (req, res) => {
   const vehicle = requireText(body.vehicleDescription, 'vehicleDescription', 300);
   const salePrice = body.salePriceRwf == null ? null : money(body.salePriceRwf, 'salePriceRwf', true);
   const expected = body.expectedCommissionRwf == null ? null : money(body.expectedCommissionRwf, 'expectedCommissionRwf', true);
-  // No showroom share is assumed. The owner must set the case-specific rate
-  // in the approval step before any receipt can be recorded.
-  const partnerPct = 0;
+  // Derrick Motors' standard showroom partner share is 20%. The owner still
+  // explicitly approves the case terms before any receipt can be recorded,
+  // and may change the rate for a documented case-specific agreement.
+  const partnerPct = dealerId ? 20 : 0;
   const refName = customer.referrer_name || null;
   const refPhone = customer.referrer_phone || null;
   const id = await sql.insert(`INSERT INTO commission_cases
@@ -93,26 +94,36 @@ financeRouter.patch('/cases/:id/owner-approval', requireAdmin, handle(async (req
   const current = await sql.get<any>(`SELECT cc.*, c.source_review_status, c.referrer_name AS verified_referrer_name, c.referrer_phone AS verified_referrer_phone
     FROM commission_cases cc JOIN customers c ON c.id=cc.customer_id WHERE cc.id=? AND cc.archived_at IS NULL`, [caseId]);
   if (!current) return void res.status(404).json({ error: 'Commission case not found' });
-  const receiptCount = await sql.get<{count:number}>('SELECT COUNT(*) AS count FROM commission_receipts WHERE case_id=?', [caseId]);
-  if (Number(receiptCount?.count || 0) > 0) throw new ValidationError('Referrer terms cannot be changed after the first commission receipt. Create an audited adjustment instead.');
-  let sharePct: number | null = null;
-  let fixedAmount: number | null = null;
   if (body.partnerSharePct === undefined) throw new ValidationError('Set the showroom partner share for this case explicitly', 'partnerSharePct');
   const partnerPct = percentage(body.partnerSharePct, 'partnerSharePct');
+  let sharePct: number | null = null;
+  let fixedAmount: number | null = null;
   if (type === 'percentage_of_net') {
     sharePct = positiveId(body.sharePct, 'sharePct');
     if (sharePct > 100) throw new ValidationError('Referrer share cannot exceed 100%', 'sharePct');
-    if (!current.verified_referrer_name || current.source_review_status !== 'approved') throw new ValidationError('A verified referrer is required before approving a share');
   } else if (type === 'fixed_total') {
     fixedAmount = money(body.fixedAmountRwf, 'fixedAmountRwf');
-    if (!current.verified_referrer_name || current.source_review_status !== 'approved') throw new ValidationError('A verified referrer is required before approving a share');
-    if (current.expected_commission_rwf == null) throw new ValidationError('A fixed total share requires an expected commission amount');
-    const partnerNetExpected = Math.floor(Number(current.expected_commission_rwf) * (100 - partnerPct) / 100);
-    if (fixedAmount > partnerNetExpected) throw new ValidationError('Fixed referrer share cannot exceed the expected commission after showroom partner share', 'fixedAmountRwf');
   }
-  await sql.run(`UPDATE commission_cases SET partner_share_pct=?, referrer_compensation_type=?, referrer_share_pct=?, referrer_fixed_rwf=?,
-    referrer_agreement_note=?, owner_approved_by='owner', owner_approved_at=${sql.nowExpr}, updated_at=${sql.nowExpr} WHERE id=?`,
-    [partnerPct, type, sharePct, fixedAmount, optionalText(body.agreementNote, 'agreementNote', 2000), caseId]);
+  await sql.tx(async () => {
+    // Lock the case while checking receipt history and changing approved terms.
+    // Receipt posting takes the same lock, so terms cannot change concurrently
+    // with the first receipt and then retroactively alter its payout calculation.
+    const lockClause = sql.engine === 'postgres' ? ' FOR UPDATE' : '';
+    const locked = await sql.get<any>(`SELECT cc.*, c.source_review_status, c.referrer_name AS verified_referrer_name, c.referrer_phone AS verified_referrer_phone
+      FROM commission_cases cc JOIN customers c ON c.id=cc.customer_id WHERE cc.id=? AND cc.archived_at IS NULL${lockClause}`, [caseId]);
+    if (!locked) throw new ValidationError('Commission case no longer exists');
+    const receiptCount = await sql.get<{count:number}>('SELECT COUNT(*) AS count FROM commission_receipts WHERE case_id=?', [caseId]);
+    if (Number(receiptCount?.count || 0) > 0) throw new ValidationError('Referrer terms cannot be changed after the first commission receipt. Create an audited adjustment instead.');
+    if (type !== 'none' && (!locked.verified_referrer_name || locked.source_review_status !== 'approved')) throw new ValidationError('A verified referrer is required before approving a share');
+    if (type === 'fixed_total') {
+      if (locked.expected_commission_rwf == null) throw new ValidationError('A fixed total share requires an expected commission amount');
+      const partnerNetExpected = Math.floor(Number(locked.expected_commission_rwf) * (100 - partnerPct) / 100);
+      if (fixedAmount! > partnerNetExpected) throw new ValidationError('Fixed referrer share cannot exceed the expected commission after showroom partner share', 'fixedAmountRwf');
+    }
+    await sql.run(`UPDATE commission_cases SET partner_share_pct=?, referrer_compensation_type=?, referrer_share_pct=?, referrer_fixed_rwf=?,
+      referrer_agreement_note=?, owner_approved_by='owner', owner_approved_at=${sql.nowExpr}, updated_at=${sql.nowExpr} WHERE id=?`,
+      [partnerPct, type, sharePct, fixedAmount, optionalText(body.agreementNote, 'agreementNote', 2000), caseId]);
+  });
   await activity.log({ subjectType: 'commission_case', subjectId: caseId, actor: 'owner', action: 'commission_referrer_terms_approved', detail: { partnerSharePct: partnerPct, compensationType: type, sharePct, fixedAmountRwf: fixedAmount } });
   res.json({ commissionCase: await sql.get('SELECT * FROM commission_cases WHERE id=?', [caseId]) });
 }));
@@ -132,40 +143,47 @@ financeRouter.post('/cases/:id/receipts', requireAdmin, handle(async (req, res) 
   const actor = session.isAdmin ? 'admin' : `employee:${session.employeeId}`;
   let receiptId = 0;
   await sql.tx(async () => {
+    // Serialize receipt posting per commission case. Without this row lock two
+    // concurrent requests can both read the same outstanding balance and
+    // collectively record more than the approved expected commission.
+    const lockClause = sql.engine === 'postgres' ? ' FOR UPDATE' : '';
+    const lockedCase = await sql.get<any>(`SELECT * FROM commission_cases WHERE id=? AND archived_at IS NULL${lockClause}`, [caseId]);
+    if (!lockedCase || !lockedCase.owner_approved_at) throw new ValidationError('Commission case approval changed; reload and try again');
+
     const existing = await sql.get('SELECT id FROM commission_receipts WHERE case_id=? AND payment_reference=?', [caseId,reference]);
     if (existing) throw new ValidationError('This payment reference is already recorded for this case', 'paymentReference');
-    if (commissionCase.expected_commission_rwf != null) {
+    if (lockedCase.expected_commission_rwf != null) {
       const receivedBefore = await sql.get<{total:number}>('SELECT COALESCE(SUM(amount_rwf),0) AS total FROM commission_receipts WHERE case_id=?', [caseId]);
-      const outstanding = Math.max(0, Number(commissionCase.expected_commission_rwf) - Number(receivedBefore?.total || 0));
+      const outstanding = Math.max(0, Number(lockedCase.expected_commission_rwf) - Number(receivedBefore?.total || 0));
       if (amount > outstanding) throw new ValidationError(`Receipt exceeds the outstanding expected commission of ${outstanding} RWF`, 'amountRwf');
     }
     receiptId = await sql.insert(`INSERT INTO commission_receipts (public_id,case_id,amount_rwf,received_at,payment_reference,received_from,evidence_note,recorded_by)
       VALUES (?,?,?,?,?,?,?,?)`, [newPublicId('rcp'),caseId,amount,receivedAt,reference,optionalText(body.receivedFrom,'receivedFrom',200),optionalText(body.evidenceNote,'evidenceNote',2000),actor]);
-    const partnerAmount = commissionCase.dealer_id ? Math.floor(amount * Number(commissionCase.partner_share_pct) / 100) : 0;
+    const partnerAmount = lockedCase.dealer_id ? Math.floor(amount * Number(lockedCase.partner_share_pct) / 100) : 0;
     const net = amount - partnerAmount;
     // Referrer compensation is NEVER inferred or defaulted. Only owner-approved
     // terms are effective. Percentage terms accrue per receipt; fixed-total terms
     // are paid once the expected commission has been fully received.
     const receivedAfterThis = await sql.get<{total:number}>('SELECT COALESCE(SUM(amount_rwf),0) AS total FROM commission_receipts WHERE case_id=?', [caseId]);
-    const fullyReceived = commissionCase.expected_commission_rwf != null && Number(receivedAfterThis?.total) >= Number(commissionCase.expected_commission_rwf);
+    const fullyReceived = lockedCase.expected_commission_rwf != null && Number(receivedAfterThis?.total) >= Number(lockedCase.expected_commission_rwf);
     let referrerAmount = 0;
-    if (commissionCase.owner_approved_at && commissionCase.referrer_name && commissionCase.referrer_compensation_type === 'percentage_of_net') {
-      referrerAmount = Math.floor(net * Number(commissionCase.referrer_share_pct || 0) / 100);
-    } else if (commissionCase.owner_approved_at && commissionCase.referrer_name && commissionCase.referrer_compensation_type === 'fixed_total' && fullyReceived) {
+    if (lockedCase.owner_approved_at && lockedCase.referrer_name && lockedCase.referrer_compensation_type === 'percentage_of_net') {
+      referrerAmount = Math.floor(net * Number(lockedCase.referrer_share_pct || 0) / 100);
+    } else if (lockedCase.owner_approved_at && lockedCase.referrer_name && lockedCase.referrer_compensation_type === 'fixed_total' && fullyReceived) {
       const alreadyPaidOrPending = await sql.get<{total:number}>("SELECT COALESCE(SUM(amount_rwf),0) AS total FROM commission_payouts WHERE case_id=? AND payout_type='referrer_reward'", [caseId]);
-      referrerAmount = Math.max(0, Number(commissionCase.referrer_fixed_rwf || 0) - Number(alreadyPaidOrPending?.total || 0));
+      referrerAmount = Math.max(0, Number(lockedCase.referrer_fixed_rwf || 0) - Number(alreadyPaidOrPending?.total || 0));
     }
-    if (partnerAmount > 0 && commissionCase.dealer_id) {
-      const dealer = await sql.get<any>('SELECT name,phone FROM dealers WHERE id=?', [commissionCase.dealer_id]);
+    if (partnerAmount > 0 && lockedCase.dealer_id) {
+      const dealer = await sql.get<any>('SELECT name,phone FROM dealers WHERE id=?', [lockedCase.dealer_id]);
       await sql.insert(`INSERT INTO commission_payouts (public_id,case_id,receipt_id,payout_type,recipient_name,recipient_phone,amount_rwf)
         VALUES (?,?,?,?,?,?,?)`, [newPublicId('pay'),caseId,receiptId,'showroom_partner',dealer?.name || 'Showroom partner',dealer?.phone || null,partnerAmount]);
     }
     if (referrerAmount > 0) {
       await sql.insert(`INSERT INTO commission_payouts (public_id,case_id,receipt_id,payout_type,recipient_name,recipient_phone,amount_rwf)
-        VALUES (?,?,?,?,?,?,?)`, [newPublicId('pay'),caseId,receiptId,'referrer_reward',commissionCase.referrer_name,commissionCase.referrer_phone,referrerAmount]);
+        VALUES (?,?,?,?,?,?,?)`, [newPublicId('pay'),caseId,receiptId,'referrer_reward',lockedCase.referrer_name,lockedCase.referrer_phone,referrerAmount]);
     }
     const total = await sql.get<{total:number}>('SELECT COALESCE(SUM(amount_rwf),0) AS total FROM commission_receipts WHERE case_id=?', [caseId]);
-    const nextStatus = commissionCase.expected_commission_rwf != null && Number(total?.total) >= Number(commissionCase.expected_commission_rwf) ? 'received' : 'partially_received';
+    const nextStatus = lockedCase.expected_commission_rwf != null && Number(total?.total) >= Number(lockedCase.expected_commission_rwf) ? 'received' : 'partially_received';
     await sql.run(`UPDATE commission_cases SET status=?, updated_at=${sql.nowExpr} WHERE id=?`, [nextStatus,caseId]);
   });
   await activity.log({ subjectType: 'commission_case', subjectId: caseId, actor, action: 'commission_receipt_recorded', detail: { receiptId, amountRwf: amount, paymentReference: reference } });

@@ -60,8 +60,12 @@ export const employeeWhatsAppNumbers = {
     if (!row) throw new Error('WHATSAPP_NUMBER_NOT_CREATED');
     return shape(row);
   },
-  async markConnected(id: number) {
+  async markVerified(id: number) {
     await sql.run(`UPDATE employee_whatsapp_numbers SET connection_status='connected', verification_status='verified', connected_at=${sql.nowExpr}, updated_at=${sql.nowExpr} WHERE id=?`, [id]);
+    return this.get(id);
+  },
+  async markVerificationFailed(id: number) {
+    await sql.run(`UPDATE employee_whatsapp_numbers SET connection_status='pending', verification_status='failed', updated_at=${sql.nowExpr} WHERE id=?`, [id]);
     return this.get(id);
   },
   async markDisconnected(id: number) {
