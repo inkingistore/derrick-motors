@@ -5,9 +5,11 @@ run against production Supabase, Vercel, or Meta until the owner explicitly
 approves it. It contains no credentials and must never be committed with any.
 
 The application creates its schema additively on boot (`src/db/*-schema.ts`
-queue init tasks; the first query runs them). There is no separate migration
-command. "Applying the migration" therefore means deploying the commit and
-letting the new process initialize the schema, after a verified backup.
+queue init tasks; the first query runs them). `npm run migrate` runs the same
+init tasks explicitly, through the shared driver and its advisory lock, so the
+schema can be applied before traffic switches. Either path is safe after a
+verified backup; the explicit command is preferred because it fails loudly and
+verifies the required tables and columns before returning.
 
 ---
 
@@ -72,7 +74,7 @@ above. Do not reorder the calls.
 
 ### Preflight checks
 
-- [ ] Take and verify a backup (§ Backup and recovery).
+- [ ] Take and verify a backup (see Backup and recovery).
 - [ ] Run `npm run test:postgres` against a **staging clone** of production
       (`TEST_DATABASE_URL` must be loopback or named in `PG_GATE_ALLOW_HOST`;
       the suite refuses Supabase).
@@ -81,6 +83,11 @@ above. Do not reorder the calls.
 - [ ] Confirm the connection string uses the direct database connection for the
       migration window (the transaction pooler is fine for the app, but use a
       direct connection for `pg_dump`).
+- [ ] After owner approval, run the explicit migration:
+      `. .\scripts\load-prod-env.ps1 -ExpectedProjectRef <ref>`, then
+      `npm run migrate -- --confirm-production --backup-verified --backup-file <dump> --backup-sha256 <hex>`.
+      The command validates the backup's PGDMP magic, SHA-256, and source
+      database name before it imports the database layer.
 - [ ] Deploy only after the owner signs off.
 
 ### Post-deploy verification
@@ -219,24 +226,50 @@ Run these after the deployment, before enabling live traffic:
 
 ### Before applying the schema
 
-1. **Take a backup.** Use the Supabase dashboard backup/PITR, or a direct
-   `pg_dump` over the direct connection (not the transaction pooler):
-   `pg_dump --format=custom --no-owner --no-acl "$DIRECT_DATABASE_URL" > pre-17h.dump`.
-2. **Verify the backup.** Restore it into a disposable database and run
-   `SELECT count(*)` on the existing core tables. A backup that has not been
-   restored is not a backup.
+1. **Take and verify the backup** with the repository tool. It dumps, restores
+   into a disposable loopback PostgreSQL 17 database, and compares schemas,
+   extensions, tables, columns, indexes, constraints, sequences, sequence state,
+   and every public table row count:
+   ```powershell
+   $pg17 = '<PostgreSQL 17 bin>'
+   .\scripts\backup-verify.ps1 `
+     -SourceUrl $env:SUPABASE_DB_URL `
+     -BackupPath C:\secure\derrick-prod-<timestamp>.dump `
+     -VerifyUrl 'postgres://postgres@127.0.0.1:5433/derrick_restore' `
+     -PgBin $pg17 -ConfirmProduction -CleanVerify -DropVerifyDatabase
+   ```
+   The restore excludes only the Supabase-platform `vault` / `supabase_vault`
+   objects, which are not installable on a vanilla PostgreSQL server; it applies
+   the exclusion to a temporary `--use-list` copy and never modifies the dump.
+   The 2026-11-15 run verified 7 schemas, 41 tables, 573 columns, 146 indexes,
+   107 constraints, 39 sequences, and 94 rows.
+2. **Record the backup path and SHA-256.** The migration command requires both
+   the path and, when supplied, the SHA-256.
 3. **Record a baseline.** Capture `\dt`, `\d customers`, and row counts for the
    core tables. This is the comparison point after the migration.
 
 ### Apply
 
-The schema is applied by the application's init tasks on the first query after
-deploy. To force it deterministically, hit `GET /api/health` once and confirm
-200.
+Preferred: run the explicit migration before switching traffic, with the owner's
+approval:
 
-If the owner prefers to pre-create the schema before switching traffic, run the
-application against a staging clone first and verify; do not hand-edit
-production DDL without a reviewed script.
+```powershell
+. .\scripts\load-prod-env.ps1 -ExpectedProjectRef <ref>
+npm run migrate -- --confirm-production --backup-verified `
+  --backup-file C:\secure\derrick-prod-<timestamp>.dump `
+  --backup-sha256 <hex>
+Remove-Item Env:SUPABASE_DB_URL, Env:DB_ENGINE
+```
+
+`scripts/migrate.ts` refuses a non-loopback target without
+`--confirm-production`, `--backup-verified`, and `--backup-file`; it checks the
+dump's PGDMP magic, its SHA-256 when supplied, and that the archive's source
+database matches the target. It prints only host/port/database, never the
+password.
+
+The application's init tasks remain a safe fallback: they run on the first query
+after deploy and use the same advisory lock. To force them, hit
+`GET /api/health` once and confirm 200. Do not hand-edit production DDL.
 
 ### Recovery
 
@@ -270,7 +303,7 @@ production DDL without a reviewed script.
 - [ ] B6 DDL reviewed and approved for production.
 - [ ] B7 Vercel plan and cron schedules confirmed.
 - [ ] B8 environment variables set and validated without sending real messages.
-- [ ] Backup taken and restore verified.
+- [ ] Backup taken and fully restore-verified (schemas, tables, columns, indexes, constraints, sequences, row counts).
 - [ ] Controlled Meta test completed with an internal number.
 - [ ] Production deployment approved.
 

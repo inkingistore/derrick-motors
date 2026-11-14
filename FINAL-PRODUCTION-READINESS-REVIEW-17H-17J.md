@@ -108,9 +108,10 @@ owner authorization, not unresolved code defects.
 
 ## 4. Owner-gated actions still required
 
-1. **B6 — production DDL.** Take and verify a backup, review the additive
-   objects and order, then apply by deploying the new process (or a reviewed
-   pre-apply). See `docs/PRODUCTION-PREFLIGHT-B6-B8.md`.
+1. **B6 — production DDL.** The production backup has been taken and fully
+   restore-verified (2026-11-15). Review the additive objects and order, then
+   run the explicit migration (or deploy the new process). See
+   `docs/PRODUCTION-PREFLIGHT-B6-B8.md`.
 2. **B7 — Vercel plan and cron.** The `*/10` distribution and `*/1` webhook
    schedules require Pro or an external scheduler; Hobby runs daily only.
 3. **B8 — environment variables.** Set `DB_ENGINE=postgres`, `DATABASE_URL`,
@@ -118,15 +119,18 @@ owner authorization, not unresolved code defects.
    storage values if used; validate without sending real messages.
 4. **B10 — live Meta verification.** Webhook verify token, signature secret,
    subscriptions, a controlled internal-number test, and template sync.
-5. **Commit/push/deploy.** All Step 1–3 and remediation changes are still
-   uncommitted.
-6. **Production schema type check.** Confirm the production `customers.id`
-   definition matches the additive foreign keys before applying B6.
+5. **Commit/push/deploy.** The Step 1–3 and remediation changes are committed at
+   `81caf3d` and pushed. The restore-verification tooling is not yet committed.
+6. **Production schema type check.** Confirmed: production `customers.id` is
+   `integer` with `nextval('customers_id_seq')`, matching the additive foreign
+   keys.
 
 ## 5. Not verified / limitations
 
 - No live Meta API call, real webhook delivery, or Vercel runtime execution.
-- No production backup/restore drill (the plan is documented, not executed).
+- Production backup/restore drill completed on 2026-11-15: 7 schemas, 41
+  tables, 573 columns, 146 indexes, 107 constraints, 39 sequences, and 94 rows
+  matched after excluding the Supabase-platform `vault` extension.
 - No multi-WABA/multi-token production test.
 - The local PostgreSQL gate uses a disposable loopback database, not Supabase.
 

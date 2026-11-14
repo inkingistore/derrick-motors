@@ -161,3 +161,36 @@ schema/distribution checks, 3 manual-send
 idempotency/reconciliation/recovery checks, 2 durable webhook queue checks, and
 1 concurrent cold-start check. All 15 passed on PostgreSQL 16.15 on 2026-11-14
 against a fresh disposable database.
+
+## Production backup restore verification (2026-11-15)
+
+A disposable PostgreSQL 17.11 server (loopback port 5433) was set up from the
+EDB Windows binaries to match the production server version.
+`scripts/backup-verify.ps1` was extended to:
+
+- dump the source with `pg_dump --format=custom`;
+- restore into a fresh loopback PostgreSQL 17 database;
+- exclude only the Supabase-platform `vault` / `supabase_vault` objects through
+  a temporary `--use-list` copy (the original dump is never modified);
+- compare schemas, extensions, tables, columns, indexes, constraints,
+  sequences, sequence state, and every public table row count.
+
+The production run verified 7 schemas, 41 tables, 573 columns, 146 indexes,
+107 constraints, 39 sequences, and 94 rows. The backup is
+`derrick-prod-backup-20261115-010213.dump` (495,314 bytes, SHA-256
+`E040F51A1AFFA9D39C612764A93EDE0D52C220A263224CFD37559CAE476C9176`).
+
+`supabase_vault` is a Supabase-specific extension (Rust/pgrx, with platform
+dependencies); it is not installable on a vanilla PostgreSQL server. Excluding
+its four archive entries (schema, extension, comment, and `vault.secrets` data)
+does not affect application tables, which live in `public`.
+
+`scripts/migrate.ts` now validates the backup named by `--backup-file`: PGDMP
+magic, SHA-256 (when `--backup-sha256` is supplied), and the source database
+name recorded in the archive. `--backup-verified` alone is no longer accepted
+for a non-loopback target.
+
+`scripts/load-prod-env.ps1` loads exactly one `SUPABASE_DB_URL` from `.env`,
+checks the Supabase project reference against an expected value, cross-checks
+`SUPABASE_URL`, clears `DATABASE_URL`, and prints only a redacted target. It
+must be dot-sourced so the variables apply to the migration command.

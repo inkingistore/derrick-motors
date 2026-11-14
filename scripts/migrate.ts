@@ -10,8 +10,9 @@
  * Safety rules:
  *  - It never reads `.env`; pass the target explicitly in the shell.
  *  - `DB_ENGINE=postgres` is required.
- *  - A non-loopback target needs BOTH `--confirm-production` and
- *    `--backup-verified`; the command never prints the connection string.
+ *  - A non-loopback target needs `--confirm-production`, `--backup-verified`,
+ *    and `--backup-file`; the backup is checked for the PGDMP magic, its
+ *    SHA-256 (when supplied), and a dbname that matches the target.
  *  - `--dry-run` prints the plan without importing the database layer, so it
  *    cannot open a socket even to an unreachable host.
  *
@@ -26,6 +27,11 @@
  *   npm run migrate
  *   npm run migrate -- --confirm-production --backup-verified
  */
+
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { delimiter, join, resolve } from 'node:path';
 
 const REQUIRED_TABLES = [
   'customers',
@@ -58,12 +64,15 @@ function usage(): void {
 Options:
   --dry-run              Print the target and plan without connecting.
   --confirm-production   Required for a non-loopback target.
-  --backup-verified      Required with --confirm-production after a verified backup.
+  --backup-verified      Required with --confirm-production; also requires --backup-file.
+  --backup-file <path>   Custom-format dump to validate (PGDMP magic, SHA-256, dbname).
+  --backup-sha256 <hex>  Expected SHA-256 of the backup file.
   --help                 Show this help.
 
 Environment (never read from .env by this command):
   DB_ENGINE=postgres
   DATABASE_URL or SUPABASE_DB_URL
+  PG_BIN or PG_RESTORE   PostgreSQL 17 pg_restore used to inspect the backup.
 `);
 }
 
@@ -82,9 +91,91 @@ function redactUrl(value: string): string {
   }
 }
 
+function findPgRestore(): string | null {
+  if (process.env.PG_RESTORE) return process.env.PG_RESTORE;
+  const executable = process.platform === 'win32' ? 'pg_restore.exe' : 'pg_restore';
+  if (process.env.PG_BIN) {
+    const candidate = join(process.env.PG_BIN, executable);
+    if (existsSync(candidate)) return candidate;
+  }
+  for (const directory of (process.env.PATH || '').split(delimiter)) {
+    if (!directory) continue;
+    const candidate = join(directory, executable);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+interface BackupCheck {
+  path: string;
+  bytes: number;
+  sha256: string;
+  dumpDatabase: string;
+}
+
+/**
+ * Validate the backup that authorises a production migration. This is a real
+ * check, not an operator assertion: the file must be a non-empty custom-format
+ * dump (PGDMP magic), its SHA-256 must match when one is supplied, and the
+ * database recorded in the archive must be the database being migrated.
+ */
+function verifyBackup(file: string, expectedSha: string | undefined, targetDatabase: string): BackupCheck {
+  const resolved = resolve(file);
+  if (!existsSync(resolved)) throw new Error(`Backup file not found: ${resolved}`);
+  const stat = statSync(resolved);
+  if (!stat.isFile() || stat.size === 0) throw new Error(`Backup path is not a non-empty file: ${resolved}`);
+
+  const contents = readFileSync(resolved);
+  if (contents.subarray(0, 5).toString('ascii') !== 'PGDMP') {
+    throw new Error(`Backup file is not a PostgreSQL custom-format dump (missing PGDMP magic): ${resolved}`);
+  }
+  const sha256 = createHash('sha256').update(contents).digest('hex');
+  if (expectedSha && sha256.toLowerCase() !== expectedSha.trim().toLowerCase()) {
+    throw new Error(`Backup SHA-256 mismatch: expected ${expectedSha.trim().toLowerCase()}, got ${sha256}.`);
+  }
+
+  const pgRestore = findPgRestore();
+  if (!pgRestore) {
+    throw new Error('pg_restore is required to validate the backup archive. Set PG_BIN (PostgreSQL 17 bin) or PG_RESTORE.');
+  }
+  let toc: string;
+  try {
+    toc = execFileSync(pgRestore, ['--list', resolved], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  } catch (err) {
+    throw new Error(`pg_restore --list failed for ${resolved}: ${(err as Error).message}`);
+  }
+  const dbnameMatch = toc.match(/^;\s+dbname:\s+(.+)$/m);
+  if (!dbnameMatch) throw new Error(`Could not read the source database name from the backup archive: ${resolved}`);
+  const dumpDatabase = dbnameMatch[1].trim();
+  if (dumpDatabase !== targetDatabase) {
+    throw new Error(`Backup source database "${dumpDatabase}" does not match the target database "${targetDatabase}". Refusing to migrate.`);
+  }
+
+  return { path: resolved, bytes: stat.size, sha256, dumpDatabase };
+}
+
 async function main(): Promise<void> {
-  const args = new Set(process.argv.slice(2));
-  if (args.has('--help') || args.has('-h')) {
+  const argv = process.argv.slice(2);
+  const flags = new Set<string>();
+  const options = new Map<string, string>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '-h' || arg === '--help') {
+      flags.add('--help');
+    } else if (arg === '--dry-run' || arg === '--confirm-production' || arg === '--backup-verified') {
+      flags.add(arg);
+    } else if (arg === '--backup-file' || arg === '--backup-sha256') {
+      const value = argv[i + 1];
+      if (!value || value.startsWith('--')) throw new Error(`${arg} requires a value.`);
+      options.set(arg, value);
+      i++;
+    } else if (arg.startsWith('--')) {
+      throw new Error(`Unknown option: ${arg}`);
+    } else {
+      throw new Error(`Unexpected argument: ${arg}`);
+    }
+  }
+  if (flags.has('--help')) {
     usage();
     return;
   }
@@ -99,21 +190,37 @@ async function main(): Promise<void> {
   }
 
   let host: string;
+  let targetDatabase: string;
   try {
-    host = new URL(url).hostname;
+    const parsed = new URL(url);
+    host = parsed.hostname;
+    targetDatabase = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
   } catch {
     throw new Error('The database URL is not a valid URL.');
   }
+  if (!targetDatabase) throw new Error('The database URL does not name a database.');
+
   const loopback = isLoopbackHost(host);
   console.log(`[migrate] target: postgres at ${redactUrl(url)} (${loopback ? 'loopback' : 'non-loopback'})`);
 
   if (!loopback) {
-    if (!args.has('--confirm-production')) {
+    if (!flags.has('--confirm-production')) {
       throw new Error('Refusing a non-loopback target. Re-run with --confirm-production after reviewing the plan.');
     }
-    if (!args.has('--backup-verified')) {
+    if (!flags.has('--backup-verified')) {
       throw new Error('A verified backup is required before a production migration. Re-run with --backup-verified.');
     }
+    if (!options.has('--backup-file')) {
+      throw new Error('A backup file is required with --backup-verified. Pass --backup-file <path> and optionally --backup-sha256 <hex>.');
+    }
+  }
+
+  const backupFile = options.get('--backup-file');
+  if (backupFile) {
+    const check = verifyBackup(backupFile, options.get('--backup-sha256'), targetDatabase);
+    console.log(`[migrate] backup: ${check.path} (${check.bytes} bytes)`);
+    console.log(`[migrate] backup sha256: ${check.sha256}`);
+    console.log(`[migrate] backup database: ${check.dumpDatabase} (matches target)`);
   }
 
   const plan = [
@@ -126,7 +233,7 @@ async function main(): Promise<void> {
     'broker application schema',
     'vehicle request schema',
   ];
-  if (args.has('--dry-run')) {
+  if (flags.has('--dry-run')) {
     console.log('[migrate] dry run; would apply in this order:');
     for (const step of plan) console.log(`  - ${step}`);
     console.log('[migrate] no connection opened, no DDL executed.');

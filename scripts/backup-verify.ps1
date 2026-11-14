@@ -11,8 +11,14 @@
     3. dumps the source with pg_dump --format=custom;
     4. records the SHA-256 and size of the dump;
     5. creates (or with -CleanVerify resets) the verification database;
-    6. restores the dump with pg_restore;
-    7. compares core table row counts between source and restore.
+    6. restores the dump with pg_restore, excluding Supabase-platform objects
+       (vault / supabase_vault) that are not installable on a vanilla server;
+    7. compares schemas, extensions, tables, columns, indexes, constraints,
+       sequences, sequence state, and every public table row count.
+
+  The vault exclusion is applied to a temporary --use-list copy of the archive
+  TOC; the original dump is never modified. Use -ExcludeSupabaseVault:$false to
+  require a byte-for-byte restore on a Supabase-compatible target.
 
   Connection URLs are parsed into host/port/user/database and the password is
   passed through PGPASSWORD. The URL is never printed and never placed on a
@@ -56,7 +62,8 @@ param(
     [string]$PgBin = '',
     [switch]$ConfirmProduction,
     [switch]$CleanVerify,
-    [switch]$DropVerifyDatabase
+    [switch]$DropVerifyDatabase,
+    [bool]$ExcludeSupabaseVault = $true
 )
 
 $ErrorActionPreference = 'Stop'
@@ -130,7 +137,7 @@ function Invoke-Native {
     }
     return [pscustomobject]@{
         ExitCode = $exitCode
-        Output = ($output | Out-String).Trim()
+        Output = ((@($output) | ForEach-Object { "$_" }) -join "`n").Trim()
     }
 }
 
@@ -163,19 +170,109 @@ function Quote-Identifier {
     return '"' + $Value.Replace('"', '""') + '"'
 }
 
-function Get-TableCounts {
+function Get-CatalogSnapshot {
     param([string]$Psql, $Db)
-    $tables = @('customers', 'vehicle_requests', 'vehicle_request_distributions', 'whatsapp_messages')
-    $result = @{}
-    foreach ($table in $tables) {
-        $exists = Invoke-Psql -Psql $Psql -Db $Db -Sql "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='$table'"
-        if ($exists -eq '1') {
-            $result[$table] = [int](Invoke-Psql -Psql $Psql -Db $Db -Sql "SELECT count(*) FROM $table")
-        } else {
-            $result[$table] = $null
-        }
+
+    $schemas = Invoke-Psql -Psql $Psql -Db $Db -Sql @"
+SELECT nspname
+FROM pg_namespace
+WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema'
+ORDER BY nspname;
+"@
+
+    $extensions = Invoke-Psql -Psql $Psql -Db $Db -Sql @"
+SELECT extname || '|' || extversion
+FROM pg_extension
+ORDER BY extname;
+"@
+
+    $tables = Invoke-Psql -Psql $Psql -Db $Db -Sql @"
+SELECT table_name || '|' || table_type
+FROM information_schema.tables
+WHERE table_schema='public'
+ORDER BY table_name;
+"@
+
+    $columns = Invoke-Psql -Psql $Psql -Db $Db -Sql @"
+SELECT table_name || '|' || column_name || '|' || data_type || '|' || is_nullable || '|' ||
+       COALESCE(column_default,'') || '|' || COALESCE(character_maximum_length::text,'') || '|' ||
+       COALESCE(numeric_precision::text,'') || '|' || COALESCE(numeric_scale::text,'')
+FROM information_schema.columns
+WHERE table_schema='public'
+ORDER BY table_name, ordinal_position;
+"@
+
+    $indexes = Invoke-Psql -Psql $Psql -Db $Db -Sql @"
+SELECT tablename || '|' || indexname || '|' || indexdef
+FROM pg_indexes
+WHERE schemaname='public'
+ORDER BY tablename, indexname;
+"@
+
+    $constraints = Invoke-Psql -Psql $Psql -Db $Db -Sql @"
+SELECT c.relname || '|' || con.conname || '|' || con.contype::text || '|' || pg_get_constraintdef(con.oid)
+FROM pg_constraint con
+JOIN pg_class c ON c.oid = con.conrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname='public'
+ORDER BY c.relname, con.conname;
+"@
+
+    $sequences = Invoke-Psql -Psql $Psql -Db $Db -Sql @"
+SELECT sequence_name || '|' || data_type || '|' || start_value || '|' || minimum_value || '|' ||
+       maximum_value || '|' || increment || '|' || cycle_option
+FROM information_schema.sequences
+WHERE sequence_schema='public'
+ORDER BY sequence_name;
+"@
+
+    $baseTables = (Invoke-Psql -Psql $Psql -Db $Db -Sql "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name;") -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() }
+    $rowCountParts = foreach ($table in $baseTables) {
+        $literal = $table.Replace("'", "''")
+        "SELECT '$literal' AS t, count(*) AS c FROM $(Quote-Identifier $table)"
     }
-    return $result
+    $rowCounts = ''
+    if (@($rowCountParts).Count -gt 0) {
+        $rowCounts = Invoke-Psql -Psql $Psql -Db $Db -Sql (($rowCountParts -join ' UNION ALL ') + ' ORDER BY t;')
+    }
+
+    $sequenceNames = (Invoke-Psql -Psql $Psql -Db $Db -Sql "SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema='public' ORDER BY sequence_name;") -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() }
+    $sequenceStateParts = foreach ($sequence in $sequenceNames) {
+        $literal = $sequence.Replace("'", "''")
+        "SELECT '$literal' AS s, last_value::text AS v, is_called::text AS c FROM $(Quote-Identifier $sequence)"
+    }
+    $sequenceState = ''
+    if (@($sequenceStateParts).Count -gt 0) {
+        $sequenceState = Invoke-Psql -Psql $Psql -Db $Db -Sql (($sequenceStateParts -join ' UNION ALL ') + ' ORDER BY s;')
+    }
+
+    $toLines = {
+        param([string]$Text)
+        @($Text -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() })
+    }
+
+    return [pscustomobject]@{
+        Schemas = & $toLines $schemas
+        Extensions = & $toLines $extensions
+        Tables = & $toLines $tables
+        Columns = & $toLines $columns
+        Indexes = & $toLines $indexes
+        Constraints = & $toLines $constraints
+        Sequences = & $toLines $sequences
+        SequenceState = & $toLines $sequenceState
+        RowCounts = & $toLines $rowCounts
+    }
+}
+
+function Compare-SnapshotCategory {
+    param([string]$Name, [string[]]$Source, [string[]]$Restore)
+    $diff = @(Compare-Object -ReferenceObject @($Source) -DifferenceObject @($Restore) -CaseSensitive)
+    if ($diff.Count -eq 0) { return $null }
+    $sample = $diff | Select-Object -First 15 | ForEach-Object {
+        $side = if ($_.SideIndicator -eq '<=') { 'source-only' } else { 'restore-only' }
+        "    [$side] $($_.InputObject)"
+    }
+    return "[$Name] $($diff.Count) difference(s)`n$($sample -join "`n")"
 }
 
 $source = Parse-DbUrl -Value $SourceUrl -Label 'SourceUrl'
@@ -226,7 +323,7 @@ if ($exists -eq '1') {
     Invoke-PsqlDatabase -Psql $psql -Db $verify -Database 'postgres' -Sql "CREATE DATABASE $(Quote-Identifier $verify.Database)" | Out-Null
 }
 
-$sourceCounts = Get-TableCounts -Psql $psql -Db $source
+$sourceSnapshot = Get-CatalogSnapshot -Psql $psql -Db $source
 Write-Host "[backup] dumping..."
 $previousPassword = $env:PGPASSWORD
 $previousSslMode = $env:PGSSLMODE
@@ -249,36 +346,86 @@ Write-Host "[backup] bytes: $($backupFile.Length)"
 Write-Host "[backup] sha256: $backupHash"
 
 Write-Host "[backup] restoring..."
-$previousPassword = $env:PGPASSWORD
-$previousSslMode = $env:PGSSLMODE
+$listFile = Join-Path ([System.IO.Path]::GetTempPath()) ("derrick-restore-{0}.list" -f ([guid]::NewGuid().ToString('N')))
 try {
-    $env:PGPASSWORD = $verify.Password
-    $env:PGSSLMODE = Get-SslMode $verify
-    $restoreResult = Invoke-Native -FilePath $pgRestore -Arguments @(
-        '-h', $verify.Host, '-p', "$($verify.Port)", '-U', $verify.User, '-d', $verify.Database,
-        '--no-owner', '--no-acl', '--clean', '--if-exists', $BackupPath
-    )
-    if ($restoreResult.ExitCode -ne 0) { throw "pg_restore failed: $($restoreResult.Output)" }
+    $tocResult = Invoke-Native -FilePath $pgRestore -Arguments @('--list', $BackupPath)
+    if ($tocResult.ExitCode -ne 0) { throw "pg_restore --list failed: $($tocResult.Output)" }
+    $tocLines = $tocResult.Output -split "`r?`n"
+    $excluded = 0
+    $filteredLines = foreach ($line in $tocLines) {
+        if ($ExcludeSupabaseVault -and $line -match 'vault|supabase_vault') {
+            $excluded++
+            ";$line"
+        } else {
+            $line
+        }
+    }
+    [System.IO.File]::WriteAllLines($listFile, [string[]]$filteredLines, (New-Object System.Text.UTF8Encoding($false)))
+    if ($excluded -gt 0) {
+        Write-Host "[backup] excluding $excluded Supabase-platform object(s) from the restore: vault, supabase_vault"
+    }
+
+    $previousPassword = $env:PGPASSWORD
+    $previousSslMode = $env:PGSSLMODE
+    try {
+        $env:PGPASSWORD = $verify.Password
+        $env:PGSSLMODE = Get-SslMode $verify
+        $restoreResult = Invoke-Native -FilePath $pgRestore -Arguments @(
+            '-h', $verify.Host, '-p', "$($verify.Port)", '-U', $verify.User, '-d', $verify.Database,
+            '--no-owner', '--no-acl', '--clean', '--if-exists', "--use-list=$listFile", $BackupPath
+        )
+        if ($restoreResult.ExitCode -ne 0) { throw "pg_restore failed: $($restoreResult.Output)" }
+    } finally {
+        $env:PGPASSWORD = $previousPassword
+        $env:PGSSLMODE = $previousSslMode
+    }
 } finally {
-    $env:PGPASSWORD = $previousPassword
-    $env:PGSSLMODE = $previousSslMode
+    if (Test-Path $listFile) { Remove-Item $listFile -Force }
 }
 
-$verifyCounts = Get-TableCounts -Psql $psql -Db $verify
-$mismatches = @()
-foreach ($key in @('customers', 'vehicle_requests', 'vehicle_request_distributions', 'whatsapp_messages')) {
-    $sourceValue = $sourceCounts[$key]
-    $verifyValue = $verifyCounts[$key]
-    if ($sourceValue -ne $verifyValue) {
-        $mismatches += "$key source=$sourceValue restore=$verifyValue"
-    }
+Write-Host "[backup] comparing catalogs and row counts..."
+$verifySnapshot = Get-CatalogSnapshot -Psql $psql -Db $verify
+
+$sourceSchemas = $sourceSnapshot.Schemas
+$verifySchemas = $verifySnapshot.Schemas
+$sourceExtensions = $sourceSnapshot.Extensions
+$verifyExtensions = $verifySnapshot.Extensions
+if ($ExcludeSupabaseVault) {
+    $sourceSchemas = @($sourceSchemas | Where-Object { $_ -ne 'vault' })
+    $verifySchemas = @($verifySchemas | Where-Object { $_ -ne 'vault' })
+    $sourceExtensions = @($sourceExtensions | Where-Object { $_ -notmatch '^supabase_vault\|' })
+    $verifyExtensions = @($verifyExtensions | Where-Object { $_ -notmatch '^supabase_vault\|' })
 }
-if ($mismatches.Count -gt 0) {
-    throw "Restored row counts do not match: $($mismatches -join '; ')"
+
+$categories = @(
+    @{ Name = 'schemas'; Source = $sourceSchemas; Restore = $verifySchemas },
+    @{ Name = 'extensions'; Source = $sourceExtensions; Restore = $verifyExtensions },
+    @{ Name = 'tables'; Source = $sourceSnapshot.Tables; Restore = $verifySnapshot.Tables },
+    @{ Name = 'columns'; Source = $sourceSnapshot.Columns; Restore = $verifySnapshot.Columns },
+    @{ Name = 'indexes'; Source = $sourceSnapshot.Indexes; Restore = $verifySnapshot.Indexes },
+    @{ Name = 'constraints'; Source = $sourceSnapshot.Constraints; Restore = $verifySnapshot.Constraints },
+    @{ Name = 'sequences'; Source = $sourceSnapshot.Sequences; Restore = $verifySnapshot.Sequences },
+    @{ Name = 'sequence state'; Source = $sourceSnapshot.SequenceState; Restore = $verifySnapshot.SequenceState },
+    @{ Name = 'row counts'; Source = $sourceSnapshot.RowCounts; Restore = $verifySnapshot.RowCounts }
+)
+
+$problems = @()
+foreach ($category in $categories) {
+    $problem = Compare-SnapshotCategory -Name $category.Name -Source $category.Source -Restore $category.Restore
+    if ($problem) { $problems += $problem }
+}
+if ($problems.Count -gt 0) {
+    throw "Restore verification failed:`n$($problems -join "`n")"
+}
+
+$totalRows = [int64]0
+foreach ($line in $verifySnapshot.RowCounts) {
+    $parts = $line.Split('|', 2)
+    if ($parts.Length -eq 2) { $totalRows += [int64]$parts[1] }
 }
 
 Write-Host "[backup] restore verified."
-Write-Host "[backup] customers=$($sourceCounts['customers']) requests=$($sourceCounts['vehicle_requests']) distributions=$($sourceCounts['vehicle_request_distributions']) messages=$($sourceCounts['whatsapp_messages'])"
+Write-Host "[backup] schemas=$($verifySchemas.Count) tables=$($verifySnapshot.Tables.Count) columns=$($verifySnapshot.Columns.Count) indexes=$($verifySnapshot.Indexes.Count) constraints=$($verifySnapshot.Constraints.Count) sequences=$($verifySnapshot.Sequences.Count) rows=$totalRows"
 Write-Host "[backup] SHA256 $backupHash"
 
 if ($DropVerifyDatabase) {

@@ -32,23 +32,27 @@ the Meta timeout layer, the PostgreSQL gate, and the advisory-lock fix.
 
 ## Test results
 
-- `npm test`: **55 files / 803 tests passed**.
+- `npm test`: **57 files / 816 tests passed**.
 - `npm run typecheck`: passed.
 - `npm run build`: passed.
-- `npm run test:postgres`: **15/15** on a fresh disposable PostgreSQL 16.15
+- `npm run test:postgres`: **15/15** on a fresh disposable PostgreSQL 17.11
   database.
 
 No real Meta APIs were called. No WhatsApp messages were sent. No production
-data was modified. No deployment, commit, or push was performed.
+data was modified. The implementation is committed and pushed at `81caf3d`; no
+deployment was performed.
 
 ## Remaining owner-gated steps
 
-1. B6: verified backup, then additive DDL.
+1. B6: production backup taken and fully restore-verified (7 schemas, 41
+   tables, 573 columns, 146 indexes, 107 constraints, 39 sequences, 94 rows);
+   additive DDL awaits owner approval.
 2. B7: Vercel Pro (or an external scheduler) for `*/10` and `*/1`.
 3. B8: production environment variables and safe validation.
 4. B10: live Meta verification and a controlled internal-number test.
-5. Commit/push/deploy authorization.
-6. Confirm the production `customers.id` type before B6.
+5. Deploy authorization.
+6. Production `customers.id` confirmed as `integer` with
+   `nextval('customers_id_seq')`; it matches the additive foreign keys.
 
 See `FINAL-PRODUCTION-READINESS-REVIEW-17H-17J.md` and
 `docs/PRODUCTION-PREFLIGHT-B6-B8.md`.
