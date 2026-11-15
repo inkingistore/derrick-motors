@@ -18,6 +18,16 @@
  *   npm run meta:check
  */
 
+import dotenv from 'dotenv';
+import { existsSync } from 'node:fs';
+
+// Load local secrets from .env.local (gitignored) if present, so Meta checks
+// can run without exporting every variable in the shell. Existing environment
+// variables take precedence. No values are printed.
+if (existsSync('.env.local')) {
+  dotenv.config({ path: '.env.local' });
+}
+
 process.env.DB_PATH = ':memory:';
 delete process.env.DATABASE_URL;
 delete process.env.SUPABASE_DB_URL;
