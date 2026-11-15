@@ -17,9 +17,9 @@ describe('vercel.json cron configuration', () => {
     expect(entry!.schedule.trim().split(/\s+/)).toHaveLength(5);
   });
 
-  it('schedules durable inbound WhatsApp webhook recovery every minute', () => {
+  it('schedules durable inbound WhatsApp webhook recovery as a daily Hobby-compatible fallback', () => {
     const entry = (config.crons || []).find((cron) => cron.path === '/api/cron/whatsapp-webhook-events');
-    expect(entry?.schedule).toBe('*/1 * * * *');
+    expect(entry?.schedule).toBe('0 4 * * *');
   });
 
   it('keeps the existing charging and discovery crons', () => {
