@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { sql } from '../db/connection';
 import { isProductionRuntime, storageConfigured } from '../lib/storage';
 import { checkProductionEnv } from '../lib/production-env';
+import { getCronRuns } from '../services/cron-status';
 
 export const healthRouter = Router();
 
@@ -31,11 +32,8 @@ healthRouter.get('/', async (_req, res) => {
   // real read so failed connection/schema initialization is visible to probes.
   try {
     await sql.get('SELECT 1 AS health_check');
-    return res.status(200).json({
-      status: 'ok',
-      ...common,
-    });
   } catch (err) {
+    // Database unavailable: report degraded without attempting cron monitoring.
     console.error('[health] database check failed:', (err as Error)?.message || 'unknown error');
     return res.status(503).json({
       status: 'degraded',
@@ -43,4 +41,22 @@ healthRouter.get('/', async (_req, res) => {
       databaseReady: false,
     });
   }
+
+  let cronSummary: Record<string, { status: string; finishedAt: string; durationMs: number } | null> = {};
+  try {
+    const runs = await getCronRuns();
+    for (const [route, record] of Object.entries(runs)) {
+      cronSummary[route] = record
+        ? { status: record.status, finishedAt: record.finishedAt, durationMs: record.durationMs }
+        : null;
+    }
+  } catch {
+    // Cron monitoring is best-effort; never fail the health check over it.
+  }
+
+  return res.status(200).json({
+    status: 'ok',
+    ...common,
+    cron: cronSummary,
+  });
 });

@@ -5,6 +5,7 @@ import { runCatalogSync } from '../services/charging/scheduler';
 import { runScheduledDiscovery } from '../services/discovery/scheduler';
 import { runDistributionRecovery } from '../services/vehicle-request-distribution';
 import { runWhatsAppWebhookRecovery } from '../services/whatsapp-webhook-processor';
+import { recordCronRun, getCronRuns } from '../services/cron-status';
 
 /**
  * Cron entry point for serverless hosts.
@@ -19,9 +20,9 @@ export const cronRouter = Router();
 function isAuthorized(req: Request): boolean {
   const secret = (process.env.CRON_SECRET || '').trim();
   if (!secret) return config.nodeEnv !== 'production';
-  const provided =
-    String((req.headers.authorization || '').replace(/^Bearer\s+/i, '')) ||
-    String((req.query as Record<string, unknown>).secret || '');
+  const auth = String(req.headers.authorization || '');
+  const match = auth.match(/^Bearer\s+(.+)$/i);
+  const provided = match ? match[1].trim() : '';
   return provided === secret;
 }
 
@@ -30,14 +31,20 @@ cronRouter.get('/charging', async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   if (!config.charging.enabled) {
+    const record = { route: 'charging', status: 'success' as const, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), durationMs: 0, error: undefined, trigger: 'cron' };
+    await recordCronRun(record).catch(() => {});
     return res.json({ ok: true, skipped: true, reason: 'CHARGING_ENABLED is not set' });
   }
+  const startedAt = Date.now();
+  const startedIso = new Date(startedAt).toISOString();
   try {
-    const startedAt = Date.now();
     await runCatalogSync('cron');
-    return res.json({ ok: true, durationMs: Date.now() - startedAt });
+    const finishedAt = Date.now();
+    await recordCronRun({ route: 'charging', status: 'success', startedAt: startedIso, finishedAt: new Date(finishedAt).toISOString(), durationMs: finishedAt - startedAt, trigger: 'cron' }).catch(() => {});
+    return res.json({ ok: true, durationMs: finishedAt - startedAt });
   } catch (err) {
     console.error('[cron] charging sync failed:', (err as Error).message);
+    await recordCronRun({ route: 'charging', status: 'failure', startedAt: startedIso, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedAt, error: (err as Error).message, trigger: 'cron' }).catch(() => {});
     return res.status(500).json({ ok: false, error: 'Charging sync failed' });
   }
 });
@@ -54,14 +61,19 @@ cronRouter.get('/discovery', async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   if (!config.discovery.enabled) {
+    await recordCronRun({ route: 'discovery', status: 'success', startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), durationMs: 0, trigger: 'cron' }).catch(() => {});
     return res.json({ ok: true, skipped: true, reason: 'DISCOVERY_ENABLED is not set' });
   }
+  const startedAt = Date.now();
+  const startedIso = new Date(startedAt).toISOString();
   try {
-    const startedAt = Date.now();
     await runScheduledDiscovery('cron');
-    return res.json({ ok: true, durationMs: Date.now() - startedAt });
+    const finishedAt = Date.now();
+    await recordCronRun({ route: 'discovery', status: 'success', startedAt: startedIso, finishedAt: new Date(finishedAt).toISOString(), durationMs: finishedAt - startedAt, trigger: 'cron' }).catch(() => {});
+    return res.json({ ok: true, durationMs: finishedAt - startedAt });
   } catch (err) {
     console.error('[cron] discovery failed:', (err as Error).message);
+    await recordCronRun({ route: 'discovery', status: 'failure', startedAt: startedIso, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedAt, error: (err as Error).message, trigger: 'cron' }).catch(() => {});
     return res.status(500).json({ ok: false, error: 'Discovery failed' });
   }
 });
@@ -76,12 +88,16 @@ cronRouter.get('/discovery', async (req: Request, res: Response) => {
  */
 cronRouter.get('/whatsapp-distribution', async (req: Request, res: Response) => {
   if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' });
+  const startedAt = Date.now();
+  const startedIso = new Date(startedAt).toISOString();
   try {
-    const startedAt = Date.now();
     const summary = await runDistributionRecovery('cron');
-    return res.json({ ok: true, ...summary, durationMs: Date.now() - startedAt });
+    const finishedAt = Date.now();
+    await recordCronRun({ route: 'whatsapp-distribution', status: 'success', startedAt: startedIso, finishedAt: new Date(finishedAt).toISOString(), durationMs: finishedAt - startedAt, trigger: 'cron' }).catch(() => {});
+    return res.json({ ok: true, ...summary, durationMs: finishedAt - startedAt });
   } catch (err) {
     console.error('[cron] whatsapp distribution failed:', (err as Error).message);
+    await recordCronRun({ route: 'whatsapp-distribution', status: 'failure', startedAt: startedIso, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedAt, error: (err as Error).message, trigger: 'cron' }).catch(() => {});
     return res.status(500).json({ ok: false, error: 'WhatsApp distribution failed' });
   }
 });
@@ -89,12 +105,31 @@ cronRouter.get('/whatsapp-distribution', async (req: Request, res: Response) => 
 /** Durable inbound WhatsApp event recovery. */
 cronRouter.get('/whatsapp-webhook-events', async (req: Request, res: Response) => {
   if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' });
+  const startedAt = Date.now();
+  const startedIso = new Date(startedAt).toISOString();
   try {
-    const startedAt = Date.now();
     const summary = await runWhatsAppWebhookRecovery(10);
-    return res.json({ ok: true, ...summary, durationMs: Date.now() - startedAt });
+    const finishedAt = Date.now();
+    await recordCronRun({ route: 'whatsapp-webhook-events', status: 'success', startedAt: startedIso, finishedAt: new Date(finishedAt).toISOString(), durationMs: finishedAt - startedAt, trigger: 'cron' }).catch(() => {});
+    return res.json({ ok: true, ...summary, durationMs: finishedAt - startedAt });
   } catch (err) {
     console.error('[cron] WhatsApp webhook recovery failed:', (err as Error).message);
+    await recordCronRun({ route: 'whatsapp-webhook-events', status: 'failure', startedAt: startedIso, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedAt, error: (err as Error).message, trigger: 'cron' }).catch(() => {});
     return res.status(500).json({ ok: false, error: 'WhatsApp webhook recovery failed' });
+  }
+});
+
+/**
+ * Monitoring endpoint — returns the last recorded run for every known cron route.
+ * Gated by the same CRON_SECRET so only the scheduler operator can read it.
+ */
+cronRouter.get('/status', async (req: Request, res: Response) => {
+  if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const runs = await getCronRuns();
+    return res.json({ ok: true, routes: runs });
+  } catch (err) {
+    console.error('[cron] status read failed:', (err as Error).message);
+    return res.status(500).json({ ok: false, error: 'Cron status unavailable' });
   }
 });
