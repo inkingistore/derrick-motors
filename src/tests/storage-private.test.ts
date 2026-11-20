@@ -143,7 +143,7 @@ describe('a local private upload never lands in the served public tree', () => {
 
   it('stores an offer photo as a private ref under the private dir, not public/', async () => {
     const ref = await storeUpload(
-      { originalname: 'shot.jpg', buffer: Buffer.from('fake-bytes'), mimetype: 'image/jpeg' },
+      { originalname: 'shot.jpg', buffer: Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAv/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABQAP//Z', 'base64'), mimetype: 'image/jpeg' },
       'offer'
     );
 
@@ -165,7 +165,7 @@ describe('a local private upload never lands in the served public tree', () => {
 
   it('still writes a car upload to the public tree (unchanged behaviour)', async () => {
     const ref = await storeUpload(
-      { originalname: 'car.jpg', buffer: Buffer.from('fake-bytes'), mimetype: 'image/jpeg' },
+      { originalname: 'car.jpg', buffer: Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAv/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABQAP//Z', 'base64'), mimetype: 'image/jpeg' },
       'car'
     );
     expect(ref.startsWith('/images/cars/')).toBe(true);

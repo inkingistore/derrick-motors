@@ -87,7 +87,7 @@ describe('production uploads require persistent storage', () => {
   it('preserves local development behaviour: the file is written to disk', async () => {
     setNodeEnv('development');
     const ref = await storeUpload(
-      { originalname: 'car.jpg', buffer: Buffer.from('bytes'), mimetype: 'image/jpeg' },
+      { originalname: 'car.jpg', buffer: Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAv/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABQAP//Z', 'base64'), mimetype: 'image/jpeg' },
       'car'
     );
 

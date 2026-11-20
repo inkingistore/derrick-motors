@@ -625,7 +625,7 @@ describe('private photo archive vs delete (T-B5)', () => {
     const name = `offer-${Date.now()}-${Math.round(Math.random() * 1e9)}.jpg`;
     const onDisk = path.join(OFFER_UPLOAD_DIR, name);
     fs.mkdirSync(OFFER_UPLOAD_DIR, { recursive: true });
-    fs.writeFileSync(onDisk, Buffer.from('private-bytes'));
+    fs.writeFileSync(onDisk, Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAv/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABQAP//Z', 'base64'));
     created.push(onDisk);
 
     const photo = (
@@ -1160,7 +1160,7 @@ describe('publish-time photo copy: only chosen photos become public (T-B6, OD-4/
     fs.mkdirSync(OFFER_UPLOAD_DIR, { recursive: true });
     const name = `offer-publish-${Date.now()}-${Math.round(Math.random() * 1e9)}.jpg`;
     const onDisk = path.join(OFFER_UPLOAD_DIR, name);
-    fs.writeFileSync(onDisk, Buffer.from('private-offer-bytes'));
+    fs.writeFileSync(onDisk, Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAv/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABQAP//Z', 'base64'));
     createdFiles.push(onDisk);
     return { name, onDisk };
   }
