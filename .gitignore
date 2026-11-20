@@ -52,3 +52,6 @@ supabase-seed.sql
 # Database backups (contain production data; never commit)
 *.dump
 *.backup
+.vercel
+.env*
+!.env.example
