@@ -51,12 +51,16 @@ export async function consumeRateLimit(
   return { allowed: count <= maxAttempts, remaining: Math.max(0, maxAttempts - count), count };
 }
 
-/** Client IP, honouring the proxy headers Vercel inserts. */
-export function clientIp(req: { headers: Record<string, unknown>; socket: { remoteAddress?: string } }): string {
-  const fwd = req.headers['x-forwarded-for'];
-  if (Array.isArray(fwd) ? fwd.length : fwd) {
-    const first = (Array.isArray(fwd) ? fwd[0] : fwd) as string;
-    return first.split(',')[0].trim();
-  }
+/**
+ * Client IP, honouring the trusted proxy (Vercel) only.
+ *
+ * We deliberately do NOT parse `x-forwarded-for` ourselves: a client can spoof
+ * that header to rotate identities and bypass rate limits. Instead we rely on
+ * Express's `req.ip`, which is computed from `trust proxy` and ignores
+ * client-supplied entries beyond the trusted proxy hop. Falls back to the
+ * socket address when `req.ip` is unavailable (local dev, tests).
+ */
+export function clientIp(req: { ip?: string; socket: { remoteAddress?: string } }): string {
+  if (req.ip && req.ip.trim()) return req.ip.trim();
   return req.socket?.remoteAddress || 'unknown';
 }
