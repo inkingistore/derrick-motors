@@ -3003,8 +3003,8 @@ function employeeAllowedViews() {
     const role = currentSession.employee?.role;
     const byRole = {
         sales: ['customers', 'tasks', 'leads', 'whatsapp'],
-        operations: ['customers', 'tasks', 'whatsapp'],
-        finance: ['customers', 'tasks', 'finance'],
+        operations: ['customers', 'tasks', 'whatsapp', 'crm'],
+        finance: ['customers', 'tasks', 'finance', 'loans'],
         viewer: ['reports'],
     };
     return byRole[role] || [];
