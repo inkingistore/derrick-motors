@@ -3218,7 +3218,7 @@ async function loadLoans() {
         if ($('#loanCount')) $('#loanCount').textContent = `${loans.length} application${loans.length === 1 ? '' : 's'}`;
         const select = $('#loanCustomerId');
         if (select) select.innerHTML = '<option value="">Select customer</option>' + customers.map(c => `<option value="${Number(c.id)}">${escapeHtml(c.name)} · ${escapeHtml(c.phone || 'No phone')}</option>`).join('');
-        rows.innerHTML = loans.length ? loans.map(l => `<tr><td><strong>${escapeHtml(l.customer_name)}</strong><div class="muted small">${escapeHtml(l.vehicle_description)}</div></td><td>${escapeHtml(l.bank_name)}</td><td>${Number(l.requested_amount_rwf).toLocaleString()} RWF</td><td>${l.approved_amount_rwf == null ? '—' : `${Number(l.approved_amount_rwf).toLocaleString()} RWF`}</td><td>${escapeHtml(l.next_followup_at || '—')}</td><td><span class="status-pill">${escapeHtml(l.status)}</span></td><td><button class="btn-ghost btn-sm" data-loan-status="${Number(l.id)}">Update status</button></td></tr>`).join('') : '<tr><td colspan="7">No loan applications yet.</td></tr>';
+        rows.innerHTML = loans.length ? loans.map(l => `<tr><td><strong>${escapeHtml(l.customer_name)}</strong><div class="muted small">${escapeHtml(l.vehicle_description)}</div></td><td>${escapeHtml(l.bank_name)}</td><td>${Number(l.requested_amount_rwf).toLocaleString()} RWF</td><td>${l.approved_amount_rwf == null ? '—' : `${Number(l.approved_amount_rwf).toLocaleString()} RWF`}</td><td>${escapeHtml(l.next_followup_at || '—')}</td><td><span class="status-pill">${escapeHtml(l.status)}</span></td><td><button class="btn-ghost btn-sm" data-loan-status="${Number(l.id)}">Update status</button> <button class="btn-ghost btn-sm" data-loan-commission="${Number(l.id)}" data-loan-customer="${Number(l.customer_id)}">Create commission case</button></td></tr>`).join('') : '<tr><td colspan="7">No loan applications yet.</td></tr>';
     } catch (err) { rows.innerHTML = `<tr><td colspan="7" class="error-text">${escapeHtml(err.message || 'Could not load loan applications')}</td></tr>`; }
 }
 function initLoans() {
@@ -3237,6 +3237,19 @@ function initLoans() {
         if(status==='rejected') { const reason=prompt('Bank rejection reason'); if(!reason)return; body.rejectionReason=reason; }
         try { await api(`/api/loans/${Number(button.dataset.loanStatus)}/status`,{method:'PATCH',body:JSON.stringify(body)}); await loadLoans(); showToast('Loan status updated.'); }
         catch(err) { showToast(err.message || 'Could not update loan status','error'); }
+    });
+    $('#loanRows')?.addEventListener('click', async e => {
+        const btn = e.target.closest('[data-loan-commission]'); if (!btn) return;
+        const loanId = Number(btn.dataset.loanCommission);
+        const customerId = Number(btn.dataset.loanCustomer);
+        const vehicle = prompt('Vehicle description for the commission case'); if (vehicle === null) return;
+        const salePrice = prompt('Sale price (RWF, optional)'); if (salePrice === null) return;
+        const expected = prompt('Expected commission (RWF, optional)'); if (expected === null) return;
+        const body = { customerId, vehicleDescription: vehicle || 'Vehicle from loan', loanId };
+        if (salePrice.trim()) body.salePriceRwf = Number(salePrice);
+        if (expected.trim()) body.expectedCommissionRwf = Number(expected);
+        try { await api('/api/finance/cases', { method:'POST', body:JSON.stringify(body) }); showToast('Commission case created from loan.'); await loadFinanceDesk(); }
+        catch (err) { showToast(err.message || 'Could not create commission case','error'); }
     });
 }
 
