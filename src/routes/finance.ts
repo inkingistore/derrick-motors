@@ -55,7 +55,7 @@ financeRouter.get('/cases', requireAdmin, handle(async (req, res) => {
 
 financeRouter.post('/cases', requireAdmin, handle(async (req, res) => {
   const body = bodyOf(req.body);
-  rejectUnknownFields(body, ['customerId','referralId','dealerId','vehicleDescription','salePriceRwf','expectedCommissionRwf','notes']);
+  rejectUnknownFields(body, ['customerId','referralId','dealerId','vehicleDescription','salePriceRwf','expectedCommissionRwf','notes','loanId']);
   const customerId = positiveId(body.customerId, 'customerId');
   const customer = await sql.get<any>('SELECT id,referrer_name,referrer_phone,source_type,source_review_status FROM customers WHERE id=? AND archived_at IS NULL', [customerId]);
   if (!customer) return void res.status(404).json({ error: 'Customer not found' });
@@ -66,6 +66,20 @@ financeRouter.post('/cases', requireAdmin, handle(async (req, res) => {
   if (referral && referral.status !== 'purchase_confirmed') return void res.status(409).json({ error: 'A commission case linked to a referral requires purchase confirmation' });
   if (referral && !referral.owner_approved_at) return void res.status(409).json({ error: 'The showroom referral must be owner-approved' });
   const dealerId = body.dealerId == null ? referral?.dealer_id ?? null : positiveId(body.dealerId, 'dealerId');
+  // Optional link to a loan application. Prevents duplicate commission cases
+  // for the same loan and keeps the loan↔commission relationship reliable.
+  let loanId: number | null = null;
+  if (body.loanId != null && body.loanId !== '') {
+    loanId = positiveId(body.loanId, 'loanId');
+    const loan = await sql.get<{ id: number; customer_id: number; vehicle_description: string | null; archived_at: string | null }>(
+      'SELECT id, customer_id, vehicle_description, archived_at FROM loan_applications WHERE id=?', [loanId]
+    );
+    if (!loan || loan.archived_at) return void res.status(404).json({ error: 'Loan application not found' });
+    if (loan.customer_id !== customerId) return void res.status(400).json({ error: 'Loan does not belong to this customer' });
+    const existing = await sql.get<{ id: number }>('SELECT id FROM commission_cases WHERE loan_id=? AND archived_at IS NULL', [loanId]);
+    if (existing) return void res.status(409).json({ error: 'A commission case already exists for this loan', caseId: existing.id });
+    if (!body.vehicleDescription && loan.vehicle_description) body.vehicleDescription = loan.vehicle_description;
+  }
   const vehicle = requireText(body.vehicleDescription, 'vehicleDescription', 300);
   const salePrice = body.salePriceRwf == null ? null : money(body.salePriceRwf, 'salePriceRwf', true);
   const expected = body.expectedCommissionRwf == null ? null : money(body.expectedCommissionRwf, 'expectedCommissionRwf', true);
@@ -76,8 +90,8 @@ financeRouter.post('/cases', requireAdmin, handle(async (req, res) => {
   const refName = customer.referrer_name || null;
   const refPhone = customer.referrer_phone || null;
   const id = await sql.insert(`INSERT INTO commission_cases
-    (public_id,customer_id,referral_id,dealer_id,status,vehicle_description,sale_price_rwf,expected_commission_rwf,partner_share_pct,referrer_compensation_type,referrer_name,referrer_phone,notes)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [newPublicId('com'),customerId,referralId,dealerId,'expected',vehicle,salePrice,expected,partnerPct,'none',refName,refPhone,optionalText(body.notes,'notes',2000)]);
+    (public_id,customer_id,referral_id,dealer_id,loan_id,status,vehicle_description,sale_price_rwf,expected_commission_rwf,partner_share_pct,referrer_compensation_type,referrer_name,referrer_phone,notes)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [newPublicId('com'),customerId,referralId,dealerId,loanId,'expected',vehicle,salePrice,expected,partnerPct,'none',refName,refPhone,optionalText(body.notes,'notes',2000)]);
   await activity.log({ subjectType: 'commission_case', subjectId: Number(id), actor: 'admin', action: 'commission_case_created', toState: 'expected', detail: { customerId, referralId, dealerId, expectedCommissionRwf: expected } });
   res.status(201).json({ commissionCase: await sql.get('SELECT * FROM commission_cases WHERE id=?', [id]) });
 }));

@@ -34,6 +34,7 @@ export function ensureCrmSchema(): void {
       ['commission_cases', 'referrer_agreement_note', 'TEXT'],
       ['commission_cases', 'owner_approved_by', 'TEXT'],
       ['commission_cases', 'owner_approved_at', 'TEXT'],
+      ['commission_cases', 'loan_id', 'INTEGER'],
     ];
     for (const [table, column, ddl] of [...CRM_ADDITIONS, ...ownerApprovalAdditions]) {
       const columns = await sql.columns(table);

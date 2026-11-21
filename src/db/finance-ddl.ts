@@ -5,6 +5,7 @@ export const FINANCE_DDL = `
     public_id TEXT NOT NULL UNIQUE,
     customer_id INTEGER NOT NULL REFERENCES customers(id),
     referral_id INTEGER REFERENCES customer_referrals(id),
+  loan_id INTEGER REFERENCES loan_applications(id),
     dealer_id INTEGER REFERENCES dealers(id),
     status TEXT NOT NULL DEFAULT 'expected',
     vehicle_description TEXT NOT NULL,
