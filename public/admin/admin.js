@@ -4859,11 +4859,13 @@ async function loadCrmPartnerships() {
         partnershipsBox.innerHTML = crmCache.partnerships.length ? crmCache.partnerships.map((x) => `
             <div class="crm-row"><div class="crm-row-main"><div class="crm-row-title">${escapeHtml(x.dealer_name || 'Showroom')} ${crmPill(x.status, crmToneForStatus(x.status))}</div>
             <div class="crm-row-sub">Partner share: ${Number(x.partner_share_pct)}% of commission received · Referral protection: ${x.protection_days ? `${Number(x.protection_days)} days` : 'Not set'}</div>
-            ${x.agreement_reference ? `<div class="crm-row-note">Agreement: ${escapeHtml(x.agreement_reference)}</div>` : ''}</div></div>`).join('') : crmEmpty('No showroom partnerships have been recorded yet.');
+            ${x.agreement_reference ? `<div class="crm-row-note">Agreement: ${escapeHtml(x.agreement_reference)}</div>` : ''}</div>
+            <div class="crm-row-actions"><button type="button" class="btn-ghost btn-sm" data-crm-partnership-status="${Number(x.id)}">Update status</button></div></div>`).join('') : crmEmpty('No showroom partnerships have been recorded yet.');
         referralsBox.innerHTML = crmCache.referrals.length ? crmCache.referrals.map((x) => `
             <div class="crm-row"><div class="crm-row-main"><div class="crm-row-title">${escapeHtml(x.customer_name || 'Customer')} → ${escapeHtml(x.dealer_name || 'Showroom')} ${crmPill(x.status, crmToneForStatus(x.status))}</div>
             <div class="crm-row-sub">Referral: ${escapeHtml(x.referral_code)} · Sent: ${escapeHtml(x.sent_at || '—')} · By: ${escapeHtml(x.sent_by || '—')}</div>
-            ${x.confirmation_note ? `<div class="crm-row-note">${escapeHtml(x.confirmation_note)}</div>` : ''}</div></div>`).join('') : crmEmpty('No customer referrals have been sent yet.');
+            ${x.confirmation_note ? `<div class="crm-row-note">${escapeHtml(x.confirmation_note)}</div>` : ''}</div>
+            <div class="crm-row-actions"><button type="button" class="btn-ghost btn-sm" data-crm-referral-status="${Number(x.id)}">Update milestone</button></div></div>`).join('') : crmEmpty('No customer referrals have been sent yet.');
     } catch (err) {
         partnershipsBox.innerHTML = `<span class="settings-status">${escapeHtml(err.message)}</span>`;
         referralsBox.innerHTML = '<span class="settings-status">Referral data could not be loaded.</span>';
@@ -6192,6 +6194,72 @@ function initCrm() {
     );
 
     $('#crmRefreshBtn')?.addEventListener('click', () => crmSwitchTab(crmTab));
+    $('#crmPartnershipAddBtn')?.addEventListener('click', async () => {
+        const dealers = crmCache.dealers || [];
+        if (!dealers.length) await loadCrmDealers().catch(() => {});
+        const dealerId = prompt('Dealer ID for this partnership');
+        if (!dealerId) return;
+        const share = prompt('Partner share % (default 20)', '20');
+        if (share === null) return;
+        const protection = prompt('Referral protection days (blank for none)', '');
+        const notes = prompt('Agreement notes (optional)', '');
+        try {
+            await api('/api/crm/partnerships', { method: 'POST', body: JSON.stringify({
+                dealerId: Number(dealerId),
+                partnerSharePct: Number(share) || 20,
+                protectionDays: protection ? Number(protection) : undefined,
+                agreementNotes: notes || undefined,
+            }) });
+            showToast('Partnership created.');
+            await loadCrmPartnerships();
+        } catch (err) { showToast(err.message || 'Could not create partnership', 'error'); }
+    });
+    $('#crmReferralAddBtn')?.addEventListener('click', async () => {
+        const customers = (await api('/api/customers')).customers || [];
+        const partnerships = crmCache.partnerships || [];
+        if (!partnerships.length) await loadCrmPartnerships().catch(() => {});
+        const customerId = prompt('Customer ID');
+        if (!customerId) return;
+        const partnershipId = prompt('Partnership ID');
+        if (!partnershipId) return;
+        const vehicleInterest = prompt('Vehicle interest (optional)', '');
+        const quoted = prompt('Quoted price RWF (optional)', '');
+        try {
+            await api('/api/crm/referrals', { method: 'POST', body: JSON.stringify({
+                customerId: Number(customerId),
+                partnershipId: Number(partnershipId),
+                vehicleInterest: vehicleInterest || undefined,
+                quotedPriceRwf: quoted ? Number(quoted) : undefined,
+            }) });
+            showToast('Referral sent.');
+            await loadCrmPartnerships();
+        } catch (err) { showToast(err.message || 'Could not send referral', 'error'); }
+    });
+    $('#crmPartnerships')?.addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-crm-partnership-status]');
+        if (!btn) return;
+        const id = Number(btn.dataset.crmPartnershipStatus);
+        const status = prompt('New status: pending, active, suspended, ended');
+        if (!status) return;
+        try {
+            await api(`/api/crm/partnerships/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+            await loadCrmPartnerships();
+            showToast('Partnership updated.');
+        } catch (err) { showToast(err.message || 'Could not update partnership', 'error'); }
+    });
+    $('#crmReferrals')?.addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-crm-referral-status]');
+        if (!btn) return;
+        const id = Number(btn.dataset.crmReferralStatus);
+        const status = prompt('New milestone: accepted, visit_confirmed, purchase_confirmed, declined, expired');
+        if (!status) return;
+        const note = prompt('Confirmation note (required for visit/purchase)') || '';
+        try {
+            await api(`/api/crm/referrals/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, confirmationNote: note }) });
+            await loadCrmPartnerships();
+            showToast('Referral milestone updated.');
+        } catch (err) { showToast(err.message || 'Could not update referral', 'error'); }
+    });
     $('#crmDealerSearch')?.addEventListener('input', renderCrmDealers);
     $('#crmModelSearch')?.addEventListener('input', renderCrmModels);
     $('#crmVehicleSearch')?.addEventListener('input', renderCrmVehicles);
