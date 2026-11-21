@@ -3347,18 +3347,50 @@ async function loadAmbiguousWebhookEvents() {
 
 let selectedWhatsAppConversation = null;
 
+let waConversationFilter = 'all';
+let waConversationSearch = '';
+let waConversationOffset = 0;
+const waConversationPageSize = 50;
+
 async function loadWhatsAppConversations() {
     const list = $('#waConversationList');
     if (!list) return;
+    list.innerHTML = '<span class="settings-status">Loading…</span>';
     try {
-        const data = await api('/api/whatsapp/conversations');
-        const conversations = data.conversations || [];
+        const params = new URLSearchParams();
+        params.set('limit', String(waConversationPageSize));
+        params.set('offset', String(waConversationOffset));
+        const data = await api(`/api/whatsapp/conversations?${params.toString()}`);
+        let conversations = data.conversations || [];
+        // Client-side search filter
+        if (waConversationSearch.trim()) {
+            const q = waConversationSearch.trim().toLowerCase();
+            conversations = conversations.filter((c) =>
+                String(c.customerPhone || '').toLowerCase().includes(q) ||
+                String(c.customerName || '').toLowerCase().includes(q)
+            );
+        }
+        // Client-side status filter
+        if (waConversationFilter === 'unread') {
+            conversations = conversations.filter((c) => Number(c.unreadCount || 0) > 0);
+        } else if (waConversationFilter === 'assigned') {
+            conversations = conversations.filter((c) => c.employeeId && Number(c.employeeId) === (currentSession?.employee?.id || 0));
+        } else if (waConversationFilter === 'unassigned') {
+            conversations = conversations.filter((c) => !c.employeeId);
+        }
         list.innerHTML = conversations.length
             ? conversations.map((c) => `<div class="list-row ${selectedWhatsAppConversation === c.id ? 'is-selected' : ''}" data-wa-conversation="${c.id}"><div class="row-main"><div class="row-title">${escapeHtml(c.customerPhone || 'Unknown')} ${Number(c.unreadCount || 0) > 0 ? `<span class="status-pill status-pending">${Number(c.unreadCount)}</span>` : ''}</div><div class="row-meta">Employee ${escapeHtml(String(c.employeeId || 'unassigned'))} · ${escapeHtml(c.phoneNumberId || 'default number')} · ${escapeHtml(c.status || 'open')}</div></div></div>`).join('')
             : '<span class="settings-status">No conversations recorded yet.</span>';
         list.querySelectorAll('[data-wa-conversation]').forEach((row) => {
             row.addEventListener('click', () => loadWhatsAppConversation(Number(row.dataset.waConversation)));
         });
+        // Pagination controls
+        const prevBtn = $('#waConvPrevBtn');
+        const nextBtn = $('#waConvNextBtn');
+        const pageInfo = $('#waConvPageInfo');
+        if (prevBtn) prevBtn.disabled = waConversationOffset === 0;
+        if (nextBtn) nextBtn.disabled = conversations.length < waConversationPageSize;
+        if (pageInfo) pageInfo.textContent = `Page ${Math.floor(waConversationOffset / waConversationPageSize) + 1}`;
     } catch (err) {
         list.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load conversations')}</span>`;
     }
@@ -3369,6 +3401,38 @@ async function loadWhatsAppConversation(id) {
     enableWhatsAppComposer();
     // Mark as read (best-effort, fire-and-forget).
     api(`/api/whatsapp/conversations/${id}/read`, { method: 'POST' }).catch(() => {});
+    // Render customer details in the right panel.
+    const details = $('#waCustomerDetails');
+    try {
+        const data = await api(`/api/whatsapp/conversations/${id}`);
+        const conv = data.conversation || {};
+        const notes = data.notes || [];
+        const activity = data.activity || [];
+        if (details) {
+            details.innerHTML = `
+                <div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(conv.customerPhone || 'Unknown')}</div><div class="row-meta">Phone: ${escapeHtml(conv.customerPhone || '—')}</div></div></div>
+                <div class="list-row"><div class="row-main"><div class="row-title">Assigned employee</div><div class="row-meta">${escapeHtml(String(conv.employeeId || 'Unassigned'))}</div></div></div>
+                <div class="list-row"><div class="row-main"><div class="row-title">Status</div><div class="row-meta">${escapeHtml(conv.status || 'open')} · ${escapeHtml(conv.handlingMode || 'ai')} handling</div></div></div>
+                <div class="list-row"><div class="row-main"><div class="row-title">Phone number ID</div><div class="row-meta">${escapeHtml(conv.phoneNumberId || 'default')}</div></div></div>
+                <div class="list-row"><div class="row-main"><div class="row-title">Customer record</div><div class="row-meta">${conv.customerId ? `Customer #${conv.customerId}` : 'Not linked'}</div></div></div>
+            `;
+        }
+        const noteList = $('#waConversationNotes');
+        if (noteList) {
+            noteList.innerHTML = notes.length
+                ? notes.map((n) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(n.authorLabel || 'Staff')}</div><div class="row-meta">${escapeHtml(n.created_at || '')}</div><div>${escapeHtml(n.body || '')}</div></div></div>`).join('')
+                : '<span class="settings-status">No internal notes yet.</span>';
+        }
+        const transferHistory = $('#waTransferHistory');
+        if (transferHistory) {
+            const transfers = activity.filter((a) => a.action === 'conversation_transferred');
+            transferHistory.innerHTML = transfers.length
+                ? transfers.map((t) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(t.fromState || '?')} → ${escapeHtml(t.toState || '?')}</div><div class="row-meta">${escapeHtml(t.createdAt || '')} · ${escapeHtml(t.actor || '')}</div></div></div>`).join('')
+                : '<span class="settings-status">No transfers recorded.</span>';
+        }
+    } catch (err) {
+        if (details) details.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load details')}</span>`;
+    }
     const notes = $('#waConversationNotes');
     const thread = $('#waThread');
     const status = $('#waHandlingStatus');
@@ -3662,6 +3726,18 @@ loadWhatsAppInbox = async function () {
 };
 
 $('#waRefreshBtn')?.addEventListener('click', loadWhatsAppInbox);
+$('#waConversationSearch')?.addEventListener('input', (e) => { waConversationSearch = e.target.value; waConversationOffset = 0; loadWhatsAppConversations(); });
+document.querySelectorAll('.wa-filter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.wa-filter-btn').forEach((b) => b.classList.remove('is-active'));
+        btn.classList.add('is-active');
+        waConversationFilter = btn.dataset.waFilter;
+        waConversationOffset = 0;
+        loadWhatsAppConversations();
+    });
+});
+$('#waConvPrevBtn')?.addEventListener('click', () => { waConversationOffset = Math.max(0, waConversationOffset - waConversationPageSize); loadWhatsAppConversations(); });
+$('#waConvNextBtn')?.addEventListener('click', () => { waConversationOffset += waConversationPageSize; loadWhatsAppConversations(); });
 $('#waNumbersRefreshBtn')?.addEventListener('click', loadWhatsAppNumbers);
 $('#waNumberCreateForm')?.addEventListener('submit', async (event) => {
     event.preventDefault();
