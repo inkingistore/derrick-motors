@@ -77,8 +77,8 @@ describe('the CRM view is present in the admin page', () => {
     const js = readAdmin('admin.js');
     expect(html).toMatch(/<a class="nav-item" href="#\/whatsapp" data-view="whatsapp"/);
     expect(js).toContain("sales: ['customers', 'tasks', 'leads', 'whatsapp']");
-    expect(js).toContain("operations: ['customers', 'tasks', 'whatsapp']");
-    expect(js).toContain("finance: ['customers', 'tasks', 'finance']");
+    expect(js).toContain("operations: ['customers', 'tasks', 'whatsapp', 'crm']");
+    expect(js).toContain("finance: ['customers', 'tasks', 'finance', 'loans']");
   });
 
   it('shows an owner-only review panel for ambiguous inbound WhatsApp events', () => {
