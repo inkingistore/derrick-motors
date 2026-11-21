@@ -57,14 +57,17 @@ whatsappRouter.post('/webhook', async (req, res) => {
     console.warn('[WhatsApp] WA_APP_SECRET is not set: webhook signature verification is DISABLED. Add the Meta app secret to reject forged deliveries.');
   }
 
+  const correlationId = crypto.randomUUID();
   try {
     const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
     const digest = crypto.createHash('sha256').update(rawBody || Buffer.from(JSON.stringify(req.body || {}))).digest('hex');
+    console.info(`[WhatsApp][${correlationId}] webhook received, digest=${digest.slice(0, 12)}`);
     const { event, inserted } = await whatsappWebhookEvents.enqueue(digest, req.body || {});
+    console.info(`[WhatsApp][${correlationId}] event ${event.id} ${inserted ? 'enqueued' : 'duplicate'}`);
     if (inserted) await processWhatsAppWebhookEvent(event.id);
     return res.status(200).json({ ok: true, duplicate: !inserted });
   } catch (err) {
-    console.error('[WhatsApp] could not durably accept webhook:', (err as Error)?.message || 'unknown error');
+    console.error(`[WhatsApp][${correlationId}] could not durably accept webhook:`, (err as Error)?.message || 'unknown error');
     // A non-2xx tells Meta it may retry. Never acknowledge an event we failed to persist.
     return res.status(503).json({ error: 'Webhook could not be durably accepted' });
   }
