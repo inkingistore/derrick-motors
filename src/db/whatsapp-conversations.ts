@@ -12,6 +12,8 @@ export interface WhatsAppConversation {
   handlingMode: 'ai' | 'human';
   handlingChangedBy: string | null;
   handlingChangedAt: string | null;
+  lastReadAt: string | null;
+  unreadCount: number;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -19,7 +21,7 @@ export interface WhatsAppConversation {
 
 type Row = {
   id: number; public_id: string; customer_id: number | null; employee_id: number | null; phone_number_id: string | null;
-  customer_phone: string; status: string; handling_mode: string; handling_changed_by: string | null; handling_changed_at: string | null;
+  customer_phone: string; status: string; handling_mode: string; handling_changed_by: string | null; handling_changed_at: string | null; last_read_at: string | null; unread_count?: number;
   created_at: string; updated_at: string; archived_at: string | null;
 };
 
@@ -35,6 +37,8 @@ function shape(r: Row): WhatsAppConversation {
     handlingMode: r.handling_mode === 'human' ? 'human' : 'ai',
     handlingChangedBy: r.handling_changed_by,
     handlingChangedAt: r.handling_changed_at,
+    lastReadAt: r.last_read_at,
+    unreadCount: Number(r.unread_count ?? 0),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     archivedAt: r.archived_at,
@@ -69,9 +73,15 @@ export const whatsappConversations = {
     const rows = await sql.all<Row>('SELECT * FROM whatsapp_conversations WHERE employee_id=? AND archived_at IS NULL ORDER BY updated_at DESC LIMIT ?', [employeeId, Math.min(Math.max(limit, 1), 300)]);
     return rows.map(shape);
   },
-  async listAll(limit = 100) {
-    const rows = await sql.all<Row>('SELECT * FROM whatsapp_conversations WHERE archived_at IS NULL ORDER BY updated_at DESC LIMIT ?', [Math.min(Math.max(limit, 1), 300)]);
+  async listAll(limit = 100, offset = 0) {
+    const safeLimit = Math.min(Math.max(limit, 1), 300);
+    const safeOffset = Math.max(offset, 0);
+    const rows = await sql.all<Row>(`SELECT c.*, (SELECT COUNT(*) FROM whatsapp_messages m WHERE m.conversation_id = c.id AND m.direction = 'inbound' AND (c.last_read_at IS NULL OR m.created_at > c.last_read_at)) AS unread_count FROM whatsapp_conversations c WHERE c.archived_at IS NULL ORDER BY c.updated_at DESC LIMIT ? OFFSET ?`, [safeLimit, safeOffset]);
     return rows.map(shape);
+  },
+  async markRead(id: number) {
+    await sql.run(`UPDATE whatsapp_conversations SET last_read_at = ${sql.nowExpr}, updated_at = ${sql.nowExpr} WHERE id = ?`, [id]);
+    return this.get(id);
   },
   async transfer(id: number, toEmployeeId: number, actor: string, reason?: string | null) {
     const current = await this.get(id);

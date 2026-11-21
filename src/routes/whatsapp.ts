@@ -344,11 +344,23 @@ whatsappRouter.delete('/numbers/:id', requireAdmin, async (req, res) => {
 whatsappRouter.get('/conversations', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
+  const offset = typeof req.query.offset === 'string' ? Number(req.query.offset) : 0;
   const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 300) : 100;
+  const safeOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
   // Sales and operations roles have whatsapp.read and share one team inbox.
   // Customer assignment remains an ownership/follow-up field, not a privacy wall.
-  if (session.isAdmin || session.employeeId) return res.json({ conversations: await whatsappConversations.listAll(safeLimit) });
+  if (session.isAdmin || session.employeeId) return res.json({ conversations: await whatsappConversations.listAll(safeLimit, safeOffset) });
   return res.status(403).json({ error: 'Forbidden' });
+});
+
+whatsappRouter.post('/conversations/:id/read', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin && !session.employeeId) return res.status(403).json({ error: 'Forbidden' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const conversation = await whatsappConversations.markRead(id);
+  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  res.json({ conversation });
 });
 
 whatsappRouter.get('/conversations/:id', requireAdmin, async (req, res) => {

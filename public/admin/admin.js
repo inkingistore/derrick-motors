@@ -3354,7 +3354,7 @@ async function loadWhatsAppConversations() {
         const data = await api('/api/whatsapp/conversations');
         const conversations = data.conversations || [];
         list.innerHTML = conversations.length
-            ? conversations.map((c) => `<div class="list-row" data-wa-conversation="${c.id}"><div class="row-main"><div class="row-title">${escapeHtml(c.customerPhone || 'Unknown')}</div><div class="row-meta">Employee ${escapeHtml(String(c.employeeId || 'unassigned'))} · ${escapeHtml(c.phoneNumberId || 'default number')} · ${escapeHtml(c.status || 'open')}</div></div></div>`).join('')
+            ? conversations.map((c) => `<div class="list-row ${selectedWhatsAppConversation === c.id ? 'is-selected' : ''}" data-wa-conversation="${c.id}"><div class="row-main"><div class="row-title">${escapeHtml(c.customerPhone || 'Unknown')} ${Number(c.unreadCount || 0) > 0 ? `<span class="status-pill status-pending">${Number(c.unreadCount)}</span>` : ''}</div><div class="row-meta">Employee ${escapeHtml(String(c.employeeId || 'unassigned'))} · ${escapeHtml(c.phoneNumberId || 'default number')} · ${escapeHtml(c.status || 'open')}</div></div></div>`).join('')
             : '<span class="settings-status">No conversations recorded yet.</span>';
         list.querySelectorAll('[data-wa-conversation]').forEach((row) => {
             row.addEventListener('click', () => loadWhatsAppConversation(Number(row.dataset.waConversation)));
@@ -3367,6 +3367,8 @@ async function loadWhatsAppConversations() {
 async function loadWhatsAppConversation(id) {
     selectedWhatsAppConversation = id;
     enableWhatsAppComposer();
+    // Mark as read (best-effort, fire-and-forget).
+    api(`/api/whatsapp/conversations/${id}/read`, { method: 'POST' }).catch(() => {});
     const notes = $('#waConversationNotes');
     const thread = $('#waThread');
     const status = $('#waHandlingStatus');
