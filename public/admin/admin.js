@@ -3274,6 +3274,36 @@ async function loadWhatsAppInbox() {
         rows.innerHTML = `<tr><td colspan="5">${escapeHtml(err.message || 'Could not load WhatsApp inbox')}</td></tr>`;
         if (status) status.textContent = 'Unavailable';
     }
+    // Ensure the composer is disabled until a conversation is selected.
+    disableWhatsAppComposer();
+}
+
+function disableWhatsAppComposer() {
+    const input = $('#waReplyInput');
+    const btn = $('#waReplyBtn');
+    const templateBtn = $('#waSendTemplateBtn');
+    const takeover = $('#waTakeoverBtn');
+    const resume = $('#waResumeAiBtn');
+    const thread = $('#waThread');
+    if (input) { input.disabled = true; input.placeholder = 'Select a conversation to reply'; }
+    if (btn) btn.disabled = true;
+    if (templateBtn) templateBtn.disabled = true;
+    if (takeover) takeover.disabled = true;
+    if (resume) resume.disabled = true;
+    if (thread && !selectedWhatsAppConversation) thread.innerHTML = '<span class="settings-status">Select a conversation to view the thread.</span>';
+}
+
+function enableWhatsAppComposer() {
+    const input = $('#waReplyInput');
+    const btn = $('#waReplyBtn');
+    const templateBtn = $('#waSendTemplateBtn');
+    const takeover = $('#waTakeoverBtn');
+    const resume = $('#waResumeAiBtn');
+    if (input) { input.disabled = false; input.placeholder = 'Reply to customer'; }
+    if (btn) btn.disabled = false;
+    if (templateBtn) templateBtn.disabled = false;
+    if (takeover) takeover.disabled = false;
+    if (resume) resume.disabled = false;
 }
 
 async function loadAmbiguousWebhookEvents() {
@@ -3336,6 +3366,7 @@ async function loadWhatsAppConversations() {
 
 async function loadWhatsAppConversation(id) {
     selectedWhatsAppConversation = id;
+    enableWhatsAppComposer();
     const notes = $('#waConversationNotes');
     const thread = $('#waThread');
     const status = $('#waHandlingStatus');
@@ -3346,8 +3377,8 @@ async function loadWhatsAppConversation(id) {
             status.className = `status-pill ${data.conversation?.handlingMode === 'human' ? 'status-pending' : 'status-active'}`;
         }
         if (thread) {
-            const messages = await api(`/api/whatsapp/messages?phone=${encodeURIComponent(data.conversation?.customerPhone || '')}`);
-            const list = (messages.messages || []).slice().sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+            const msgData = await api(`/api/whatsapp/conversations/${id}/messages`);
+            const list = (msgData.messages || []).slice().sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
             thread.innerHTML = list.length
                 ? list.map((m) => `<div class="list-row"><div class="row-main"><div class="row-title">${m.direction === 'inbound' ? 'Customer' : 'DERRICK Motors'}</div><div class="row-meta">${escapeHtml(new Date(m.createdAt).toLocaleString())} · ${escapeHtml(m.deliveryStatus || '')}</div><div>${escapeHtml(m.body || '')}</div></div></div>`).join('')
                 : '<span class="settings-status">No messages yet.</span>';
