@@ -3795,6 +3795,7 @@ const VIEWS = {
     approvals: { title: 'Owner Approval Center', subtitle: 'Owner decisions and verification queue', load: () => loadOwnerApprovals() },
     finance: { title: 'Finance Desk', subtitle: 'Commission receipts, owner-approved shares and payouts', load: () => loadFinanceDesk() },
     loans: { title: 'Bank Loans', subtitle: 'Customer financing applications and bank follow-ups', load: () => loadLoans() },
+    contracts: { title: 'Contract Management', subtitle: 'Customer installment-sale agreements (demo)', load: () => loadContracts() },
 };
 
 let currentView = null;
@@ -6422,3 +6423,151 @@ if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
     });
 }
+/* ===== Contracts (demo) ===== */
+
+let currentContractId = null;
+async function loadContracts() {
+    const rows = $('#contractRows');
+    if (rows) rows.innerHTML = '<tr><td colspan="6">Loading…</td></tr>';
+    try {
+        const data = await api('/api/contracts');
+        const list = data.contracts || [];
+        if ($('#contractCount')) $('#contractCount').textContent = `${list.length} contract${list.length === 1 ? '' : 's'}`;
+        if (rows) rows.innerHTML = list.length ? list.map(c => `<tr>
+            <td><strong>${escapeHtml(c.contractReference)}</strong></td>
+            <td>${escapeHtml(String(c.customerId))}</td>
+            <td>${c.physicalVehicleId == null ? '-' : c.physicalVehicleId}</td>
+            <td>${Number(c.agreedPriceRwf).toLocaleString()}</td>
+            <td><span class="status-pill">${escapeHtml(c.status)}</span>${c.ownerReviewRequired ? ' <span class="muted small">(review)</span>' : ''}</td>
+            <td><button class="btn-ghost btn-sm" data-contract-view="${Number(c.id)}">Open</button>
+                <button class="btn-ghost btn-sm" data-contract-preview="${Number(c.id)}">Preview</button></td>
+        </tr>`).join('') : '<tr><td colspan="6">No contracts yet.</td></tr>';
+    } catch (err) {
+        if (rows) rows.innerHTML = `<tr><td colspan="6" class="error-text">${escapeHtml(err.message || 'Could not load contracts')}</td></tr>`;
+    }
+}
+
+function initContracts() {
+    $('#contractsRefresh')?.addEventListener('click', loadContracts);
+    $('#createDemoContract')?.addEventListener('click', async () => {
+        const status = $('#contractCreateStatus');
+        if (status) status.textContent = 'Creating…';
+        try {
+            const contract = await api('/api/contracts/demo', { method:'POST', body: JSON.stringify({}) });
+            currentContractId = contract.contract.id;
+            if (status) status.textContent = `Created ${contract.contract.contractReference}. Open it below.`;
+            await loadContracts();
+            showContractDetail(currentContractId);
+        } catch (err) {
+            if (status) status.textContent = err.message || 'Failed to create demo contract';
+        }
+    });
+    document.addEventListener('click', async (e) => {
+        const viewBtn = e.target.closest('[data-contract-view]');
+        if (viewBtn) { showContractDetail(Number(viewBtn.dataset.contractView)); return; }
+        const previewBtn = e.target.closest('[data-contract-preview]');
+        if (previewBtn) { window.open(`/contract-preview.html?id=${previewBtn.dataset.contractPreview}`, '_blank'); return; }
+    });
+    $('#btnSubmit')?.addEventListener('click', async () => runContractAction('submit'));
+    $('#btnApprove')?.addEventListener('click', async () => runContractAction('approve'));
+    $('#btnActivate')?.addEventListener('click', async () => runContractAction('activate'));
+    $('#btnPreview')?.addEventListener('click', () => { if (currentContractId) window.open(`/contract-preview.html?id=${currentContractId}`, '_blank'); });
+    $('#btnPay')?.addEventListener('click', async () => runContractAction('pay'));
+    $('#btnReverse')?.addEventListener('click', async () => runReverse());
+    $('#btnRecompute')?.addEventListener('click', async () => runContractAction('recompute'));
+    $('#btnTransfer')?.addEventListener('click', async () => runContractAction('transfer'));
+}
+
+async function showContractDetail(id) {
+    currentContractId = id;
+    const panel = $('#contractDetailPanel');
+    const pre = $('#contractDetail');
+    if (panel) panel.hidden = false;
+    try {
+        const d = await api(`/api/contracts/${id}`);
+        const c = d.contract;
+        const insts = d.installments || [];
+        const pays = d.payments || [];
+        const totalPaid = pays.reduce((s, p) => s + Number(p.amountRwf || 0), 0);
+        const outstanding = Number(c.agreedPriceRwf) - totalPaid;
+        const unallocated = pays.reduce((s, p) => s + Math.max(0, Number(p.amountRwf) - (d.allocations || []).filter(a => a.paymentId === p.id && a.status === 'active').reduce((x, a) => x + Number(a.allocatedAmountRwf), 0)), 0);
+        const fmt = (n) => Number(n).toLocaleString();
+        if (pre) pre.innerHTML = `
+            <div><strong>${escapeHtml(c.contractReference)}</strong> — <span class="status-pill">${escapeHtml(c.status)}</span>${c.ownerReviewRequired ? ' <span class="muted small">(owner review)</span>' : ''}</div>
+            <div class="muted small">Customer ID: ${escapeHtml(String(c.customerId))} · Vehicle ID: ${c.physicalVehicleId == null ? '-' : escapeHtml(String(c.physicalVehicleId))} · Created ${escapeHtml(c.createdAt)}</div>
+            <div style="margin-top:8px"><strong>Price:</strong> ${fmt(c.agreedPriceRwf)} RWF · <strong>Deposit:</strong> ${fmt(c.depositRwf)} RWF · <strong>Paid:</strong> ${fmt(totalPaid)} RWF · <strong>Outstanding:</strong> ${fmt(outstanding)} RWF · <strong>Unallocated credit:</strong> ${fmt(unallocated)} RWF</div>
+            <div><strong>Approval:</strong> ${escapeHtml(c.approvedBy || 'not approved')} ${c.approvedAt ? '(' + escapeHtml(c.approvedAt) + ')' : ''} · <strong>Signed version:</strong> ${c.approvedVersionId == null ? '-' : c.approvedVersionId}</div>
+            <div><strong>Transfer:</strong> ${d.transfers && d.transfers.length ? d.transfers.map(t => escapeHtml(t.status)).join(', ') : 'none'}</div>
+            <div style="margin-top:8px"><strong>Installments (${insts.length})</strong></div>
+            <table class="data-table" style="font-size:12px"><thead><tr><th>#</th><th>Type</th><th>Due</th><th>Amount</th><th>Status</th></tr></thead><tbody>
+                ${insts.map(i => `<tr><td>${i.sequence}</td><td>${escapeHtml(i.installmentType)}</td><td>${escapeHtml(i.dueDate)}</td><td>${fmt(i.amountRwf)}</td><td>${escapeHtml(i.status)}</td></tr>`).join('') || '<tr><td colspan="5">none</td></tr>'}
+            </tbody></table>
+            <div style="margin-top:8px"><strong>Payments (${pays.length})</strong></div>
+            <table class="data-table" style="font-size:12px"><thead><tr><th>Date</th><th>Reference</th><th>Amount</th><th>Status</th></tr></thead><tbody>
+                ${pays.map(p => `<tr><td>${escapeHtml(p.receivedAt)}</td><td>${escapeHtml(p.paymentReference)}</td><td>${fmt(p.amountRwf)}</td><td>${escapeHtml(p.status)}</td></tr>`).join('') || '<tr><td colspan="4">none</td></tr>'}
+            </tbody></table>
+            <div style="margin-top:8px"><strong>Documents:</strong> ${(d.documents||[]).map(x=>escapeHtml(x.language)+'/'+escapeHtml(x.status)).join(', ') || 'none'}</div>
+            <div><strong>Audit events:</strong> ${(d.approvals||[]).length}</div>
+        `;
+    } catch (err) {
+        if (pre) pre.textContent = err.message || 'Failed to load contract';
+    }
+}
+
+async function runContractAction(action) {
+    if (!currentContractId) return;
+    const status = $('#contractActionStatus');
+    if (status) status.textContent = 'Working…';
+    try {
+        const id = currentContractId;
+        if (action === 'submit') await api(`/api/contracts/${id}/submit`, { method:'POST', body: JSON.stringify({}) });
+        else if (action === 'approve') await api(`/api/contracts/${id}/approve`, { method:'POST', body: JSON.stringify({ note:'Owner approved demo contract' }) });
+        else if (action === 'activate') await api(`/api/contracts/${id}/activate`, { method:'POST', body: JSON.stringify({}) });
+        else if (action === 'pay') {
+            const d = await api(`/api/contracts/${id}`);
+            const insts = d.installments || [];
+            const p = await api(`/api/contracts/${id}/payments`, { method:'POST', body: JSON.stringify({ amountRwf: d.contract.agreedPriceRwf, receivedAt: new Date().toISOString(), paymentReference: 'DEMO-PAY-1' }) });
+            for (const inst of insts) {
+                await api(`/api/contracts/${id}/allocations`, { method:'POST', body: JSON.stringify({ paymentId: p.payment.id, installmentId: inst.id, amountRwf: inst.amountRwf }) });
+            }
+        } else if (action === 'recompute') await api(`/api/contracts/${id}/recompute`, { method:'POST', body: JSON.stringify({}) });
+        else if (action === 'transfer') {
+            const d = await api(`/api/contracts/${id}`);
+            const t = await api(`/api/contracts/${id}/transfers`, { method:'POST', body: JSON.stringify({ registeredOwnerType:'individual', registeredOwnerName:'Demo Registered Owner', initiatedBy:'admin' }) });
+            await api(`/api/contracts/transfers/${t.transfer.id}/status`, { method:'PATCH', body: JSON.stringify({ status:'verified', note:'verified' }) });
+            await api(`/api/contracts/transfers/${t.transfer.id}/status`, { method:'PATCH', body: JSON.stringify({ status:'completed', note:'completed' }) });
+        }
+        if (status) status.textContent = `${action} done.`;
+        await loadContracts();
+        showContractDetail(id);
+    } catch (err) {
+        if (status) status.textContent = err.message || 'Action failed';
+    }
+}
+
+async function runReverse() {
+    if (!currentContractId) return;
+    const status = $('#contractActionStatus');
+    const pidStr = prompt('Payment ID to reverse:');
+    if (!pidStr) return;
+    const amountStr = prompt('Reversal amount (RWF):');
+    if (!amountStr) return;
+    const reason = prompt('Reason:');
+    if (!reason) return;
+    if (!confirm('Confirm reversal? This cannot be undone.')) return;
+    if (status) status.textContent = 'Working…';
+    try {
+        await api(`/api/contracts/payments/${Number(pidStr)}/reverse`, { method:'POST', body: JSON.stringify({ reversalType: 'partial', amountRwf: Number(amountStr), reason, idempotencyKey: 'ui-' + Date.now() }) });
+        if (status) status.textContent = 'Reversal recorded.';
+        await loadContracts();
+        showContractDetail(currentContractId);
+    } catch (err) {
+        if (status) status.textContent = err.message || 'Reversal failed';
+    }
+}
+
+window.__loadContracts = loadContracts;
+// hook into init
+const _origInitRouter = initRouter;
+// register load when view switches handled by VIEWS load; ensure initContracts called
+setTimeout(() => { try { initContracts(); } catch (e) {} }, 0);

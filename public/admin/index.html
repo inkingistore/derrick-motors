@@ -90,6 +90,7 @@
                     <div class="nav-group-title">Purchase &amp; Financing</div>
                     <a class="nav-item" href="#/finance" data-view="finance"><i class="fas fa-wallet"></i><span>Finance Desk</span></a>
                     <a class="nav-item owner-only" href="#/loans" data-view="loans"><i class="fas fa-building-columns"></i><span>Loan Applications</span></a>
+                    <a class="nav-item owner-only" href="#/contracts" data-view="contracts"><i class="fas fa-file-contract"></i><span>Contracts</span></a>
                 </div>
 
                 <div class="nav-group">
@@ -525,6 +526,27 @@
                         <label class="customer-notes-field">Notes<textarea name="notes" rows="2" maxlength="3000"></textarea></label>
                         <div class="customer-form-actions"><button class="btn-primary" type="submit">Create loan application</button><span id="loanCreateStatus" class="muted small" role="status"></span></div>
                     </form></div>
+                </section>
+
+                <!-- ===== Contracts ===== -->
+                <section class="view" id="view-contracts" hidden>
+                    <div class="view-head"><div><h2>Contract Management (Demo)</h2><p class="muted">Derrick Motors customer installment-sale agreements. Demo data only.</p></div><button class="btn-ghost" id="contractsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="notice"><i class="fas fa-info-circle"></i><div><strong>Demo only.</strong> Sample contracts are labelled DEMO — NOT A REAL AGREEMENT. No production data is affected.</div></div>
+                    <div class="panel"><div class="panel-head"><h3>Contracts</h3><span class="muted small" id="contractCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Vehicle</th><th>Price (RWF)</th><th>Status</th><th>Action</th></tr></thead><tbody id="contractRows"><tr><td colspan="6">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Create demo contract</h3></div><div class="customer-form-actions"><button class="btn-primary" id="createDemoContract">Create demo contract (Jean Claude N. · BYD Song Plus EV)</button><span id="contractCreateStatus" class="muted small" role="status"></span></div></div>
+                    <div class="panel" id="contractDetailPanel" hidden><div class="panel-head"><h3>Contract detail</h3></div><pre id="contractDetail" class="muted small" style="white-space:pre-wrap"></pre>
+                        <div class="customer-form-actions">
+                            <button class="btn-ghost btn-sm" id="btnSubmit">Submit</button>
+                            <button class="btn-ghost btn-sm" id="btnApprove">Approve (owner)</button>
+                            <button class="btn-ghost btn-sm" id="btnActivate">Activate</button>
+                            <button class="btn-ghost btn-sm" id="btnPreview">Preview document</button>
+                            <button class="btn-ghost btn-sm" id="btnPay">Record full payment</button>
+                            <button class="btn-ghost btn-sm" id="btnReverse">Reverse a payment (owner)</button>
+                            <button class="btn-ghost btn-sm" id="btnRecompute">Recompute</button>
+                            <button class="btn-ghost btn-sm" id="btnTransfer">Complete transfer</button>
+                        </div>
+                        <span id="contractActionStatus" class="muted small" role="status"></span>
+                    </div>
                 </section>
 
                 <!-- ===== Test Drives ===== -->

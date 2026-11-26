@@ -1,0 +1,1 @@
+/* Contracts view (demo) — loaded by admin.html */

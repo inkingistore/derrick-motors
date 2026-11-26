@@ -34,10 +34,12 @@ import { ensureWorkSchema } from './db/work-schema';
 import { tasksRouter } from './routes/tasks';
 import { financeRouter } from './routes/finance';
 import { loansRouter } from './routes/loans';
+import { contractsRouter } from './routes/contracts';
 import { reportsRouter } from './routes/reports';
 import { ensureWhatsAppSchema } from './db/whatsapp-schema';
 import { ensureBrokerApplicationSchema } from './db/broker-application-schema';
 import { ensureVehicleRequestSchema } from './db/vehicle-request-schema';
+import { ensureContractSchema } from './db/contract-schema';
 import { ownerApprovalsRouter } from './routes/owner-approvals';
 import { showroomPartnershipsRouter } from './routes/showroom-partnerships';
 
@@ -218,12 +220,14 @@ export function createApp(): Express {
   ensureWhatsAppSchema();
   ensureBrokerApplicationSchema();
   ensureVehicleRequestSchema();
+  ensureContractSchema();
   app.use('/api/crm', crmRouter);
   app.use('/api/vehicle-requests', vehicleRequestsRouter);
   app.use('/api/customers', customersRouter);
   app.use('/api/tasks', tasksRouter);
   app.use('/api/finance', financeRouter);
   app.use('/api/loans', loansRouter);
+app.use('/api/contracts', contractsRouter);
   app.use('/api/reports', reportsRouter);
   app.use('/api/owner-approvals', ownerApprovalsRouter);
   app.use('/api/showroom-partnerships', showroomPartnershipsRouter);

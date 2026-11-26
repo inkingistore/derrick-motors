@@ -34,6 +34,17 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 
 const REQUIRED_TABLES = [
+  'contract_sequences',
+  'contracts',
+  'contract_versions',
+  'contract_installments',
+  'contract_payments',
+  'contract_payment_allocations',
+  'contract_payment_reversals',
+  'contract_documents',
+  'contract_approval_history',
+  'contract_ownership_transfers',
+  'contract_commission_links',
   'customers',
   'customer_consent_events',
   'customer_roles',
@@ -232,6 +243,7 @@ async function main(): Promise<void> {
     'WhatsApp schema',
     'broker application schema',
     'vehicle request schema',
+    'contract schema',
   ];
   if (flags.has('--dry-run')) {
     console.log('[migrate] dry run; would apply in this order:');
@@ -249,12 +261,14 @@ async function main(): Promise<void> {
   const { ensureWhatsAppSchema } = await import('../src/db/whatsapp-schema.js');
   const { ensureBrokerApplicationSchema } = await import('../src/db/broker-application-schema.js');
   const { ensureVehicleRequestSchema } = await import('../src/db/vehicle-request-schema.js');
+  const { ensureContractSchema } = await import('../src/db/contract-schema.js');
 
   ensureEmployeeSchema();
   ensureWorkSchema();
   ensureWhatsAppSchema();
   ensureBrokerApplicationSchema();
   ensureVehicleRequestSchema();
+  ensureContractSchema();
 
   // The first query drains the init chain; each task runs under the driver's
   // transaction-scoped advisory lock.
