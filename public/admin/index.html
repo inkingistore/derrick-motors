@@ -18,6 +18,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="stylesheet" href="/admin/admin.css">
+    <link rel="stylesheet" href="/admin/contracts.css">
 </head>
 <body>
 
@@ -530,11 +531,36 @@
 
                 <!-- ===== Contracts ===== -->
                 <section class="view" id="view-contracts" hidden>
-                    <div class="view-head"><div><h2>Contract Management (Demo)</h2><p class="muted">Derrick Motors customer installment-sale agreements. Demo data only.</p></div><button class="btn-ghost" id="contractsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
-                    <div class="notice"><i class="fas fa-info-circle"></i><div><strong>Demo only.</strong> Sample contracts are labelled DEMO — NOT A REAL AGREEMENT. No production data is affected.</div></div>
-                    <div class="panel"><div class="panel-head"><h3>Contracts</h3><span class="muted small" id="contractCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Vehicle</th><th>Price (RWF)</th><th>Status</th><th>Action</th></tr></thead><tbody id="contractRows"><tr><td colspan="6">Loading…</td></tr></tbody></table></div></div>
-                    <div class="panel"><div class="panel-head"><h3>Create demo contract</h3></div><div class="customer-form-actions"><button class="btn-primary" id="createDemoContract">Create demo contract (Jean Claude N. · BYD Song Plus EV)</button><span id="contractCreateStatus" class="muted small" role="status"></span></div></div>
-                    <div class="panel" id="contractDetailPanel" hidden><div class="panel-head"><h3>Contract detail</h3></div><pre id="contractDetail" class="muted small" style="white-space:pre-wrap"></pre>
+                    <div class="view-head"><div><h2>Contract Management</h2><p class="muted">Derrick Motors customer installment-sale agreements.</p></div><button class="btn-ghost" id="contractsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="contract-kpi-grid" id="contractKpis"></div>
+                    <div class="panel"><div class="panel-head"><h3>Contracts</h3><span class="muted small" id="contractCount"></span></div>
+                        <div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap">
+                            <input type="text" id="contractSearch" placeholder="Search reference..." style="flex:1;min-width:160px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-soft);color:var(--text)">
+                            <select id="contractStatusFilter" style="padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-soft);color:var(--text)">
+                                <option value="">All statuses</option>
+                                <option value="draft">Draft</option>
+                                <option value="pending_approval">Pending approval</option>
+                                <option value="approved">Approved</option>
+                                <option value="signed">Signed</option>
+                                <option value="active">Active</option>
+                                <option value="fully_paid">Fully paid</option>
+                                <option value="ownership_transferred">Ownership transferred</option>
+                                <option value="cancelled">Cancelled</option>
+                                <option value="archived">Archived</option>
+                            </select>
+                        </div>
+                        <div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Vehicle</th><th>Price (RWF)</th><th>Paid (RWF)</th><th>Outstanding (RWF)</th><th>Status</th><th>Actions</th></tr></thead><tbody id="contractRows"><tr><td colspan="8">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Create demo contract</h3></div><div class="customer-form-actions"><button class="btn-primary" id="createDemoContract">Create demo contract (Jean Claude N. · BYD Song Plus EV)</button><button class="btn-ghost" id="viewSampleContract">View sample contract (read-only)</button><span id="contractCreateStatus" class="muted small" role="status"></span></div></div>
+                    <div class="panel" id="contractDetailPanel" hidden>
+                        <div class="panel-head"><h3>Contract detail</h3></div>
+                        <div class="contract-detail-tabs" id="contractTabs">
+                            <button class="active" data-tab="overview">Overview</button>
+                            <button data-tab="financial">Financial</button>
+                            <button data-tab="installments">Installments</button>
+                            <button data-tab="payments">Payments</button>
+                            <button data-tab="audit">Audit</button>
+                        </div>
+                        <div id="contractDetail" class="muted small" style="white-space:pre-wrap"></div>
                         <div class="customer-form-actions">
                             <button class="btn-ghost btn-sm" id="btnSubmit">Submit</button>
                             <button class="btn-ghost btn-sm" id="btnApprove">Approve (owner)</button>
@@ -548,6 +574,16 @@
                         <span id="contractActionStatus" class="muted small" role="status"></span>
                     </div>
                 </section>
+                <div class="contract-modal-backdrop" id="reverseModal">
+                    <div class="contract-modal">
+                        <h3>Reverse payment (owner)</h3>
+                        <div class="form-row"><label>Payment ID<input id="revPaymentId" type="number" min="1"></label></div>
+                        <div class="form-row"><label>Amount (RWF)<input id="revAmount" type="number" min="1"></label></div>
+                        <div class="form-row"><label>Reason<textarea id="revReason" rows="2"></textarea></label></div>
+                        <div class="actions"><button class="btn-ghost" id="revCancel">Cancel</button><button class="btn-primary" id="revSubmit">Reverse</button></div>
+                        <span id="revStatus" class="muted small" role="status"></span>
+                    </div>
+                </div>
 
                 <!-- ===== Test Drives ===== -->
                 <section class="view" id="view-testdrives" hidden>

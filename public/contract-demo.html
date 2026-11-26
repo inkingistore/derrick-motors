@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Derrick Motors — Sample Contract (DEMO)</title>
+<style>
+  body { font-family: 'Times New Roman', serif; max-width: 820px; margin: 24px auto; padding: 0 24px; color: #111; line-height: 1.5; }
+  h1 { text-align: center; font-size: 20px; margin-bottom: 4px; }
+  h2 { font-size: 15px; margin-top: 18px; border-bottom: 1px solid #999; padding-bottom: 2px; }
+  .demo { background: #fff3cd; border: 1px solid #ffeeba; padding: 8px 12px; margin-bottom: 16px; font-weight: bold; text-align: center; }
+  .muted { color: #555; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+  th, td { border: 1px solid #999; padding: 6px 8px; font-size: 13px; }
+  th { background: #f2f2f2; }
+  .sig { margin-top: 40px; display: flex; justify-content: space-between; gap: 24px; }
+  .sig div { flex: 1; border-top: 1px solid #000; padding-top: 6px; font-size: 12px; }
+  .annex { margin-top: 24px; }
+  .legal { font-style: italic; color: #666; font-size: 12px; }
+  .sim { color: #856404; font-size: 12px; font-style: italic; }
+  @media print { body { margin: 0; } }
+</style>
+</head>
+<body>
+<div class="demo">DEMO — NOT A REAL AGREEMENT (read-only sample, no production data)</div>
+<div id="content"></div>
+<script>
+(function() {
+    const fmt = (n) => Number(n).toLocaleString();
+    const escape = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    // Fictional fixture data — never written to any database.
+    const contract = {
+        contractReference: 'CTR-DEMO-000001',
+        createdAt: '2026-01-15',
+        customerId: 'DEMO-CUSTOMER',
+        customerName: 'Jean Claude N.',
+        physicalVehicleId: 'DEMO-VEHICLE',
+        agreedPriceRwf: 28000000,
+        depositRwf: 8000000,
+        status: 'active (simulated)',
+    };
+    const installments = [];
+    installments.push({ sequence: 1, installmentType: 'deposit', dueDate: '2026-01-15', amountRwf: 8000000, status: 'paid (simulated)' });
+    for (let i = 1; i <= 20; i++) {
+        const d = new Date('2026-02-15');
+        d.setMonth(d.getMonth() + (i - 1));
+        installments.push({ sequence: i + 1, installmentType: 'monthly', dueDate: d.toISOString().slice(0,10), amountRwf: 1000000, status: i <= 3 ? 'paid (simulated)' : 'scheduled' });
+    }
+    const payments = [
+        { receivedAt: '2026-01-15', paymentReference: 'DEMO-DEP-1', amountRwf: 8000000, status: 'recorded' },
+        { receivedAt: '2026-02-15', paymentReference: 'DEMO-INST-1', amountRwf: 1000000, status: 'recorded' },
+        { receivedAt: '2026-03-15', paymentReference: 'DEMO-INST-2', amountRwf: 1000000, status: 'recorded' },
+        { receivedAt: '2026-04-15', paymentReference: 'DEMO-INST-3', amountRwf: 1000000, status: 'recorded' },
+    ];
+    const totalPaid = payments.reduce((s, p) => s + p.amountRwf, 0);
+    const outstanding = contract.agreedPriceRwf - totalPaid;
+
+    const rows = installments.map(i => `<tr><td>${i.sequence}</td><td>${escape(i.installmentType)}</td><td>${escape(i.dueDate)}</td><td style="text-align:right">${fmt(i.amountRwf)} RWF</td><td>${escape(i.status)}</td></tr>`).join('');
+    const payRows = payments.map(p => `<tr><td>${escape(p.receivedAt)}</td><td>${escape(p.paymentReference)}</td><td style="text-align:right">${fmt(p.amountRwf)} RWF</td><td>${escape(p.status)}</td></tr>`).join('');
+
+    document.getElementById('content').innerHTML = `
+        <h1>DERRICK MOTORS</h1>
+        <p class="muted" style="text-align:center">Customer Installment-Sale Agreement (DEMO — NOT A REAL AGREEMENT, read-only)</p>
+        <p><strong>Contract reference:</strong> ${escape(contract.contractReference)} &nbsp; <strong>Date:</strong> ${escape(contract.createdAt)} &nbsp; <strong>Status:</strong> ${escape(contract.status)} <span class="sim">(simulated)</span></p>
+
+        <h2>1. Parties to the agreement</h2>
+        <p>Buyer: ${escape(contract.customerName)} (Demo Customer ID). Seller: Derrick Motors, represented by an authorized representative. <span class="legal">LEGAL REVIEW REQUIRED — party identification details to be completed.</span></p>
+
+        <h2>2. Vehicle identification and description</h2>
+        <p>Vehicle: BYD Song Plus EV, Year 2024 (Demo Vehicle ID). <span class="legal">LEGAL REVIEW REQUIRED — full VIN/chassis/registration details to be inserted from the vehicle record.</span></p>
+
+        <h2>3. Total selling price</h2>
+        <p>Total selling price: <strong>${fmt(contract.agreedPriceRwf)} RWF</strong>.</p>
+
+        <h2>4. Deposit and payment schedule</h2>
+        <p>Deposit: ${fmt(contract.depositRwf)} RWF. Balance: ${fmt(contract.agreedPriceRwf - contract.depositRwf)} RWF in 20 monthly installments of 1,000,000 RWF.</p>
+        <table><thead><tr><th>#</th><th>Type</th><th>Due date</th><th>Amount (RWF)</th><th>Status</th></tr></thead><tbody>${rows}</tbody>
+        <tfoot><tr><th colspan="3">Total</th><th style="text-align:right">${fmt(contract.agreedPriceRwf)} RWF</th><th></th></tr></tfoot></table>
+
+        <h2>5. Customer obligations</h2>
+        <p>The customer shall pay all installments on their due dates, maintain the vehicle, and comply with all terms. <span class="legal">LEGAL REVIEW REQUIRED.</span></p>
+
+        <h2>6. Derrick Motors obligations</h2>
+        <p>Derrick Motors shall deliver the vehicle in agreed condition and provide documentation. <span class="legal">LEGAL REVIEW REQUIRED.</span></p>
+
+        <h2>7. Late payment and default provisions</h2>
+        <p>Failure to pay within the agreed grace period may result in repossession or termination. <span class="legal">LEGAL REVIEW REQUIRED — no automatic repossession without legal process.</span></p>
+
+        <h2>8. Termination and refund provisions</h2>
+        <p>Termination and refunds are subject to owner approval. <span class="legal">LEGAL REVIEW REQUIRED.</span></p>
+
+        <h2>9. Vehicle handover conditions</h2>
+        <p>Handover occurs only after the agreed deposit and initial conditions are met, recorded in Annex A. <span class="legal">LEGAL REVIEW REQUIRED.</span> <span class="sim">(simulated: handover pending)</span></p>
+
+        <h2>10. Registered owner's role and authorization</h2>
+        <p>A third party may remain the registered owner pending transfer. Their authorization and undertaking are recorded in Annex B. Full payment does not automatically transfer ownership. <span class="legal">LEGAL REVIEW REQUIRED.</span></p>
+
+        <h2>11. Ownership transfer after full payment</h2>
+        <p>Ownership transfer is a separate legal event, completed only after full payment and explicit owner approval. <span class="sim">(simulated: not yet eligible)</span></p>
+
+        <h2>12. Dispute resolution</h2>
+        <p>Disputes shall be resolved through negotiation, then mediation/arbitration. <span class="legal">LEGAL REVIEW REQUIRED.</span></p>
+
+        <h2>13. Governing law</h2>
+        <p>This agreement is governed by the laws of Rwanda. <span class="legal">LEGAL REVIEW REQUIRED.</span></p>
+
+        <h2>Signatures</h2>
+        <div class="sig">
+            <div>Customer signature<br><span class="muted">Date: __________</span></div>
+            <div>Authorized Derrick Motors representative<br><span class="muted">Date: __________</span></div>
+        </div>
+
+        <div class="annex">
+            <h2>Annex A — Vehicle Handover Report</h2>
+            <p>Record of vehicle condition, accessories, keys, and handover date. <span class="legal">LEGAL REVIEW REQUIRED.</span></p>
+            <table><thead><tr><th>Item</th><th>Condition</th></tr></thead><tbody>
+                <tr><td>Exterior</td><td>____________</td></tr>
+                <tr><td>Interior</td><td>____________</td></tr>
+                <tr><td>Keys/remotes</td><td>____________</td></tr>
+                <tr><td>Handover date</td><td>____________</td></tr>
+            </tbody></table>
+        </div>
+
+        <div class="annex">
+            <h2>Annex B — Registered Owner Authorization and Transfer Undertaking</h2>
+            <p>Authorization by the registered owner and undertaking to transfer ownership after full payment. <span class="legal">LEGAL REVIEW REQUIRED.</span></p>
+            <p class="sim">(simulated: no transfer records)</p>
+        </div>
+
+        <h2>Approval workflow (simulated)</h2>
+        <p class="sim">Draft → Submitted → Approved (owner) → Signed (en + rw) → Activated → Fully paid → Ownership transferred. (simulated statuses; no real operations performed)</p>
+
+        <h2>Payment history (simulated)</h2>
+        ${payments.length ? `<table><thead><tr><th>Date</th><th>Reference</th><th>Amount (RWF)</th><th>Status</th></tr></thead><tbody>${payRows}</tbody>
+        <tfoot><tr><th colspan="2">Total paid (simulated)</th><th style="text-align:right">${fmt(totalPaid)} RWF</th><th>Outstanding ${fmt(outstanding)} RWF</th></tr></tfoot></table>` : '<p>No payments.</p>'}
+
+        <p class="muted" style="margin-top:24px">Generated as a read-only demo. DEMO — NOT A REAL AGREEMENT. No production data was accessed or modified.</p>
+    `;
+})();
+</script>
+</body>
+</html>
