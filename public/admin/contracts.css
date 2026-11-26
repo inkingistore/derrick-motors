@@ -33,6 +33,7 @@
 .nav-group.collapsed .nav-group-title::after { transform: rotate(-90deg); }
 .nav-group.collapsed .nav-item { display: none; }
 .breadcrumb { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text-muted); margin-bottom: 10px; flex-wrap: wrap; }
+.app-header .breadcrumb { margin-bottom: 0; }
 .breadcrumb a { color: var(--text-muted); text-decoration: none; }
 .breadcrumb a:hover { color: var(--primary); }
 .breadcrumb .sep { opacity: .5; }
