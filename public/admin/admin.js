@@ -3787,7 +3787,7 @@ const VIEWS = {
     catalogue: { title: 'EV Catalogue & Imports', subtitle: 'Discover and import EV drafts', load: () => { if (window.__loadDiscovery) window.__loadDiscovery(); } },
 
     crm: { title: 'CRM', subtitle: 'Dealers, models, vehicles and offers', load: () => { if (window.__loadCrm) window.__loadCrm(); } },
-    ai: { title: 'AI Tools', subtitle: 'Scrape and enrich inventory', load: () => { if (window.__loadScrapedSites) window.__loadScrapedSites(); } },
+    ai: { title: 'Vehicle Scraper & Imports', subtitle: 'Source and import vehicles', load: () => { if (window.__loadScrapedSites) window.__loadScrapedSites(); } },
     reports: { title: 'Reports & Analytics', subtitle: 'Computed from live records', load: () => loadReports() },
     settings: { title: 'Website Settings', subtitle: 'Your public site', load: () => { loadSettings(); loadCategories(); } },
     system: { title: 'System Settings', subtitle: 'Integrations and health', load: () => loadSystem() },
