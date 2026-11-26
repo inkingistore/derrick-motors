@@ -4518,6 +4518,10 @@ function initCustomers() {
         const button = form.querySelector('button[type="submit"]');
         const status = $('#customerCreateStatus');
         const payload = Object.fromEntries(new FormData(form).entries());
+        if (payload.budgetMin && payload.budgetMax && Number(payload.budgetMin) > Number(payload.budgetMax)) {
+            if (status) status.textContent = 'Minimum budget cannot exceed maximum budget.';
+            return;
+        }
         button.disabled = true;
         if (status) status.textContent = 'Saving…';
         try {
