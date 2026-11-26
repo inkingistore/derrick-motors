@@ -6626,3 +6626,96 @@ window.__loadContracts = loadContracts;
 const _origInitRouter = initRouter;
 // register load when view switches handled by VIEWS load; ensure initContracts called
 setTimeout(() => { try { initContracts(); } catch (e) {} }, 0);
+/* ===== Sidebar groups collapsible + breadcrumbs ===== */
+(function initSidebarGroups() {
+    const state = JSON.parse(localStorage.getItem('sidebarGroups') || '{}');
+    document.querySelectorAll('.nav-group').forEach((g, idx) => {
+        const title = g.querySelector('.nav-group-title');
+        const key = title ? title.textContent.trim() : String(idx);
+        if (state[key] === 'collapsed') g.classList.add('collapsed');
+        if (title) title.addEventListener('click', () => {
+            g.classList.toggle('collapsed');
+            state[key] = g.classList.contains('collapsed') ? 'collapsed' : 'expanded';
+            localStorage.setItem('sidebarGroups', JSON.stringify(state));
+        });
+    });
+})();
+
+function updateBreadcrumb(name) {
+    const el = document.getElementById('breadcrumb');
+    if (!el) return;
+    const meta = (window.VIEWS && VIEWS[name]) ? VIEWS[name] : { title: name };
+    el.innerHTML = `<a href="#/dashboard">Home</a><span class="sep">/</span><span>${escapeHtml(meta.title || name)}</span>`;
+}
+
+const _origSwitchView2 = switchView;
+// wrap switchView to update breadcrumb
+const _switchViewOrig = switchView;
+switchView = function(name, options) {
+    _switchViewOrig(name, options);
+    try { updateBreadcrumb(name); } catch (e) {}
+};
+/* ===== Contract wizard ===== */
+let wizStep = 1;
+function showWizStep(n) {
+    wizStep = n;
+    document.querySelectorAll('#wizardSteps .wizard-step').forEach(s => {
+        const sn = Number(s.dataset.step);
+        s.classList.toggle('active', sn === n);
+        s.classList.toggle('done', sn < n);
+    });
+    document.querySelectorAll('#wizardModal .wizard-panel').forEach(p => {
+        p.classList.toggle('active', Number(p.dataset.panel) === n);
+    });
+    $('#wizPrev').style.display = n > 1 ? '' : 'none';
+    $('#wizNext').style.display = n < 4 ? '' : 'none';
+    $('#wizSubmit').hidden = n !== 4;
+    if (n === 4) {
+        const summary = $('#wizSummary');
+        if (summary) summary.textContent = `Customer: ${$('#wizCustomerId')?.value}, Vehicle: ${$('#wizVehicleId')?.value || '-'}, Price: ${$('#wizPrice')?.value}, Deposit: ${$('#wizDeposit')?.value}, Term: ${$('#wizTerm')?.value} months, Start: ${$('#wizStart')?.value}`;
+    }
+}
+function openWizard() {
+    wizStep = 1;
+    showWizStep(1);
+    const m = $('#wizardModal');
+    if (m) m.classList.add('open');
+}
+function closeWizard() {
+    const m = $('#wizardModal');
+    if (m) m.classList.remove('open');
+}
+async function submitWizard() {
+    const status = $('#wizStatus');
+    const btn = $('#wizSubmit');
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = 'Creating…';
+    try {
+        const body = {
+            customerId: Number($('#wizCustomerId')?.value),
+            physicalVehicleId: $('#wizVehicleId')?.value ? Number($('#wizVehicleId').value) : null,
+            agreedPriceRwf: Number($('#wizPrice')?.value),
+            depositRwf: Number($('#wizDeposit')?.value || 0),
+            termMonths: Number($('#wizTerm')?.value),
+            startDate: $('#wizStart')?.value || new Date().toISOString().slice(0,10),
+            languagePrimary: 'en',
+        };
+        const c = await api('/api/contracts', { method:'POST', body: JSON.stringify(body) });
+        if (status) status.textContent = `Created ${c.contract.contractReference}`;
+        closeWizard();
+        await loadContracts();
+        showContractDetail(c.contract.id);
+    } catch (err) {
+        if (status) status.textContent = err.message || 'Failed';
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+// wire
+document.addEventListener('DOMContentLoaded', () => {
+    $('#openContractWizard')?.addEventListener('click', openWizard);
+    $('#wizPrev')?.addEventListener('click', () => showWizStep(Math.max(1, wizStep - 1)));
+    $('#wizNext')?.addEventListener('click', () => showWizStep(Math.min(4, wizStep + 1)));
+    $('#wizCancel')?.addEventListener('click', closeWizard);
+    $('#wizSubmit')?.addEventListener('click', submitWizard);
+});

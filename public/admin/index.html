@@ -117,6 +117,7 @@
                 </button>
                 <div class="app-title">
                     <h1 id="pageTitle">Dashboard</h1>
+                    <div id="breadcrumb" class="breadcrumb"></div>
                     <p id="pageSubtitle"></p>
                 </div>
                 <div class="app-header-actions">
@@ -550,7 +551,7 @@
                             </select>
                         </div>
                         <div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Vehicle</th><th>Price (RWF)</th><th>Paid (RWF)</th><th>Outstanding (RWF)</th><th>Status</th><th>Actions</th></tr></thead><tbody id="contractRows"><tr><td colspan="8">Loading…</td></tr></tbody></table></div></div>
-                    <div class="panel"><div class="panel-head"><h3>Create demo contract</h3></div><div class="customer-form-actions"><button class="btn-primary" id="createDemoContract">Create demo contract (Jean Claude N. · BYD Song Plus EV)</button><button class="btn-ghost" id="viewSampleContract">View sample contract (read-only)</button><span id="contractCreateStatus" class="muted small" role="status"></span></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Create demo contract</h3></div><div class="customer-form-actions"><button class="btn-primary" id="createDemoContract">Create demo contract (Jean Claude N. · BYD Song Plus EV)</button><button class="btn-ghost" id="viewSampleContract">View sample contract (read-only)</button><button class="btn-ghost" id="openContractWizard">New Contract Wizard</button><span id="contractCreateStatus" class="muted small" role="status"></span></div></div>
                     <div class="panel" id="contractDetailPanel" hidden>
                         <div class="panel-head"><h3>Contract detail</h3></div>
                         <div class="contract-detail-tabs" id="contractTabs">
@@ -582,6 +583,40 @@
                         <div class="form-row"><label>Reason<textarea id="revReason" rows="2"></textarea></label></div>
                         <div class="actions"><button class="btn-ghost" id="revCancel">Cancel</button><button class="btn-primary" id="revSubmit">Reverse</button></div>
                         <span id="revStatus" class="muted small" role="status"></span>
+                    </div>
+                </div>
+                <div class="contract-modal-backdrop" id="wizardModal">
+                    <div class="contract-modal" style="max-width:640px">
+                        <h3>Contract Creation Wizard</h3>
+                        <div class="wizard-steps" id="wizardSteps">
+                            <span class="wizard-step active" data-step="1">1. Customer</span>
+                            <span class="wizard-step" data-step="2">2. Vehicle</span>
+                            <span class="wizard-step" data-step="3">3. Terms</span>
+                            <span class="wizard-step" data-step="4">4. Review</span>
+                        </div>
+                        <div class="wizard-panel active" data-panel="1">
+                            <div class="form-row"><label>Customer ID<input id="wizCustomerId" type="number" min="1"></label></div>
+                            <div class="muted small">Enter an existing CRM customer ID. (Search integration pending.)</div>
+                        </div>
+                        <div class="wizard-panel" data-panel="2">
+                            <div class="form-row"><label>Physical Vehicle ID (optional)<input id="wizVehicleId" type="number" min="1"></label></div>
+                        </div>
+                        <div class="wizard-panel" data-panel="3">
+                            <div class="form-row"><label>Selling price (RWF)<input id="wizPrice" type="number" min="1"></label></div>
+                            <div class="form-row"><label>Deposit (RWF)<input id="wizDeposit" type="number" min="0"></label></div>
+                            <div class="form-row"><label>Term (months)<input id="wizTerm" type="number" min="1"></label></div>
+                            <div class="form-row"><label>Start date<input id="wizStart" type="date"></label></div>
+                        </div>
+                        <div class="wizard-panel" data-panel="4">
+                            <div id="wizSummary" class="muted small"></div>
+                        </div>
+                        <div class="actions" style="display:flex;gap:8px;justify-content:space-between;margin-top:12px">
+                            <button class="btn-ghost" id="wizPrev">Previous</button>
+                            <button class="btn-ghost" id="wizNext">Next</button>
+                            <button class="btn-primary" id="wizSubmit" hidden>Submit contract</button>
+                            <button class="btn-ghost" id="wizCancel">Cancel</button>
+                        </div>
+                        <span id="wizStatus" class="muted small" role="status"></span>
                     </div>
                 </div>
 
