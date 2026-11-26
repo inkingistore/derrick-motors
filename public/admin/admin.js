@@ -3780,22 +3780,22 @@ const VIEWS = {
     'vehicle-requests': { title: 'Vehicle Requests', subtitle: 'Broker vehicle requests and selected channels', load: () => loadVehicleRequests() },
     customers: { title: 'Customers', subtitle: 'Canonical customer profiles. Original inquiries remain preserved separately.', load: () => loadCustomers() },
     tasks: { title: 'Tasks & Reminders', subtitle: 'Follow-ups inside the customer workspace', section: 'customers', load: () => loadCustomers() },
-    leads: { title: 'Customer Inquiries', subtitle: 'Original inquiries saved by the AI assistant', load: () => { if (window.__loadLeads) window.__loadLeads(); } },
+    leads: { title: 'Leads & Follow-ups', subtitle: 'Original inquiries saved by the AI assistant', load: () => { if (window.__loadLeads) window.__loadLeads(); } },
     whatsapp: { title: 'WhatsApp Inbox', subtitle: 'Official WhatsApp Business conversations', load: () => loadWhatsAppInbox() },
     testdrives: { title: 'Test Drives', subtitle: 'Filtered view of customer leads', load: () => loadTestDrives() },
-    charging: { title: 'EV Charging Stations', subtitle: 'Source status and sync health', load: () => { if (window.__loadCharging) window.__loadCharging(); } },
+    charging: { title: 'Charging Stations', subtitle: 'Source status and sync health', load: () => { if (window.__loadCharging) window.__loadCharging(); } },
     catalogue: { title: 'EV Catalogue & Imports', subtitle: 'Discover and import EV drafts', load: () => { if (window.__loadDiscovery) window.__loadDiscovery(); } },
 
-    crm: { title: 'CRM', subtitle: 'Dealers, models, vehicles and offers', load: () => { if (window.__loadCrm) window.__loadCrm(); } },
+    crm: { title: 'Dealers & Partners', subtitle: 'Dealers, models, vehicles and offers', load: () => { if (window.__loadCrm) window.__loadCrm(); } },
     ai: { title: 'Vehicle Scraper & Imports', subtitle: 'Source and import vehicles', load: () => { if (window.__loadScrapedSites) window.__loadScrapedSites(); } },
     reports: { title: 'Reports & Analytics', subtitle: 'Computed from live records', load: () => loadReports() },
     settings: { title: 'Website Settings', subtitle: 'Your public site', load: () => { loadSettings(); loadCategories(); } },
     system: { title: 'System Settings', subtitle: 'Integrations and health', load: () => loadSystem() },
     employees: { title: 'Employee Management', subtitle: 'Staff accounts and access permissions', load: () => loadEmployees() },
-    approvals: { title: 'Owner Approval Center', subtitle: 'Owner decisions and verification queue', load: () => loadOwnerApprovals() },
+    approvals: { title: 'Owner Approvals', subtitle: 'Owner decisions and verification queue', load: () => loadOwnerApprovals() },
     finance: { title: 'Finance Desk', subtitle: 'Commission receipts, owner-approved shares and payouts', load: () => loadFinanceDesk() },
-    loans: { title: 'Bank Loans', subtitle: 'Customer financing applications and bank follow-ups', load: () => loadLoans() },
-    contracts: { title: 'Contract Management', subtitle: 'Customer installment-sale agreements (demo)', load: () => loadContracts() },
+    loans: { title: 'Loan Applications', subtitle: 'Customer financing applications and bank follow-ups', load: () => loadLoans() },
+    contracts: { title: 'Contracts', subtitle: 'Customer installment-sale agreements', load: () => loadContracts() },
 };
 
 let currentView = null;

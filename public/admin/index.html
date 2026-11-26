@@ -133,14 +133,14 @@
                 <section class="view executive-view" id="view-dashboard" hidden>
                     <div class="executive-welcome">
                         <div>
-                            <span class="eyebrow">DERRICK MOTORS Â· DIGITAL HEAD OFFICE</span>
+                            <span class="eyebrow">DERRICK MOTORS · DIGITAL HEAD OFFICE</span>
                             <h2>Executive Overview</h2>
                             <p class="muted">A clear view of customers, operations and business performance.</p>
                         </div>
                         <div class="executive-context">
                             <span class="context-label">REPORTING PERIOD</span>
                             <strong id="dashCurrentMonth">This month</strong>
-                            <span class="muted small">Live records Â· refreshed when this page opens</span>
+                            <span class="muted small">Live records · refreshed when this page opens</span>
                         </div>
                     </div>
                     <div class="view-actions executive-actions">
@@ -193,7 +193,7 @@
                     </div>
 
                     <section class="panel pipeline-panel">
-                        <div class="panel-head"><div><span class="eyebrow">SALES OPERATIONS</span><h3>Customer Pipeline</h3></div><span class="muted small">Workflow stages Â· counts pending CRM activation</span></div>
+                        <div class="panel-head"><div><span class="eyebrow">SALES OPERATIONS</span><h3>Customer Pipeline</h3></div><span class="muted small">Workflow stages · counts pending CRM activation</span></div>
                         <div class="pipeline-stages">
                             <div><span class="pipeline-dot"></span><strong>New inquiry</strong><small>Lead received</small></div>
                             <div><span class="pipeline-dot"></span><strong>Qualified</strong><small>Needs confirmed</small></div>
@@ -207,15 +207,13 @@
                     <div class="section-heading"><div><span class="eyebrow">DAILY OPERATIONS</span><h3>Recent Activity</h3></div></div>
                     <div class="dash-cols">
                         <div class="panel"><div class="panel-head"><h3>Recent vehicle inventory</h3><a class="link-btn" href="#/inventory">View all</a></div><div id="dashRecentInventory" class="list-stack"></div></div>
-                        <div class="panel"><div class="panel-head"><h3>Recent customer inquiries</h3><a class="link-btn" href="#/leads">View all</a></div><div id="dashRecentLeads" class="list-stack"></div></div>
                     </div>
                     <section class="panel"><div class="panel-head"><div><span class="eyebrow">SYSTEM HEALTH</span><h3>Integration Status</h3></div><span class="muted small">Reported by the backend only</span></div><div id="dashIntegrations" class="list-stack"></div></section>
                 </section>
 
                 <!-- ===== Official WhatsApp Business Inbox ===== -->
-                <!-- ===== Official WhatsApp Business Inbox ===== -->
                 <section class="view" id="view-whatsapp" hidden>
-                    <div class="view-head"><div><h2>WhatsApp Business Inbox</h2><p class="muted">Shared team inbox for authorized sales and operations employees.</p></div><div class="view-actions"><button class="btn-ghost" id="waRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div></div>
+                    <div class="view-head"><div><h2>WhatsApp Inbox</h2><p class="muted">Shared team inbox for authorized sales and operations employees.</p></div><div class="view-actions"><button class="btn-ghost" id="waRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div></div>
                     <div class="panel" style="margin-bottom:12px"><div class="panel-head"><div><h3>Connection status</h3><p class="muted small">Webhook signature verification and API configuration</p></div><span id="waConnectionStatus" class="status-pill">Checking...</span></div><div id="waConnectionDetails" class="muted small">Loading integration status...</div></div>
                     <div class="wa-inbox-layout">
                         <!-- LEFT PANEL: Conversations -->
@@ -275,7 +273,6 @@
                     <!-- Secondary panels (collapsed by default) -->
                     <details class="wa-secondary" style="margin-top:16px">
                         <summary class="btn-ghost" style="cursor:pointer"><i class="fas fa-gear"></i> WhatsApp settings &amp; diagnostics</summary>
-                        <div class="panel" style="margin-top:12px"><div class="panel-head"><div><h3>Connection status</h3><p class="muted small">Webhook signature verification and API configuration</p></div><span id="waConnectionStatus" class="status-pill">Checking...</span></div><div id="waConnectionDetails" class="muted small">Loading integration status...</div></div>
                         <div class="panel owner-only" style="margin-top:12px">
                             <div class="panel-head"><div><h3>Registered WhatsApp numbers</h3></div><button type="button" class="btn-ghost btn-sm" id="waNumbersRefreshBtn">Refresh</button></div>
                             <form id="waNumberCreateForm" class="disc-inline-form" style="flex-wrap:wrap">
@@ -306,8 +303,8 @@
                 <section class="view" id="view-inventory" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>Vehicle inventory</h2>
-                            <p class="muted" id="carCount">Loadingâ€¦</p>
+                            <h2>Vehicle Inventory</h2>
+                            <p class="muted" id="carCount">Loading…</p>
                         </div>
                         <div class="view-actions">
                             <button class="btn-primary" id="addCarBtn">
@@ -320,7 +317,7 @@
                         <div class="toolbar">
                             <label class="search-field">
                                 <i class="fas fa-magnifying-glass"></i>
-                                <input type="search" id="invSearch" placeholder="Search make, model, location or VINâ€¦" aria-label="Search inventory">
+                                <input type="search" id="invSearch" placeholder="Search make, model, location or VIN…" aria-label="Search inventory">
                             </label>
                             <select id="invStatusFilter" aria-label="Filter by status">
                                 <option value="">All statuses</option>
@@ -336,7 +333,7 @@
                                 <option value="recent">Newest first</option>
                                 <option value="price-desc">Price: high to low</option>
                                 <option value="price-asc">Price: low to high</option>
-                                <option value="name">Name Aâ€“Z</option>
+                                <option value="name">Name A–Z</option>
                             </select>
                             <button type="button" class="btn-ghost" id="invClearFilters"><i class="fas fa-rotate-left"></i> Reset</button>
                         </div>
@@ -389,11 +386,11 @@
                 <!-- ===== Customer 360 ===== -->
                 <section class="view" id="view-customers" hidden>
                     <div class="view-head">
-                        <div><h2>Customer Office</h2><p class="muted">Canonical customer profiles. Original inquiries remain preserved separately.</p></div>
+                        <div><h2>Customers</h2><p class="muted">Canonical customer profiles. Original inquiries remain preserved separately.</p></div>
                         <div class="view-actions"><button class="btn-ghost" id="customerRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
                     </div>
                     <div class="panel customer-create-panel">
-                        <div class="panel-head"><div><span class="eyebrow">CUSTOMER 360</span><h3>Add customer</h3></div><span class="muted small">Internal Â· Admin only</span></div>
+                        <div class="panel-head"><div><span class="eyebrow">CUSTOMER 360</span><h3>Add customer</h3></div><span class="muted small">Internal · Admin only</span></div>
                         <form id="customerCreateForm" class="customer-create-form">
                             <fieldset class="form-section">
                                 <legend>Personal information</legend>
@@ -439,19 +436,19 @@
                             <div class="customer-form-actions"><button class="btn-primary" type="submit"><i class="fas fa-calendar-plus"></i> Create follow-up</button><span class="muted small" id="taskCreateStatus" role="status"></span></div>
                         </form>
                         <div class="panel-head"><h3>Open follow-ups</h3><button type="button" class="btn-ghost btn-sm" id="taskRefresh">Refresh tasks</button></div>
-                        <div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Customer</th><th>Employee</th><th>Due</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">Loadingâ€¦</td></tr></tbody></table></div>
+                        <div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Customer</th><th>Employee</th><th>Due</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
                     </div>
                     <div class="panel">
-                        <div class="toolbar"><label class="search-field"><i class="fas fa-magnifying-glass"></i><input id="customerSearch" type="search" placeholder="Search name, phone or emailâ€¦" aria-label="Search customers"></label><select id="customerStatusFilter" aria-label="Filter customers"><option value="">All active records</option><option value="prospect">Prospect</option><option value="active">Active</option><option value="inactive">Inactive</option></select><span class="muted small" id="customerCount"></span></div>
-                        <div class="table-wrap"><table class="cars-table"><thead><tr><th>Customer</th><th>Phone</th><th>WhatsApp</th><th>Status</th><th>Created</th><th>Assignment</th><th>Action</th></tr></thead><tbody id="customerTableBody"><tr><td colspan="7">Loadingâ€¦</td></tr></tbody></table></div>
+                        <div class="toolbar"><label class="search-field"><i class="fas fa-magnifying-glass"></i><input id="customerSearch" type="search" placeholder="Search name, phone or email…" aria-label="Search customers"></label><select id="customerStatusFilter" aria-label="Filter customers"><option value="">All active records</option><option value="prospect">Prospect</option><option value="active">Active</option><option value="inactive">Inactive</option></select><span class="muted small" id="customerCount"></span></div>
+                        <div class="table-wrap"><table class="cars-table"><thead><tr><th>Customer</th><th>Phone</th><th>WhatsApp</th><th>Status</th><th>Created</th><th>Assignment</th><th>Action</th></tr></thead><tbody id="customerTableBody"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
                     </div>
                 </section>
 
-                <!-- ===== Customers & Leads ===== -->
+                <!-- ===== Leads & Follow-ups ===== -->
                 <section class="view" id="view-leads" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>Customers &amp; leads</h2>
+                            <h2>Leads &amp; Follow-ups</h2>
                             <p class="muted">Every customer the AI assistant saved, newest first.</p>
                         </div>
                         <div class="view-actions">
@@ -464,7 +461,7 @@
                             <span class="muted small" id="leadsCount"></span>
                         </div>
                         <div class="list-stack" id="leadsList">
-                            <span class="settings-status">Loadingâ€¦</span>
+                            <span class="settings-status">Loading…</span>
                         </div>
                     </div>
                 </section>
@@ -484,26 +481,26 @@
                             <div class="inline-actions"><button class="btn-primary" id="employeeCreate"><i class="fas fa-user-plus"></i> Create employee</button><span class="settings-status" id="employeeStatus"></span></div>
                         </div>
                     </div></div>
-                    <div class="panel"><div class="panel-head"><h3>Team accounts</h3><span class="muted small" id="employeeCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody id="employeeRows"><tr><td colspan="5">Loadingâ€¦</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Team accounts</h3><span class="muted small" id="employeeCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody id="employeeRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
                     <div class="notice"><i class="fas fa-shield-halved"></i><div><strong>Access is restricted by role.</strong> Finance and task permissions are reserved for the modules that will be connected later. Employees cannot manage other employee accounts.</div></div>
                 </section>
 
                 <!-- ===== Owner Approval Center ===== -->
                 <section class="view" id="view-approvals" hidden>
-                    <div class="view-head"><div><h2>Owner Approval Center</h2><p class="muted">Review customer source, showroom assistance and commission terms before they become approved business records.</p></div><button class="btn-ghost" id="approvalsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="view-head"><div><h2>Owner Approvals</h2><p class="muted">Review customer source, showroom assistance and commission terms before they become approved business records.</p></div><button class="btn-ghost" id="approvalsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
                     <div class="notice"><i class="fas fa-shield-halved"></i><div><strong>Owner decisions only.</strong> AI and employees may suggest information, but they cannot approve customer sources, showroom assistance or financial sharing terms.</div></div>
-                    <div class="panel"><div class="panel-head"><h3>Customer source &amp; showroom assistance</h3><span class="muted small" id="approvalCustomerCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Declared source / referrer</th><th>Source review</th><th>Showroom assistance</th><th>Decision</th></tr></thead><tbody id="approvalCustomerRows"><tr><td colspan="5">Loadingâ€¦</td></tr></tbody></table></div></div>
-                    <div class="panel"><div class="panel-head"><h3>Commission sharing terms</h3><span class="muted small" id="approvalFinanceCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / vehicle</th><th>Referrer</th><th>Expected commission</th><th>Decision</th></tr></thead><tbody id="approvalFinanceRows"><tr><td colspan="4">Loadingâ€¦</td></tr></tbody></table></div></div>
-                    <div class="panel"><div class="panel-head"><h3>Showroom referral updates</h3><span class="muted small">For owner visibility</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Showroom</th><th>Referral code</th><th>Latest status</th><th>Updated</th></tr></thead><tbody id="approvalReferralRows"><tr><td colspan="5">Loadingâ€¦</td></tr></tbody></table></div></div>
-                    <div class="panel"><div class="panel-head"><h3>Bank loan decision updates</h3><span class="muted small">Verify bank evidence before updating deal status</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / vehicle</th><th>Bank</th><th>Requested</th><th>Approved</th><th>Status</th></tr></thead><tbody id="approvalLoanRows"><tr><td colspan="5">Loadingâ€¦</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Customer source &amp; showroom assistance</h3><span class="muted small" id="approvalCustomerCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Declared source / referrer</th><th>Source review</th><th>Showroom assistance</th><th>Decision</th></tr></thead><tbody id="approvalCustomerRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Commission sharing terms</h3><span class="muted small" id="approvalFinanceCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / vehicle</th><th>Referrer</th><th>Expected commission</th><th>Decision</th></tr></thead><tbody id="approvalFinanceRows"><tr><td colspan="4">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Showroom referral updates</h3><span class="muted small">For owner visibility</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Showroom</th><th>Referral code</th><th>Latest status</th><th>Updated</th></tr></thead><tbody id="approvalReferralRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Bank loan decision updates</h3><span class="muted small">Verify bank evidence before updating deal status</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / vehicle</th><th>Bank</th><th>Requested</th><th>Approved</th><th>Status</th></tr></thead><tbody id="approvalLoanRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
                 </section>
 
                 <!-- ===== Finance Desk ===== -->
                 <section class="view" id="view-finance" hidden>
                     <div class="view-head"><div><h2>Finance Desk</h2><p class="muted">Owner-controlled commission cases, receipts and partner payouts.</p></div><button class="btn-ghost" id="financeRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
                     <div class="notice"><i class="fas fa-lock"></i><div><strong>Owner approval required.</strong> Referrer compensation and showroom share are not automatic. Only terms explicitly approved by the owner can create payout obligations.</div></div>
-                    <div class="panel"><div class="panel-head"><h3>Commission cases</h3><span class="muted small" id="financeCaseCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / Vehicle</th><th>Showroom</th><th>Expected</th><th>Received</th><th>Terms</th><th>Status</th><th>Actions</th></tr></thead><tbody id="financeCaseRows"><tr><td colspan="7">Loadingâ€¦</td></tr></tbody></table></div></div>
-                    <div class="panel"><div class="panel-head"><h3>Pending &amp; approved payouts</h3><span class="muted small">Internal / confidential</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Recipient</th><th>Customer</th><th>Type</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="financePayoutRows"><tr><td colspan="6">Loadingâ€¦</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Commission cases</h3><span class="muted small" id="financeCaseCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / Vehicle</th><th>Showroom</th><th>Expected</th><th>Received</th><th>Terms</th><th>Status</th><th>Actions</th></tr></thead><tbody id="financeCaseRows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Pending &amp; approved payouts</h3><span class="muted small">Internal / confidential</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Recipient</th><th>Customer</th><th>Type</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="financePayoutRows"><tr><td colspan="6">Loading…</td></tr></tbody></table></div></div>
                     <div class="panel"><div class="panel-head"><h3>Record commission case</h3></div><form id="financeCaseForm" class="customer-create-form">
                         <label>Customer<select name="customerId" id="financeCustomerId" required><option value="">Select owner-approved customer</option></select></label>
                         <label>Vehicle description<input name="vehicleDescription" maxlength="300" required placeholder="Vehicle model"></label>
@@ -526,9 +523,9 @@
 
                 <!-- ===== Bank Loan Management ===== -->
                 <section class="view" id="view-loans" hidden>
-                    <div class="view-head"><div><h2>Bank Loan Management</h2><p class="muted">Owner-controlled applications, bank decisions, documents and follow-ups.</p></div><button class="btn-ghost" id="loansRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="view-head"><div><h2>Loan Applications</h2><p class="muted">Owner-controlled applications, bank decisions, documents and follow-ups.</p></div><button class="btn-ghost" id="loansRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
                     <div class="notice"><i class="fas fa-lock"></i><div><strong>Private financial information.</strong> This workspace is owner-only until employee-level loan access is explicitly configured. Loan approval is not purchase confirmation.</div></div>
-                    <div class="panel"><div class="panel-head"><h3>Loan applications</h3><span class="muted small" id="loanCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / Vehicle</th><th>Bank</th><th>Requested</th><th>Approved</th><th>Next follow-up</th><th>Status</th><th>Action</th></tr></thead><tbody id="loanRows"><tr><td colspan="7">Loadingâ€¦</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Loan applications</h3><span class="muted small" id="loanCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / Vehicle</th><th>Bank</th><th>Requested</th><th>Approved</th><th>Next follow-up</th><th>Status</th><th>Action</th></tr></thead><tbody id="loanRows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div></div>
                     <div class="panel"><div class="panel-head"><h3>Create loan application</h3></div><form id="loanCreateForm" class="customer-create-form">
                         <label>Customer<select name="customerId" id="loanCustomerId" required><option value="">Select customer</option></select></label>
                         <label>Vehicle description<input name="vehicleDescription" maxlength="300" required></label>
@@ -547,7 +544,7 @@
 
                 <!-- ===== Contracts ===== -->
                 <section class="view" id="view-contracts" hidden>
-                    <div class="view-head"><div><h2>Contract Management</h2><p class="muted">Derrick Motors customer installment-sale agreements.</p></div><button class="btn-ghost" id="contractsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="view-head"><div><h2>Contracts</h2><p class="muted">Derrick Motors customer installment-sale agreements.</p></div><button class="btn-ghost" id="contractsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
                     <div class="contract-kpi-grid" id="contractKpis"></div>
                     <div class="panel"><div class="panel-head"><h3>Contracts</h3><span class="muted small" id="contractCount"></span></div>
                         <div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap">
@@ -639,8 +636,8 @@
                 <section class="view" id="view-testdrives" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>Test drives</h2>
-                            <p class="muted">A filtered view of customer leads â€” not a booking system.</p>
+                            <h2>Test Drives</h2>
+                            <p class="muted">A filtered view of customer leads — not a booking system.</p>
                         </div>
                         <div class="view-actions">
                             <button class="btn-ghost" id="testDriveRefresh"><i class="fas fa-rotate"></i> Refresh</button>
@@ -660,7 +657,7 @@
                             <span class="muted small" id="testDriveCount"></span>
                         </div>
                         <div class="list-stack" id="testDriveList">
-                            <span class="settings-status">Loadingâ€¦</span>
+                            <span class="settings-status">Loading…</span>
                         </div>
                     </div>
                 </section>
@@ -669,7 +666,7 @@
                 <section class="view" id="view-charging" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>EV charging stations</h2>
+                            <h2>Charging Stations</h2>
                             <p class="muted">Source connection status, sync health and history. Credentials stay on the server.</p>
                         </div>
                     </div>
@@ -714,13 +711,13 @@
                 <section class="view" id="view-catalogue" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>EV catalogue &amp; imports</h2>
+                            <h2>EV Catalogue &amp; Imports</h2>
                             <p class="muted">Find battery-electric vehicles on configured sources and import them as drafts. Pricing, approval and publishing are always manual.</p>
                         </div>
                     </div>
                     <div class="settings-card">
                         <div class="settings-body">
-                            <div id="discHint" class="settings-status">LoadingGÇª</div>
+                            <div id="discHint" class="settings-status">Loading…</div>
 
                             <div class="disc-tabs" role="tablist" id="discTabs">
                                 <button type="button" class="disc-tab active" data-disc-tab="overview" role="tab"><i class="fas fa-satellite-dish"></i> Discover</button>
@@ -747,7 +744,7 @@
                                         <span>Newest first. A source with nothing to read is reported, not failed.</span>
                                     </div>
                                     <div id="discRecentRuns" class="list-stack">
-                                        <span class="settings-status">LoadingGÇª</span>
+                                        <span class="settings-status">Loading…</span>
                                     </div>
                                 </div>
                                 <div class="settings-field" style="border-top:1px solid var(--border);padding-top:16px">
@@ -785,14 +782,14 @@
                                     Each source is a catalogue the importer can read. Enable a source to include it in a run; a source without credentials on the server is skipped, not failed.
                                 </p>
                                 <div id="discSources" class="list-stack">
-                                    <span class="settings-status">LoadingGÇª</span>
+                                    <span class="settings-status">Loading…</span>
                                 </div>
                             </section>
 
                             <!-- Drafts -->
                             <section class="disc-panel" id="disc-panel-drafts" hidden>
                                 <div class="disc-inline-form">
-                                    <input type="search" id="discDraftSearch" aria-label="Search drafts by make or model" placeholder="Search make or modelGÇª">
+                                    <input type="search" id="discDraftSearch" aria-label="Search drafts by make or model" placeholder="Search make or model…">
                                     <select id="discDraftStatusFilter" aria-label="Filter drafts by status">
                                         <option value="">All statuses</option>
                                         <option value="DISCOVERED">Discovered</option>
@@ -808,17 +805,17 @@
                                     <span id="discDraftCount" class="settings-status"></span>
                                 </div>
                                 <div id="discDrafts" class="list-stack" style="margin-top:12px">
-                                    <span class="settings-status">LoadingGÇª</span>
+                                    <span class="settings-status">Loading…</span>
                                 </div>
                             </section>
 
                             <!-- Search & Import -->
                             <section class="disc-panel" id="disc-panel-search" hidden>
                                 <p class="settings-status" style="margin-bottom:10px">
-                                    Looks across the sources you have enabled. A source is searched <strong>live</strong> only when a real query has been verified for it; otherwise its configured pages are read and <strong>filtered</strong>, and the exact pages read are listed with the result. This is not a whole-site search. Nothing here sets a price or publishes Gï¿½ï¿½ selected listings are imported as drafts.
+                                    Looks across the sources you have enabled. A source is searched <strong>live</strong> only when a real query has been verified for it; otherwise its configured pages are read and <strong>filtered</strong>, and the exact pages read are listed with the result. This is not a whole-site search. Nothing here sets a price or publishes … selected listings are imported as drafts.
                                 </p>
                                 <div class="disc-inline-form">
-                                    <input type="search" id="discSearchQuery" placeholder="Make, model or keywordGÇª" aria-label="Search make, model or keyword" style="flex:1 1 260px">
+                                    <input type="search" id="discSearchQuery" placeholder="Make, model or keyword…" aria-label="Search make, model or keyword" style="flex:1 1 260px">
                                     <input type="text" id="discSearchMake" placeholder="Make" aria-label="Filter by make">
                                     <input type="text" id="discSearchModel" placeholder="Model" aria-label="Filter by model">
                                     <input type="number" id="discSearchYearFrom" placeholder="Year from" aria-label="Year from" min="1950" max="2100">
@@ -844,17 +841,17 @@
                             <!-- Duplicates -->
                             <section class="disc-panel" id="disc-panel-duplicates" hidden>
                                 <p class="settings-status" style="margin-bottom:10px">
-                                    Vehicles that may be the same physical car as one already held. Confirm which it is Gï¿½ï¿½ either choice still requires a manual price and publish.
+                                    Vehicles that may be the same physical car as one already held. Confirm which it is … either choice still requires a manual price and publish.
                                 </p>
                                 <div id="discDuplicates" class="list-stack">
-                                    <span class="settings-status">LoadingGÇª</span>
+                                    <span class="settings-status">Loading…</span>
                                 </div>
                             </section>
 
                             <!-- Import history -->
                             <section class="disc-panel" id="disc-panel-runs" hidden>
                                 <div id="discRuns" class="list-stack">
-                                    <span class="settings-status">LoadingGÇª</span>
+                                    <span class="settings-status">Loading…</span>
                                 </div>
                             </section>
 
@@ -866,7 +863,7 @@
                                     <span id="discErrorsStatus" class="settings-status"></span>
                                 </div>
                                 <div id="discErrors" class="list-stack">
-                                    <span class="settings-status">LoadingGÇª</span>
+                                    <span class="settings-status">Loading…</span>
                                 </div>
                             </section>
 
@@ -898,10 +895,10 @@
                                     </div>
                                     <input type="file" id="discCsvFile" accept=".csv,text/csv" hidden>
                                     <div class="disc-inline-form">
-                                        <button type="button" class="btn-ghost" id="discCsvFileBtn"><i class="fas fa-folder-open"></i> Choose fileGÇª</button>
+                                        <button type="button" class="btn-ghost" id="discCsvFileBtn"><i class="fas fa-folder-open"></i> Choose file…</button>
                                         <span id="discCsvFileName" class="settings-status"></span>
                                     </div>
-                                    <textarea id="discCsvText" aria-label="CSV text to import" rows="6" placeholder="GÇªor paste CSV text here"></textarea>
+                                    <textarea id="discCsvText" aria-label="CSV text to import" rows="6" placeholder="…or paste CSV text here"></textarea>
                                     <div class="disc-inline-form">
                                         <button type="button" class="btn-primary" id="discCsvImportBtn"><i class="fas fa-upload"></i> Import</button>
                                         <span id="discCsvStatus" class="settings-status"></span>
@@ -920,8 +917,8 @@
                 <section class="view" id="view-crm" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>CRM</h2>
-                            <p class="muted">Dealers, vehicle models, physical vehicles and offers. Internal only â€” nothing here is visible on the public website.</p>
+                            <h2>Dealers &amp; Partners</h2>
+                            <p class="muted">Dealers, vehicle models, physical vehicles and offers. Internal only — nothing here is visible on the public website.</p>
                         </div>
                         <div class="view-actions">
                             <button type="button" class="btn-ghost" id="crmRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button>
@@ -953,7 +950,7 @@
                                         <span>Offers whose freshness window has lapsed, and duplicate flags awaiting a decision.</span>
                                     </div>
                                     <div id="crmAttention" class="list-stack">
-                                        <span class="settings-status">Loadingâ€¦</span>
+                                        <span class="settings-status">Loading…</span>
                                     </div>
                                 </div>
                             </section>
@@ -963,7 +960,7 @@
                                 <div class="disc-inline-form" style="justify-content:space-between">
                                     <label class="search-field">
                                         <i class="fas fa-magnifying-glass"></i>
-                                        <input type="search" id="crmDealerSearch" placeholder="Search name, city or phoneâ€¦" aria-label="Search dealers">
+                                        <input type="search" id="crmDealerSearch" placeholder="Search name, city or phone…" aria-label="Search dealers">
                                     </label>
                                     <button type="button" class="btn-primary" id="crmDealerAddBtn"><i class="fas fa-plus"></i> Add dealer</button>
                                 </div>
@@ -977,14 +974,14 @@
                                     <div class="disc-inline-form" style="justify-content:flex-end;margin-bottom:10px">
                                         <button type="button" class="btn-primary btn-sm" id="crmPartnershipAddBtn"><i class="fas fa-plus"></i> Add partnership</button>
                                     </div>
-                                    <div id="crmPartnerships" class="list-stack"><span class="settings-status">Loadingâ€¦</span></div>
+                                    <div id="crmPartnerships" class="list-stack"><span class="settings-status">Loading…</span></div>
                                 </div>
                                 <div class="settings-field" style="margin-top:18px">
                                     <div class="settings-label"><strong>Customer Referrals</strong><span>Track sent, accepted, confirmed showroom visits and confirmed purchases. Milestones require explicit confirmation.</span></div>
                                     <div class="disc-inline-form" style="justify-content:flex-end;margin-bottom:10px">
                                         <button type="button" class="btn-primary btn-sm" id="crmReferralAddBtn"><i class="fas fa-plus"></i> Add referral</button>
                                     </div>
-                                    <div id="crmReferrals" class="list-stack"><span class="settings-status">Loadingâ€¦</span></div>
+                                    <div id="crmReferrals" class="list-stack"><span class="settings-status">Loading…</span></div>
                                 </div>
                             </section>
 
@@ -993,7 +990,7 @@
                                 <div class="disc-inline-form" style="justify-content:space-between">
                                     <label class="search-field">
                                         <i class="fas fa-magnifying-glass"></i>
-                                        <input type="search" id="crmModelSearch" placeholder="Search make, model, variant or yearâ€¦" aria-label="Search vehicle models">
+                                        <input type="search" id="crmModelSearch" placeholder="Search make, model, variant or year…" aria-label="Search vehicle models">
                                     </label>
                                     <button type="button" class="btn-primary" id="crmModelAddBtn"><i class="fas fa-plus"></i> Add model</button>
                                 </div>
@@ -1005,7 +1002,7 @@
                                 <div class="disc-inline-form" style="justify-content:space-between">
                                     <label class="search-field">
                                         <i class="fas fa-magnifying-glass"></i>
-                                        <input type="search" id="crmVehicleSearch" placeholder="Search internal ref, VIN, plate or modelâ€¦" aria-label="Search physical vehicles">
+                                        <input type="search" id="crmVehicleSearch" placeholder="Search internal ref, VIN, plate or model…" aria-label="Search physical vehicles">
                                     </label>
                                     <button type="button" class="btn-primary" id="crmVehicleAddBtn"><i class="fas fa-plus"></i> Add vehicle</button>
                                 </div>
@@ -1017,12 +1014,12 @@
                                 <div class="disc-inline-form" style="justify-content:space-between">
                                     <label class="search-field">
                                         <i class="fas fa-magnifying-glass"></i>
-                                        <input type="search" id="crmOfferSearch" placeholder="Search dealer, vehicle or priceâ€¦" aria-label="Search dealer offers">
+                                        <input type="search" id="crmOfferSearch" placeholder="Search dealer, vehicle or price…" aria-label="Search dealer offers">
                                     </label>
                                     <button type="button" class="btn-primary" id="crmOfferAddBtn"><i class="fas fa-plus"></i> Add offer</button>
                                 </div>
                                 <p class="muted small" style="margin:10px 0 0">
-                                    Offers are private. A price here is what the dealer asks â€” it is never published as a retail price, and at most one offer per dealer and vehicle may be active at a time.
+                                    Offers are private. A price here is what the dealer asks — it is never published as a retail price, and at most one offer per dealer and vehicle may be active at a time.
                                 </p>
                                 <div id="crmOffers" class="list-stack"></div>
                             </section>
@@ -1030,7 +1027,7 @@
                             <!-- Duplicate review -->
                             <section class="disc-panel" id="crm-panel-duplicates" hidden>
                                 <p class="muted small" style="margin:0 0 12px">
-                                    These records look alike. Recording a decision never merges or deletes anything â€” both records stay exactly as they are.
+                                    These records look alike. Recording a decision never merges or deletes anything — both records stay exactly as they are.
                                 </p>
                                 <div id="crmDuplicates" class="list-stack"></div>
                             </section>
@@ -1040,7 +1037,7 @@
                                 <div class="disc-inline-form">
                                     <label class="search-field">
                                         <i class="fas fa-filter"></i>
-                                        <input type="search" id="crmActivityFilter" placeholder="Filter by action, e.g. offer_price_changedâ€¦" aria-label="Filter activity by action">
+                                        <input type="search" id="crmActivityFilter" placeholder="Filter by action, e.g. offer_price_changed…" aria-label="Filter activity by action">
                                     </label>
                                 </div>
                                 <p class="muted small" style="margin:10px 0 0">
@@ -1092,7 +1089,7 @@
                         <div id="vrList" class="list-stack"></div>
                     </div>
                     <div class="panel" style="margin-top:16px">
-                        <div class="panel-head"><div><h3>Ambiguous deliveries</h3><p class="muted small">Send outcome unknown. Confirm sent or mark undelivered â€” never resent automatically.</p></div><button type="button" class="btn-ghost" id="vrAmbiguousRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div>
+                        <div class="panel-head"><div><h3>Ambiguous deliveries</h3><p class="muted small">Send outcome unknown. Confirm sent or mark undelivered — never resent automatically.</p></div><button type="button" class="btn-ghost" id="vrAmbiguousRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div>
                         <div id="vrAmbiguous" class="list-stack"></div>
                     </div>
                 </section>
@@ -1193,7 +1190,7 @@
                 <section class="view" id="view-ai" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>AI tools</h2>
+                            <h2>Vehicle Scraper &amp; Imports</h2>
                             <p class="muted">Scrape listings from a website, or enrich your inventory with AI. Nothing is published or priced here.</p>
                         </div>
                     </div>
@@ -1236,7 +1233,7 @@
                                     <span id="scrapeBackfillStatus" class="settings-status"></span>
                                 </div>
                                 <div id="scrapedSitesList" class="list-stack">
-                                    <div class="settings-status">Loadingâ€¦</div>
+                                    <div class="settings-status">Loading…</div>
                                 </div>
                             </div>
 
@@ -1259,7 +1256,7 @@
                 <section class="view" id="view-reports" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>Reports &amp; analytics</h2>
+                            <h2>Reports &amp; Analytics</h2>
                             <p class="muted">Calculated from the records the backend actually holds. No estimates, no samples.</p>
                         </div>
                     </div>
@@ -1281,21 +1278,21 @@
                     <div class="dash-cols">
                         <div class="panel">
                             <div class="panel-head"><h3>Customer pipeline</h3></div>
-                            <div id="reportCustomers" class="list-stack"><span class="settings-status">Loading customer dataâ€¦</span></div>
+                            <div id="reportCustomers" class="list-stack"><span class="settings-status">Loading customer data…</span></div>
                         </div>
                         <div class="panel">
                             <div class="panel-head"><h3>Bank loan performance</h3></div>
-                            <div id="reportLoans" class="list-stack"><span class="settings-status">Loading loan dataâ€¦</span></div>
+                            <div id="reportLoans" class="list-stack"><span class="settings-status">Loading loan data…</span></div>
                         </div>
                     </div>
                     <div class="dash-cols">
                         <div class="panel">
                             <div class="panel-head"><h3>Showroom referral performance</h3></div>
-                            <div id="reportReferrals" class="list-stack"><span class="settings-status">Loading referral dataâ€¦</span></div>
+                            <div id="reportReferrals" class="list-stack"><span class="settings-status">Loading referral data…</span></div>
                         </div>
                         <div class="panel">
                             <div class="panel-head"><h3>Commission performance</h3></div>
-                            <div id="reportFinance" class="list-stack"><span class="settings-status">Loading finance dataâ€¦</span></div>
+                            <div id="reportFinance" class="list-stack"><span class="settings-status">Loading finance data…</span></div>
                         </div>
                     </div>
                 </section>
@@ -1304,7 +1301,7 @@
                 <section class="view" id="view-settings" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>Website settings</h2>
+                            <h2>Website Settings</h2>
                             <p class="muted">Manage the look of your public site.</p>
                         </div>
                     </div>
@@ -1341,7 +1338,7 @@
                                         <img id="heroPreviewImg" alt="Current hero image" style="display:none">
                                         <div class="hero-preview-placeholder" id="heroPreviewPlaceholder">
                                             <i class="fas fa-camera"></i>
-                                            <span>No custom hero set â€” using the default</span>
+                                            <span>No custom hero set — using the default</span>
                                         </div>
                                     </div>
                                     <div class="hero-actions">
@@ -1366,7 +1363,7 @@
                 <section class="view" id="view-system" hidden>
                     <div class="view-head">
                         <div>
-                            <h2>System settings &amp; integrations</h2>
+                            <h2>System Settings</h2>
                             <p class="muted">What the backend reports about each integration. Nothing is marked connected unless the server confirms it.</p>
                         </div>
                         <div class="view-actions">
@@ -1376,13 +1373,13 @@
                     <div class="panel">
                         <div class="panel-head"><h3>Service health</h3></div>
                         <div id="systemStatus" class="list-stack">
-                            <span class="settings-status">Loadingâ€¦</span>
+                            <span class="settings-status">Loading…</span>
                         </div>
                     </div>
                     <div class="panel">
                         <div class="panel-head"><h3>Integrations</h3></div>
                         <div id="systemIntegrations" class="list-stack">
-                            <span class="settings-status">Loadingâ€¦</span>
+                            <span class="settings-status">Loading…</span>
                         </div>
                     </div>
                     <div class="panel">
@@ -1390,7 +1387,7 @@
                         <details class="advanced">
                             <summary>Environment &amp; data source configuration</summary>
                             <div id="systemAdvanced" class="list-stack" style="margin-top:10px">
-                                <span class="settings-status">Loadingâ€¦</span>
+                                <span class="settings-status">Loading…</span>
                             </div>
                         </details>
                     </div>
@@ -1426,7 +1423,7 @@
                     <div class="form-group">
                         <label for="carYear">Year *</label>
                         <select id="carYear" required>
-                            <option value="">Select yearâ€¦</option>
+                            <option value="">Select year…</option>
                         </select>
                     </div>
                     <div class="form-group">
@@ -1465,7 +1462,7 @@
                     <div class="form-group">
                         <label for="carCondition">Condition</label>
                         <select id="carCondition">
-                            <option value="">â€” Select â€”</option>
+                            <option value="">— Select —</option>
                             <option value="Brand New">Brand New</option>
                             <option value="Foreign Used">Foreign Used</option>
                             <option value="Certified Pre-Owned">Certified Pre-Owned</option>
@@ -1510,7 +1507,7 @@
                 <div class="form-group">
                     <label class="checkbox-label">
                         <input type="checkbox" id="carFeatured">
-                        <span><strong>Featured car</strong> â€” shows first on the homepage</span>
+                        <span><strong>Featured car</strong> — shows first on the homepage</span>
                     </label>
                 </div>
 
@@ -1527,7 +1524,7 @@
                         <input type="file" id="carImageFile" accept=".jpg,.jpeg,.png,.webp" hidden>
                         <div class="upload-preview" id="uploadPreview" style="display:none">
                             <img id="previewImg" alt="Car preview" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Crect width=%2296%22 height=%2296%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2212%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENo image%3C/text%3E%3C/svg%3E'">
-                            <button type="button" class="remove-photo" id="removePhoto"><i class="fas fa-times"></i></button>
+                            <button type="button" class="remove-photo" id="removePhoto" aria-label="Remove photo"><i class="fas fa-times"></i></button>
                         </div>
                         <div class="upload-placeholder" id="uploadPlaceholder">
                             <i class="fas fa-cloud-upload-alt"></i>
@@ -1536,10 +1533,10 @@
                         </div>
                         <div class="upload-status" id="uploadStatus" style="display:none" role="status" aria-live="polite">
                             <i class="fas fa-spinner fa-spin"></i>
-                            <span>Uploadingâ€¦</span>
+                            <span>Uploading…</span>
                         </div>
                     </div>
-                    <span class="gallery-note">This is the main photo â€” kept at full quality, exactly as uploaded.</span>
+                    <span class="gallery-note">This is the main photo — kept at full quality, exactly as uploaded.</span>
                     <input type="hidden" id="carImage" value="">
                     <input type="hidden" id="carGallery" value="">
                 </div>
@@ -1551,7 +1548,7 @@
                         <input type="file" id="galleryImageFiles" accept=".jpg,.jpeg,.png,.webp" multiple hidden>
                         <input type="file" id="galleryReplaceFile" accept=".jpg,.jpeg,.png,.webp" hidden>
                         <button type="button" class="btn-ghost" id="addGalleryBtn"><i class="fas fa-images"></i> Add Photos</button>
-                        <span class="gallery-note">Extra photos are resized automatically to 1600px wide â€” sharp on any screen, small to load. Use the rotate button on a photo to replace it.</span>
+                        <span class="gallery-note">Extra photos are resized automatically to 1600px wide — sharp on any screen, small to load. Use the rotate button on a photo to replace it.</span>
                     </div>
                 </div>
 

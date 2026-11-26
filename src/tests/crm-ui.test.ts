@@ -112,7 +112,7 @@ describe('the CRM view is present in the admin page', () => {
 
   it('registers the view in the router so #/crm resolves instead of falling back', () => {
     const js = readAdmin('admin.js');
-    expect(js).toMatch(/crm:\s*\{\s*title:\s*'CRM'/);
+    expect(js).toMatch(/crm:\s*\{\s*title:\s*'Dealers & Partners'/);
     expect(js).toContain("window.__loadCrm");
     expect(js).toContain('initCrm()');
   });
