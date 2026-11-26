@@ -4419,6 +4419,10 @@ async function loadCustomerTasks() {
 }
 
 async function loadCustomers() {
+    // These depend on an authenticated session, so they belong here (not in
+    // initCustomers, which runs before login and would render stale 401 errors).
+    await loadCustomerEmployees();
+    await loadCustomerTasks();
     const canWriteCustomers = currentSession.isAdmin || currentSession.employee?.role === 'sales';
     const createPanel = document.querySelector('.customer-create-panel');
     if (createPanel) createPanel.hidden = !canWriteCustomers;
@@ -4454,7 +4458,7 @@ async function loadCustomers() {
 }
 
 function initCustomers() {
-    $('#customerRefresh')?.addEventListener('click', async () => { await loadCustomerEmployees(); await loadCustomers(); await loadCustomerTasks(); });
+    $('#customerRefresh')?.addEventListener('click', () => loadCustomers());
     $('#taskRefresh')?.addEventListener('click', loadCustomerTasks);
     $('#taskCreateForm')?.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -4510,8 +4514,6 @@ function initCustomers() {
         clearTimeout(customerSearchTimer);
         customerSearchTimer = setTimeout(loadCustomers, 250);
     });
-    loadCustomerEmployees().then(() => loadCustomers());
-    loadCustomerTasks();
     $('#customerCreateForm')?.addEventListener('submit', async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
