@@ -3787,7 +3787,7 @@ const VIEWS = {
     catalogue: { title: 'EV Catalogue & Imports', subtitle: 'Discover and import EV drafts', load: () => { if (window.__loadDiscovery) window.__loadDiscovery(); } },
 
     crm: { title: 'CRM', subtitle: 'Dealers, models, vehicles and offers', load: () => { if (window.__loadCrm) window.__loadCrm(); } },
-    ai: { title: 'AI Tools', subtitle: 'Scrape and enrich inventory', load: () => { if (window.__loadScrapedSites) window.__loadScrapedSites(); } },
+    ai: { title: 'Vehicle Scraper & Imports', subtitle: 'Source and import vehicles', load: () => { if (window.__loadScrapedSites) window.__loadScrapedSites(); } },
     reports: { title: 'Reports & Analytics', subtitle: 'Computed from live records', load: () => loadReports() },
     settings: { title: 'Website Settings', subtitle: 'Your public site', load: () => { loadSettings(); loadCategories(); } },
     system: { title: 'System Settings', subtitle: 'Integrations and health', load: () => loadSystem() },
@@ -6426,29 +6426,71 @@ if ('serviceWorker' in navigator) {
 /* ===== Contracts (demo) ===== */
 
 let currentContractId = null;
+let allContracts = [];
 async function loadContracts() {
     const rows = $('#contractRows');
-    if (rows) rows.innerHTML = '<tr><td colspan="6">Loading…</td></tr>';
+    if (rows) rows.innerHTML = '<tr><td colspan="8">Loading…</td></tr>';
     try {
         const data = await api('/api/contracts');
-        const list = data.contracts || [];
-        if ($('#contractCount')) $('#contractCount').textContent = `${list.length} contract${list.length === 1 ? '' : 's'}`;
-        if (rows) rows.innerHTML = list.length ? list.map(c => `<tr>
-            <td><strong>${escapeHtml(c.contractReference)}</strong></td>
+        allContracts = data.contracts || [];
+        renderContractKpis(allContracts);
+        renderContractRows();
+        if ($('#contractCount')) $('#contractCount').textContent = `${allContracts.length} contract${allContracts.length === 1 ? '' : 's'}`;
+    } catch (err) {
+        if (rows) rows.innerHTML = `<tr><td colspan="8" class="error-text">${escapeHtml(err.message || 'Could not load contracts')}</td></tr>`;
+    }
+}
+function renderContractKpis(list) {
+    const el = $('#contractKpis');
+    if (!el) return;
+    const total = list.length;
+    const draft = list.filter(c => c.status === 'draft').length;
+    const pending = list.filter(c => c.status === 'pending_approval').length;
+    const active = list.filter(c => c.status === 'active').length;
+    const paid = list.filter(c => c.status === 'fully_paid').length;
+    const outstanding = list.reduce((s, c) => s + Math.max(0, Number(c.agreedPriceRwf) - 0), 0);
+    el.innerHTML = [
+        { label: 'Total contracts', value: total, sub: 'All records' },
+        { label: 'Draft', value: draft, sub: 'Awaiting submission' },
+        { label: 'Pending approval', value: pending, sub: 'Owner review' },
+        { label: 'Active', value: active, sub: 'In progress' },
+        { label: 'Fully paid', value: paid, sub: 'Completed' },
+        { label: 'Outstanding balance', value: outstanding.toLocaleString() + ' RWF', sub: 'Sum of agreed prices' },
+    ].map(k => `<div class="contract-kpi"><span class="label">${escapeHtml(k.label)}</span><span class="value">${escapeHtml(String(k.value))}</span><span class="sub">${escapeHtml(k.sub)}</span></div>`).join('');
+}
+function renderContractRows() {
+    const rows = $('#contractRows');
+    if (!rows) return;
+    const q = String($('#contractSearch')?.value || '').toLowerCase();
+    const st = $('#contractStatusFilter')?.value || '';
+    const filtered = allContracts.filter(c => (!q || String(c.contractReference).toLowerCase().includes(q)) && (!st || c.status === st));
+    rows.innerHTML = filtered.length ? filtered.map(c => {
+        // paid/outstanding require detail; show price only here
+        return `<tr>
+            <td><strong>${escapeHtml(c.contractReference)}</strong>${c.ownerReviewRequired ? ' <span class="muted small">(review)</span>' : ''}</td>
             <td>${escapeHtml(String(c.customerId))}</td>
             <td>${c.physicalVehicleId == null ? '-' : c.physicalVehicleId}</td>
-            <td>${Number(c.agreedPriceRwf).toLocaleString()}</td>
-            <td><span class="status-pill">${escapeHtml(c.status)}</span>${c.ownerReviewRequired ? ' <span class="muted small">(review)</span>' : ''}</td>
+            <td style="text-align:right">${Number(c.agreedPriceRwf).toLocaleString()}</td>
+            <td style="text-align:right">-</td>
+            <td style="text-align:right">-</td>
+            <td><span class="status-pill">${escapeHtml(c.status)}</span></td>
             <td><button class="btn-ghost btn-sm" data-contract-view="${Number(c.id)}">Open</button>
                 <button class="btn-ghost btn-sm" data-contract-preview="${Number(c.id)}">Preview</button></td>
-        </tr>`).join('') : '<tr><td colspan="6">No contracts yet.</td></tr>';
-    } catch (err) {
-        if (rows) rows.innerHTML = `<tr><td colspan="6" class="error-text">${escapeHtml(err.message || 'Could not load contracts')}</td></tr>`;
-    }
+        </tr>`;
+    }).join('') : '<tr><td colspan="8">No contracts match.</td></tr>';
 }
 
 function initContracts() {
     $('#contractsRefresh')?.addEventListener('click', loadContracts);
+    $('#contractSearch')?.addEventListener('input', renderContractRows);
+    $('#contractStatusFilter')?.addEventListener('change', renderContractRows);
+    $('#viewSampleContract')?.addEventListener('click', () => window.open('/contract-demo.html', '_blank'));
+    document.querySelectorAll('#contractTabs button').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('#contractTabs button').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+        });
+    });
     $('#createDemoContract')?.addEventListener('click', async () => {
         const status = $('#contractCreateStatus');
         if (status) status.textContent = 'Creating…';
@@ -6473,7 +6515,9 @@ function initContracts() {
     $('#btnActivate')?.addEventListener('click', async () => runContractAction('activate'));
     $('#btnPreview')?.addEventListener('click', () => { if (currentContractId) window.open(`/contract-preview.html?id=${currentContractId}`, '_blank'); });
     $('#btnPay')?.addEventListener('click', async () => runContractAction('pay'));
-    $('#btnReverse')?.addEventListener('click', async () => runReverse());
+    $('#btnReverse')?.addEventListener('click', () => openReverseModal());
+    $('#revCancel')?.addEventListener('click', closeReverseModal);
+    $('#revSubmit')?.addEventListener('click', runReverse);
     $('#btnRecompute')?.addEventListener('click', async () => runContractAction('recompute'));
     $('#btnTransfer')?.addEventListener('click', async () => runContractAction('transfer'));
 }
@@ -6545,24 +6589,35 @@ async function runContractAction(action) {
     }
 }
 
+function openReverseModal() {
+    const m = $('#reverseModal');
+    if (m) m.classList.add('open');
+}
+function closeReverseModal() {
+    const m = $('#reverseModal');
+    if (m) m.classList.remove('open');
+}
 async function runReverse() {
     if (!currentContractId) return;
     const status = $('#contractActionStatus');
-    const pidStr = prompt('Payment ID to reverse:');
-    if (!pidStr) return;
-    const amountStr = prompt('Reversal amount (RWF):');
-    if (!amountStr) return;
-    const reason = prompt('Reason:');
-    if (!reason) return;
-    if (!confirm('Confirm reversal? This cannot be undone.')) return;
+    const btn = $('#revSubmit');
+    if (btn) btn.disabled = true;
+    const pid = Number($('#revPaymentId')?.value);
+    const amount = Number($('#revAmount')?.value);
+    const reason = String($('#revReason')?.value || '').trim();
+    if (!pid || !amount || !reason) { if (status) status.textContent = 'Payment ID, amount and reason are required.'; if (btn) btn.disabled = false; return; }
+    if (!confirm('Confirm reversal? This cannot be undone.')) { if (btn) btn.disabled = false; return; }
     if (status) status.textContent = 'Working…';
     try {
-        await api(`/api/contracts/payments/${Number(pidStr)}/reverse`, { method:'POST', body: JSON.stringify({ reversalType: 'partial', amountRwf: Number(amountStr), reason, idempotencyKey: 'ui-' + Date.now() }) });
+        await api(`/api/contracts/payments/${pid}/reverse`, { method:'POST', body: JSON.stringify({ reversalType: 'partial', amountRwf: amount, reason }) });
         if (status) status.textContent = 'Reversal recorded.';
+        closeReverseModal();
         await loadContracts();
         showContractDetail(currentContractId);
     } catch (err) {
         if (status) status.textContent = err.message || 'Reversal failed';
+    } finally {
+        if (btn) btn.disabled = false;
     }
 }
 
@@ -6571,3 +6626,96 @@ window.__loadContracts = loadContracts;
 const _origInitRouter = initRouter;
 // register load when view switches handled by VIEWS load; ensure initContracts called
 setTimeout(() => { try { initContracts(); } catch (e) {} }, 0);
+/* ===== Sidebar groups collapsible + breadcrumbs ===== */
+(function initSidebarGroups() {
+    const state = JSON.parse(localStorage.getItem('sidebarGroups') || '{}');
+    document.querySelectorAll('.nav-group').forEach((g, idx) => {
+        const title = g.querySelector('.nav-group-title');
+        const key = title ? title.textContent.trim() : String(idx);
+        if (state[key] === 'collapsed') g.classList.add('collapsed');
+        if (title) title.addEventListener('click', () => {
+            g.classList.toggle('collapsed');
+            state[key] = g.classList.contains('collapsed') ? 'collapsed' : 'expanded';
+            localStorage.setItem('sidebarGroups', JSON.stringify(state));
+        });
+    });
+})();
+
+function updateBreadcrumb(name) {
+    const el = document.getElementById('breadcrumb');
+    if (!el) return;
+    const meta = (window.VIEWS && VIEWS[name]) ? VIEWS[name] : { title: name };
+    el.innerHTML = `<a href="#/dashboard">Home</a><span class="sep">/</span><span>${escapeHtml(meta.title || name)}</span>`;
+}
+
+const _origSwitchView2 = switchView;
+// wrap switchView to update breadcrumb
+const _switchViewOrig = switchView;
+switchView = function(name, options) {
+    _switchViewOrig(name, options);
+    try { updateBreadcrumb(name); } catch (e) {}
+};
+/* ===== Contract wizard ===== */
+let wizStep = 1;
+function showWizStep(n) {
+    wizStep = n;
+    document.querySelectorAll('#wizardSteps .wizard-step').forEach(s => {
+        const sn = Number(s.dataset.step);
+        s.classList.toggle('active', sn === n);
+        s.classList.toggle('done', sn < n);
+    });
+    document.querySelectorAll('#wizardModal .wizard-panel').forEach(p => {
+        p.classList.toggle('active', Number(p.dataset.panel) === n);
+    });
+    $('#wizPrev').style.display = n > 1 ? '' : 'none';
+    $('#wizNext').style.display = n < 4 ? '' : 'none';
+    $('#wizSubmit').hidden = n !== 4;
+    if (n === 4) {
+        const summary = $('#wizSummary');
+        if (summary) summary.textContent = `Customer: ${$('#wizCustomerId')?.value}, Vehicle: ${$('#wizVehicleId')?.value || '-'}, Price: ${$('#wizPrice')?.value}, Deposit: ${$('#wizDeposit')?.value}, Term: ${$('#wizTerm')?.value} months, Start: ${$('#wizStart')?.value}`;
+    }
+}
+function openWizard() {
+    wizStep = 1;
+    showWizStep(1);
+    const m = $('#wizardModal');
+    if (m) m.classList.add('open');
+}
+function closeWizard() {
+    const m = $('#wizardModal');
+    if (m) m.classList.remove('open');
+}
+async function submitWizard() {
+    const status = $('#wizStatus');
+    const btn = $('#wizSubmit');
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = 'Creating…';
+    try {
+        const body = {
+            customerId: Number($('#wizCustomerId')?.value),
+            physicalVehicleId: $('#wizVehicleId')?.value ? Number($('#wizVehicleId').value) : null,
+            agreedPriceRwf: Number($('#wizPrice')?.value),
+            depositRwf: Number($('#wizDeposit')?.value || 0),
+            termMonths: Number($('#wizTerm')?.value),
+            startDate: $('#wizStart')?.value || new Date().toISOString().slice(0,10),
+            languagePrimary: 'en',
+        };
+        const c = await api('/api/contracts', { method:'POST', body: JSON.stringify(body) });
+        if (status) status.textContent = `Created ${c.contract.contractReference}`;
+        closeWizard();
+        await loadContracts();
+        showContractDetail(c.contract.id);
+    } catch (err) {
+        if (status) status.textContent = err.message || 'Failed';
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+// wire
+document.addEventListener('DOMContentLoaded', () => {
+    $('#openContractWizard')?.addEventListener('click', openWizard);
+    $('#wizPrev')?.addEventListener('click', () => showWizStep(Math.max(1, wizStep - 1)));
+    $('#wizNext')?.addEventListener('click', () => showWizStep(Math.min(4, wizStep + 1)));
+    $('#wizCancel')?.addEventListener('click', closeWizard);
+    $('#wizSubmit')?.addEventListener('click', submitWizard);
+});

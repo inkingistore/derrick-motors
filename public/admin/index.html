@@ -18,6 +18,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="stylesheet" href="/admin/admin.css">
+    <link rel="stylesheet" href="/admin/contracts.css">
 </head>
 <body>
 
@@ -55,16 +56,18 @@
             </div>
             <nav class="nav" aria-label="Admin sections">
                 <div class="nav-group">
-                    <div class="nav-group-title">Dashboard</div>
-                    <a class="nav-item" href="#/dashboard" data-view="dashboard"><i class="fas fa-gauge-high"></i><span>Main Dashboard</span></a>
+                    <div class="nav-group-title">Overview</div>
+                    <a class="nav-item" href="#/dashboard" data-view="dashboard"><i class="fas fa-gauge-high"></i><span>Dashboard</span></a>
                 </div>
 
                 <div class="nav-group">
                     <div class="nav-group-title">Customers &amp; Sales</div>
-                    <a class="nav-item" href="#/customers" data-view="customers"><i class="fas fa-user-group"></i><span>Customer Office</span></a>
-                    <a class="nav-item" href="#/leads" data-view="leads"><i class="fas fa-inbox"></i><span>Customer Inquiries</span></a>
+                    <a class="nav-item" href="#/customers" data-view="customers"><i class="fas fa-user-group"></i><span>Customers</span></a>
+                    <a class="nav-item" href="#/leads" data-view="leads"><i class="fas fa-inbox"></i><span>Leads &amp; Follow-ups</span></a>
                     <a class="nav-item" href="#/testdrives" data-view="testdrives"><i class="fas fa-calendar-check"></i><span>Test Drives</span></a>
-                    <a class="nav-item" href="#/crm" data-view="crm"><i class="fas fa-address-book"></i><span>CRM &amp; Relationships</span></a>
+                    <a class="nav-item" href="#/crm" data-view="crm"><i class="fas fa-address-book"></i><span>Dealers &amp; Partners</span></a>
+                    <a class="nav-item" href="#/vehicle-requests" data-view="vehicle-requests"><i class="fas fa-clipboard-list"></i><span>Vehicle Requests</span></a>
+                    <a class="nav-item owner-only" href="#/contracts" data-view="contracts"><i class="fas fa-file-contract"></i><span>Contracts</span></a>
                 </div>
 
                 <div class="nav-group">
@@ -73,28 +76,26 @@
                 </div>
 
                 <div class="nav-group">
-                    <div class="nav-group-title">Vehicles &amp; Showrooms</div>
+                    <div class="nav-group-title">Vehicles &amp; Inventory</div>
                     <a class="nav-item" href="#/inventory" data-view="inventory"><i class="fas fa-car-side"></i><span>Vehicle Inventory</span></a>
-                    <a class="nav-item" href="#/vehicle-requests" data-view="vehicle-requests"><i class="fas fa-clipboard-list"></i><span>Vehicle Requests</span></a>
                     <a class="nav-item" href="#/catalogue" data-view="catalogue"><i class="fas fa-globe"></i><span>EV Catalogue &amp; Imports</span></a>
+                    <a class="nav-item" href="#/ai" data-view="ai"><i class="fas fa-magnifying-glass"></i><span>Vehicle Scraper &amp; Imports</span></a>
                     <a class="nav-item" href="#/charging" data-view="charging"><i class="fas fa-bolt"></i><span>Charging Stations</span></a>
                 </div>
 
                 <div class="nav-group">
-                    <div class="nav-group-title">Communication Center</div>
+                    <div class="nav-group-title">Communication</div>
                     <a class="nav-item" href="#/whatsapp" data-view="whatsapp"><i class="fab fa-whatsapp"></i><span>WhatsApp Inbox</span></a>
-                    <a class="nav-item" href="#/ai" data-view="ai"><i class="fas fa-robot"></i><span>AI Assistant</span></a>
                 </div>
 
                 <div class="nav-group">
-                    <div class="nav-group-title">Purchase &amp; Financing</div>
+                    <div class="nav-group-title">Finance</div>
                     <a class="nav-item" href="#/finance" data-view="finance"><i class="fas fa-wallet"></i><span>Finance Desk</span></a>
                     <a class="nav-item owner-only" href="#/loans" data-view="loans"><i class="fas fa-building-columns"></i><span>Loan Applications</span></a>
-                    <a class="nav-item owner-only" href="#/contracts" data-view="contracts"><i class="fas fa-file-contract"></i><span>Contracts</span></a>
                 </div>
 
                 <div class="nav-group">
-                    <div class="nav-group-title">Management</div>
+                    <div class="nav-group-title">Administration</div>
                     <a class="nav-item owner-only" href="#/employees" data-view="employees"><i class="fas fa-user-shield"></i><span>Employee Management</span></a>
                     <a class="nav-item owner-only" href="#/approvals" data-view="approvals"><i class="fas fa-clipboard-check"></i><span>Owner Approvals</span></a>
                     <a class="nav-item" href="#/reports" data-view="reports"><i class="fas fa-chart-line"></i><span>Reports &amp; Analytics</span></a>
@@ -116,6 +117,7 @@
                 </button>
                 <div class="app-title">
                     <h1 id="pageTitle">Dashboard</h1>
+                    <div id="breadcrumb" class="breadcrumb"></div>
                     <p id="pageSubtitle"></p>
                 </div>
                 <div class="app-header-actions">
@@ -530,11 +532,36 @@
 
                 <!-- ===== Contracts ===== -->
                 <section class="view" id="view-contracts" hidden>
-                    <div class="view-head"><div><h2>Contract Management (Demo)</h2><p class="muted">Derrick Motors customer installment-sale agreements. Demo data only.</p></div><button class="btn-ghost" id="contractsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
-                    <div class="notice"><i class="fas fa-info-circle"></i><div><strong>Demo only.</strong> Sample contracts are labelled DEMO — NOT A REAL AGREEMENT. No production data is affected.</div></div>
-                    <div class="panel"><div class="panel-head"><h3>Contracts</h3><span class="muted small" id="contractCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Vehicle</th><th>Price (RWF)</th><th>Status</th><th>Action</th></tr></thead><tbody id="contractRows"><tr><td colspan="6">Loading…</td></tr></tbody></table></div></div>
-                    <div class="panel"><div class="panel-head"><h3>Create demo contract</h3></div><div class="customer-form-actions"><button class="btn-primary" id="createDemoContract">Create demo contract (Jean Claude N. · BYD Song Plus EV)</button><span id="contractCreateStatus" class="muted small" role="status"></span></div></div>
-                    <div class="panel" id="contractDetailPanel" hidden><div class="panel-head"><h3>Contract detail</h3></div><pre id="contractDetail" class="muted small" style="white-space:pre-wrap"></pre>
+                    <div class="view-head"><div><h2>Contract Management</h2><p class="muted">Derrick Motors customer installment-sale agreements.</p></div><button class="btn-ghost" id="contractsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="contract-kpi-grid" id="contractKpis"></div>
+                    <div class="panel"><div class="panel-head"><h3>Contracts</h3><span class="muted small" id="contractCount"></span></div>
+                        <div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap">
+                            <input type="text" id="contractSearch" placeholder="Search reference..." style="flex:1;min-width:160px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-soft);color:var(--text)">
+                            <select id="contractStatusFilter" style="padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-soft);color:var(--text)">
+                                <option value="">All statuses</option>
+                                <option value="draft">Draft</option>
+                                <option value="pending_approval">Pending approval</option>
+                                <option value="approved">Approved</option>
+                                <option value="signed">Signed</option>
+                                <option value="active">Active</option>
+                                <option value="fully_paid">Fully paid</option>
+                                <option value="ownership_transferred">Ownership transferred</option>
+                                <option value="cancelled">Cancelled</option>
+                                <option value="archived">Archived</option>
+                            </select>
+                        </div>
+                        <div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Vehicle</th><th>Price (RWF)</th><th>Paid (RWF)</th><th>Outstanding (RWF)</th><th>Status</th><th>Actions</th></tr></thead><tbody id="contractRows"><tr><td colspan="8">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Create demo contract</h3></div><div class="customer-form-actions"><button class="btn-primary" id="createDemoContract">Create demo contract (Jean Claude N. · BYD Song Plus EV)</button><button class="btn-ghost" id="viewSampleContract">View sample contract (read-only)</button><button class="btn-ghost" id="openContractWizard">New Contract Wizard</button><span id="contractCreateStatus" class="muted small" role="status"></span></div></div>
+                    <div class="panel" id="contractDetailPanel" hidden>
+                        <div class="panel-head"><h3>Contract detail</h3></div>
+                        <div class="contract-detail-tabs" id="contractTabs">
+                            <button class="active" data-tab="overview">Overview</button>
+                            <button data-tab="financial">Financial</button>
+                            <button data-tab="installments">Installments</button>
+                            <button data-tab="payments">Payments</button>
+                            <button data-tab="audit">Audit</button>
+                        </div>
+                        <div id="contractDetail" class="muted small" style="white-space:pre-wrap"></div>
                         <div class="customer-form-actions">
                             <button class="btn-ghost btn-sm" id="btnSubmit">Submit</button>
                             <button class="btn-ghost btn-sm" id="btnApprove">Approve (owner)</button>
@@ -548,6 +575,50 @@
                         <span id="contractActionStatus" class="muted small" role="status"></span>
                     </div>
                 </section>
+                <div class="contract-modal-backdrop" id="reverseModal">
+                    <div class="contract-modal">
+                        <h3>Reverse payment (owner)</h3>
+                        <div class="form-row"><label>Payment ID<input id="revPaymentId" type="number" min="1"></label></div>
+                        <div class="form-row"><label>Amount (RWF)<input id="revAmount" type="number" min="1"></label></div>
+                        <div class="form-row"><label>Reason<textarea id="revReason" rows="2"></textarea></label></div>
+                        <div class="actions"><button class="btn-ghost" id="revCancel">Cancel</button><button class="btn-primary" id="revSubmit">Reverse</button></div>
+                        <span id="revStatus" class="muted small" role="status"></span>
+                    </div>
+                </div>
+                <div class="contract-modal-backdrop" id="wizardModal">
+                    <div class="contract-modal" style="max-width:640px">
+                        <h3>Contract Creation Wizard</h3>
+                        <div class="wizard-steps" id="wizardSteps">
+                            <span class="wizard-step active" data-step="1">1. Customer</span>
+                            <span class="wizard-step" data-step="2">2. Vehicle</span>
+                            <span class="wizard-step" data-step="3">3. Terms</span>
+                            <span class="wizard-step" data-step="4">4. Review</span>
+                        </div>
+                        <div class="wizard-panel active" data-panel="1">
+                            <div class="form-row"><label>Customer ID<input id="wizCustomerId" type="number" min="1"></label></div>
+                            <div class="muted small">Enter an existing CRM customer ID. (Search integration pending.)</div>
+                        </div>
+                        <div class="wizard-panel" data-panel="2">
+                            <div class="form-row"><label>Physical Vehicle ID (optional)<input id="wizVehicleId" type="number" min="1"></label></div>
+                        </div>
+                        <div class="wizard-panel" data-panel="3">
+                            <div class="form-row"><label>Selling price (RWF)<input id="wizPrice" type="number" min="1"></label></div>
+                            <div class="form-row"><label>Deposit (RWF)<input id="wizDeposit" type="number" min="0"></label></div>
+                            <div class="form-row"><label>Term (months)<input id="wizTerm" type="number" min="1"></label></div>
+                            <div class="form-row"><label>Start date<input id="wizStart" type="date"></label></div>
+                        </div>
+                        <div class="wizard-panel" data-panel="4">
+                            <div id="wizSummary" class="muted small"></div>
+                        </div>
+                        <div class="actions" style="display:flex;gap:8px;justify-content:space-between;margin-top:12px">
+                            <button class="btn-ghost" id="wizPrev">Previous</button>
+                            <button class="btn-ghost" id="wizNext">Next</button>
+                            <button class="btn-primary" id="wizSubmit" hidden>Submit contract</button>
+                            <button class="btn-ghost" id="wizCancel">Cancel</button>
+                        </div>
+                        <span id="wizStatus" class="muted small" role="status"></span>
+                    </div>
+                </div>
 
                 <!-- ===== Test Drives ===== -->
                 <section class="view" id="view-testdrives" hidden>
