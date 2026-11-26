@@ -19,19 +19,23 @@
     --text-muted: #93a0b4;
     --text-dim: #647085;
 
-    --primary: #4f8cff;
-    --color-primary: #4f8cff;
-    --color-primary-light: #79a9ff;
-    --color-primary-dark: #3478ed;
-    --color-primary-soft: rgba(79, 140, 255, 0.14);
-    --color-danger: #f0574d;
-    --color-danger-soft: rgba(240, 87, 77, .13);
+    --primary: #d62828;
+    --color-primary: #d62828;
+    --color-primary-light: #e63946;
+    --color-primary-dark: #a4161a;
+    --color-primary-soft: rgba(214, 40, 40, 0.14);
+    --color-secondary: #f77f00;
+    --color-secondary-soft: rgba(247, 127, 0, 0.14);
+    --color-accent: #fcbf49;
+    --color-accent-soft: rgba(252, 191, 73, 0.14);
+    --color-danger: #d62828;
+    --color-danger-soft: rgba(214, 40, 40, .13);
     --color-success: #2fbf71;
     --color-success-soft: rgba(47, 191, 113, .14);
-    --color-warning: #e0a83c;
-    --color-warning-soft: rgba(224, 168, 60, .14);
-    --color-info: #4a8cf7;
-    --color-info-soft: rgba(74, 140, 247, .13);
+    --color-warning: #fcbf49;
+    --color-warning-soft: rgba(252, 191, 73, .14);
+    --color-info: #f77f00;
+    --color-info-soft: rgba(247, 127, 0, .13);
 
     --radius: 14px;
     --radius-sm: 9px;
