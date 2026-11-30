@@ -237,7 +237,20 @@
                 <!-- ===== Official WhatsApp Business Inbox ===== -->
                 <section class="view" id="view-whatsapp" hidden>
                     <div class="view-head"><div><h2>WhatsApp Inbox</h2><p class="muted">Shared team inbox for authorized sales and operations employees.</p></div><div class="view-actions"><button class="btn-ghost" id="waRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div></div>
-                    <div class="panel" style="margin-bottom:12px"><div class="panel-head"><div><h3>Connection status</h3><p class="muted small">Webhook signature verification and API configuration</p></div><span id="waConnectionStatus" class="status-pill">Checking...</span></div><div id="waConnectionDetails" class="muted small">Loading integration status...</div></div>
+                    <div class="wa-connection-bar" role="status" aria-live="polite">
+                        <div class="wa-connection-main">
+                            <span class="wa-connection-icon" aria-hidden="true"><i class="fab fa-whatsapp"></i></span>
+                            <div class="wa-connection-copy">
+                                <strong>WhatsApp Connection</strong>
+                                <span id="waConnectionStatus" class="status-pill">Checking...</span>
+                            </div>
+                        </div>
+                        <button type="button" class="btn-ghost btn-sm wa-diagnostics-toggle" id="waDiagnosticsToggle" aria-expanded="false" aria-controls="waDiagnostics"><span>View diagnostics</span> <i class="fas fa-chevron-down" aria-hidden="true"></i></button>
+                    </div>
+                    <details class="wa-diagnostics" id="waDiagnostics">
+                        <summary class="wa-diagnostics-summary">WhatsApp diagnostics</summary>
+                        <div id="waConnectionDetails" class="wa-diagnostics-body muted small">Loading integration status...</div>
+                    </details>
                     <div class="wa-inbox-layout">
                         <!-- LEFT PANEL: Conversations -->
                         <div class="wa-panel wa-panel-left">

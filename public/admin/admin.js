@@ -3429,6 +3429,18 @@ async function loadWhatsAppInbox() {
         const ready = Boolean(connection.configured && connection.signatureConfigured);
         if (status) { status.textContent = ready ? 'Connected & signed' : 'Needs configuration'; status.className = `status-pill ${ready ? 'status-active' : 'status-pending'}`; }
         if (details) details.textContent = connection.missing?.length ? `Missing server settings: ${connection.missing.join(', ')}` : 'Meta Cloud API credentials are present. Webhook signature verification is enabled.';
+        const diagnostics = $('#waDiagnostics');
+        if (diagnostics && !ready) {
+            diagnostics.open = true;
+            const toggle = $('#waDiagnosticsToggle');
+            if (toggle) {
+                toggle.setAttribute('aria-expanded', 'true');
+                const icon = toggle.querySelector('i');
+                if (icon) icon.className = 'fas fa-chevron-up';
+                const label = toggle.querySelector('span');
+                if (label) label.textContent = 'Hide diagnostics';
+            }
+        }
         const messages = history.messages || [];
         await loadAmbiguousWebhookEvents();
         rows.innerHTML = messages.length ? messages.map(m => `<tr><td>${escapeHtml(new Date(m.createdAt).toLocaleString())}</td><td>${escapeHtml(m.phone)}</td><td>${m.direction === 'inbound' ? 'Incoming' : 'Outgoing'}</td><td class="wa-message-cell">${escapeHtml(m.body)}</td><td>${escapeHtml(m.deliveryStatus)}</td></tr>`).join('') : '<tr><td colspan="5">No WhatsApp messages recorded yet.</td></tr>';
@@ -4023,6 +4035,18 @@ loadWhatsAppInbox = async function () {
 };
 
 $('#waRefreshBtn')?.addEventListener('click', loadWhatsAppInbox);
+const waDiagnostics = $('#waDiagnostics');
+const waDiagnosticsToggle = $('#waDiagnosticsToggle');
+if (waDiagnostics && waDiagnosticsToggle) {
+    waDiagnosticsToggle.addEventListener('click', () => {
+        waDiagnostics.open = !waDiagnostics.open;
+        waDiagnosticsToggle.setAttribute('aria-expanded', String(waDiagnostics.open));
+        const icon = waDiagnosticsToggle.querySelector('i');
+        if (icon) icon.className = waDiagnostics.open ? 'fas fa-chevron-up' : 'fas fa-chevron-down';
+        const label = waDiagnosticsToggle.querySelector('span');
+        if (label) label.textContent = waDiagnostics.open ? 'Hide diagnostics' : 'View diagnostics';
+    });
+}
 $('#waConversationSearch')?.addEventListener('input', (e) => { waConversationSearch = e.target.value; waConversationOffset = 0; loadWhatsAppConversations(); });
 document.querySelectorAll('.wa-filter-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
