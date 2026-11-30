@@ -48,6 +48,21 @@ describe('contracts API', () => {
     expect(insts[0].amountRwf).toBe(200000);
     const total = insts.reduce((s: number, i: any) => s + i.amountRwf, 0);
     expect(total).toBe(1200000);
+    expect(insts.map((i: any) => i.dueDate)).toEqual([
+      '2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01', '2026-06-01',
+    ]);
+  });
+
+  it('keeps monthly due dates in order and clamps to the end of short months', async () => {
+    const owner = await ownerAgent();
+    const customer = await customers.create({ name: 'Buyer Dates', phone: '+250700000019' });
+    const res = await owner.post('/api/contracts').send({
+      customerId: customer.id, agreedPriceRwf: 300000, depositRwf: 0, termMonths: 3, startDate: '2026-01-31',
+    }).expect(201);
+    const detail = await owner.get(`/api/contracts/${res.body.contract.id}`).expect(200);
+    expect(detail.body.installments.map((i: any) => i.dueDate)).toEqual([
+      '2026-02-28', '2026-03-31', '2026-04-30',
+    ]);
   });
 
   it('payment + allocation + recompute to fully_paid', async () => {

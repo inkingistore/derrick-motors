@@ -387,58 +387,84 @@
                         <div><h2>Customers</h2><p class="muted">Canonical customer profiles. Original inquiries remain preserved separately.</p></div>
                         <div class="view-actions"><button class="btn-ghost" id="customerRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
                     </div>
-                    <div class="panel customer-create-panel">
-                        <div class="panel-head"><div><span class="eyebrow">CUSTOMER 360</span><h3>Add customer</h3></div><span class="muted small">Internal · Admin only</span></div>
-                        <form id="customerCreateForm" class="customer-create-form">
-                            <fieldset class="form-section">
-                                <legend>Personal information</legend>
-                                <label>Full name<input name="name" maxlength="200" required placeholder="Customer full name"></label>
-                                <label>Phone<input name="phone" maxlength="40" placeholder="+250..."></label>
-                                <label>WhatsApp<input name="whatsapp" maxlength="40" placeholder="WhatsApp number"></label>
-                                <label>Email<input name="email" type="email" maxlength="200" placeholder="name@example.com"></label>
-                            </fieldset>
-                            <fieldset class="form-section">
-                                <legend>Location</legend>
-                                <label>City<input name="city" maxlength="100" placeholder="Kigali"></label>
-                                <label>Location / area<input name="location" maxlength="200" placeholder="Area / sector"></label>
-                            </fieldset>
-                            <fieldset class="form-section">
-                                <legend>Customer source & referral</legend>
-                                <label>Customer source<select name="sourceType"><option value="unknown">Not recorded</option><option value="direct">Direct</option><option value="website">Website</option><option value="whatsapp">WhatsApp</option><option value="walk_in">Walk-in</option><option value="personal_referral">Personal referral</option><option value="existing_customer">Existing customer</option><option value="marketing">Marketing</option><option value="other">Other</option></select></label>
-                                <label>Source / campaign<input name="sourceName" maxlength="200" placeholder="e.g. TikTok campaign"></label>
-                                <label>Referrer name<input name="referrerName" maxlength="200" placeholder="Who introduced the customer?"></label>
-                                <label>Referrer phone<input name="referrerPhone" maxlength="40" placeholder="+250..."></label>
-                            </fieldset>
-                            <fieldset class="form-section">
-                                <legend>Vehicle interest & budget</legend>
-                                <label>Vehicle interest<input name="vehicleInterest" maxlength="300" placeholder="e.g. BYD Song Plus"></label>
-                                <label>Minimum budget (RWF)<input name="budgetMin" type="number" min="0" step="1" placeholder="e.g. 25000000"></label>
-                                <label>Maximum budget (RWF)<input name="budgetMax" type="number" min="0" step="1" placeholder="e.g. 35000000"></label>
-                            </fieldset>
-                            <fieldset class="form-section">
-                                <legend>Notes</legend>
-                                <label class="customer-notes-field">Notes<textarea name="notes" maxlength="4000" rows="2" placeholder="Initial customer context (avoid sensitive documents here)"></textarea></label>
-                            </fieldset>
-                            <div class="customer-form-actions"><button class="btn-primary" type="submit"><i class="fas fa-plus"></i> Create customer</button><span class="muted small" id="customerCreateStatus" role="status"></span></div>
-                        </form>
-                    </div>
-                    <div class="panel customer-work-panel">
-                        <div class="panel-head"><div><span class="eyebrow">FOLLOW-UP MANAGEMENT</span><h3>Create a customer follow-up</h3></div><span class="muted small">Tasks are assigned to an employee</span></div>
-                        <form id="taskCreateForm" class="customer-create-form">
-                            <label>Customer<select id="taskCustomerId" name="customerId" required><option value="">Select customer</option></select></label>
-                            <label id="taskEmployeeField">Assigned employee<select id="taskEmployeeId" name="employeeId"><option value="">Select employee</option></select></label>
-                            <label>Task title<input name="title" maxlength="180" required placeholder="Call customer about financing"></label>
-                            <label>Due date &amp; time<input name="dueAt" type="datetime-local" required></label>
-                            <label>Priority<select name="priority"><option value="normal">Normal</option><option value="low">Low</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
-                            <label class="customer-notes-field">Details<textarea name="description" maxlength="2000" rows="2" placeholder="What needs to happen next?"></textarea></label>
-                            <div class="customer-form-actions"><button class="btn-primary" type="submit"><i class="fas fa-calendar-plus"></i> Create follow-up</button><span class="muted small" id="taskCreateStatus" role="status"></span></div>
-                        </form>
-                        <div class="panel-head"><h3>Open follow-ups</h3><button type="button" class="btn-ghost btn-sm" id="taskRefresh">Refresh tasks</button></div>
-                        <div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Customer</th><th>Employee</th><th>Due</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
-                    </div>
-                    <div class="panel">
-                        <div class="toolbar"><label class="search-field"><i class="fas fa-magnifying-glass"></i><input id="customerSearch" type="search" placeholder="Search name, phone or email…" aria-label="Search customers"></label><select id="customerStatusFilter" aria-label="Filter customers"><option value="">All active records</option><option value="prospect">Prospect</option><option value="active">Active</option><option value="inactive">Inactive</option></select><span class="muted small" id="customerCount"></span></div>
-                        <div class="table-wrap"><table class="cars-table"><thead><tr><th>Customer</th><th>Phone</th><th>WhatsApp</th><th>Status</th><th>Created</th><th>Assignment</th><th>Action</th></tr></thead><tbody id="customerTableBody"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
+                    <div class="workspace" id="customerWorkspace">
+                        <div class="workspace-tabs" role="tablist" aria-label="Customer workspace">
+                            <button type="button" class="workspace-tab active" data-customer-tab="add" role="tab" aria-selected="true"><i class="fas fa-user-plus"></i> Add customer</button>
+                            <button type="button" class="workspace-tab" data-customer-tab="followups" role="tab" aria-selected="false"><i class="fas fa-list-check"></i> Follow-ups</button>
+                            <button type="button" class="workspace-tab" data-customer-tab="directory" role="tab" aria-selected="false"><i class="fas fa-address-book"></i> Customer directory</button>
+                        </div>
+
+                        <div class="workspace-panel active" data-customer-panel="add">
+                            <div class="panel customer-create-panel">
+                                <div class="panel-head"><div><span class="eyebrow">CUSTOMER 360</span><h3>Add customer</h3></div><span class="muted small">Internal · Admin only</span></div>
+                                <form id="customerCreateForm" class="customer-create-form">
+                                    <fieldset class="form-section">
+                                        <legend>Personal information</legend>
+                                        <div class="form-subgrid">
+                                            <label class="field"><span class="field-label">Full name<span class="req">*</span></span><input name="name" maxlength="200" required aria-label="Full name" placeholder="Customer full name"></label>
+                                            <label class="field"><span class="field-label">Phone</span><input name="phone" maxlength="40" aria-label="Phone" placeholder="+250..."></label>
+                                            <label class="field"><span class="field-label">WhatsApp</span><input name="whatsapp" maxlength="40" aria-label="WhatsApp" placeholder="WhatsApp number"></label>
+                                            <label class="field"><span class="field-label">Email</span><input name="email" type="email" maxlength="200" aria-label="Email" placeholder="name@example.com"></label>
+                                        </div>
+                                    </fieldset>
+                                    <fieldset class="form-section">
+                                        <legend>Location</legend>
+                                        <div class="form-subgrid">
+                                            <label class="field"><span class="field-label">City</span><input name="city" maxlength="100" aria-label="City" placeholder="Kigali"></label>
+                                            <label class="field"><span class="field-label">Location / area</span><input name="location" maxlength="200" aria-label="Location / area" placeholder="Area / sector"></label>
+                                        </div>
+                                    </fieldset>
+                                    <fieldset class="form-section">
+                                        <legend>Customer source &amp; referral</legend>
+                                        <div class="form-subgrid">
+                                            <label class="field"><span class="field-label">Customer source</span><select name="sourceType" aria-label="Customer source"><option value="unknown">Not recorded</option><option value="direct">Direct</option><option value="website">Website</option><option value="whatsapp">WhatsApp</option><option value="walk_in">Walk-in</option><option value="personal_referral">Personal referral</option><option value="existing_customer">Existing customer</option><option value="marketing">Marketing</option><option value="other">Other</option></select></label>
+                                            <label class="field"><span class="field-label">Source / campaign</span><input name="sourceName" maxlength="200" aria-label="Source / campaign" placeholder="e.g. TikTok campaign"></label>
+                                            <label class="field"><span class="field-label">Referrer name</span><input name="referrerName" maxlength="200" aria-label="Referrer name" placeholder="Who introduced the customer?"></label>
+                                            <label class="field"><span class="field-label">Referrer phone</span><input name="referrerPhone" maxlength="40" aria-label="Referrer phone" placeholder="+250..."></label>
+                                        </div>
+                                    </fieldset>
+                                    <fieldset class="form-section">
+                                        <legend>Vehicle interest &amp; budget</legend>
+                                        <div class="form-subgrid">
+                                            <label class="field"><span class="field-label">Vehicle interest</span><input name="vehicleInterest" maxlength="300" aria-label="Vehicle interest" placeholder="e.g. BYD Song Plus"></label>
+                                            <label class="field"><span class="field-label">Minimum budget (RWF)</span><input name="budgetMin" type="number" min="0" step="1" aria-label="Minimum budget (RWF)" placeholder="e.g. 25000000"></label>
+                                            <label class="field"><span class="field-label">Maximum budget (RWF)</span><input name="budgetMax" type="number" min="0" step="1" aria-label="Maximum budget (RWF)" placeholder="e.g. 35000000"></label>
+                                        </div>
+                                    </fieldset>
+                                    <fieldset class="form-section">
+                                        <legend>Notes</legend>
+                                        <label class="field customer-notes-field"><span class="field-label">Notes</span><textarea name="notes" maxlength="4000" rows="3" aria-label="Notes" placeholder="Initial customer context (avoid sensitive documents here)"></textarea></label>
+                                    </fieldset>
+                                    <div class="form-actions"><button class="btn-primary" type="submit"><i class="fas fa-plus"></i> Create customer</button><span class="status" id="customerCreateStatus" role="status"></span></div>
+                                </form>
+                            </div>
+                        </div>
+
+                        <div class="workspace-panel" data-customer-panel="followups">
+                            <div class="panel customer-work-panel">
+                                <div class="panel-head"><div><span class="eyebrow">FOLLOW-UP MANAGEMENT</span><h3>Create a customer follow-up</h3></div><span class="muted small">Tasks are assigned to an employee</span></div>
+                                <form id="taskCreateForm" class="customer-create-form">
+                                    <div class="form-subgrid task-form-grid">
+                                        <label class="field"><span class="field-label">Customer<span class="req">*</span></span><select id="taskCustomerId" name="customerId" required aria-label="Customer"><option value="">Select customer</option></select></label>
+                                        <label class="field" id="taskEmployeeField"><span class="field-label">Assigned employee</span><select id="taskEmployeeId" name="employeeId" aria-label="Assigned employee"><option value="">Select employee</option></select></label>
+                                        <label class="field"><span class="field-label">Task title<span class="req">*</span></span><input name="title" maxlength="180" required aria-label="Task title" placeholder="Call customer about financing"></label>
+                                        <label class="field"><span class="field-label">Due date &amp; time<span class="req">*</span></span><input name="dueAt" type="datetime-local" required aria-label="Due date and time"></label>
+                                        <label class="field"><span class="field-label">Priority</span><select name="priority" aria-label="Priority"><option value="normal">Normal</option><option value="low">Low</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+                                        <label class="field field-full"><span class="field-label">Details</span><textarea name="description" maxlength="2000" rows="2" aria-label="Task details" placeholder="What needs to happen next?"></textarea></label>
+                                    </div>
+                                    <div class="form-actions"><button class="btn-primary" type="submit"><i class="fas fa-calendar-plus"></i> Create follow-up</button><span class="status" id="taskCreateStatus" role="status"></span></div>
+                                </form>
+                                <div class="panel-head"><h3>Open follow-ups</h3><button type="button" class="btn-ghost btn-sm" id="taskRefresh">Refresh tasks</button></div>
+                                <div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Customer</th><th>Employee</th><th>Due</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
+                            </div>
+                        </div>
+
+                        <div class="workspace-panel" data-customer-panel="directory">
+                            <div class="panel">
+                                <div class="toolbar"><label class="search-field"><i class="fas fa-magnifying-glass"></i><input id="customerSearch" type="search" placeholder="Search name, phone or email…" aria-label="Search customers"></label><select id="customerStatusFilter" aria-label="Filter customers"><option value="">All active records</option><option value="prospect">Prospect</option><option value="active">Active</option><option value="inactive">Inactive</option></select><span class="muted small" id="customerCount"></span></div>
+                                <div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Phone</th><th>WhatsApp</th><th>Status</th><th>Created</th><th>Assignment</th><th>Action</th></tr></thead><tbody id="customerTableBody"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
+                            </div>
+                        </div>
                     </div>
                 </section>
 
@@ -542,12 +568,19 @@
 
                 <!-- ===== Contracts ===== -->
                 <section class="view" id="view-contracts" hidden>
-                    <div class="view-head"><div><h2>Contracts</h2><p class="muted">Derrick Motors customer installment-sale agreements.</p></div><button class="btn-ghost" id="contractsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                    <div class="view-head">
+                        <div><h2>Contracts</h2><p class="muted">Derrick Motors customer installment-sale agreements.</p></div>
+                        <div class="view-actions">
+                            <button class="btn-ghost" id="contractsRefresh"><i class="fas fa-rotate"></i> Refresh</button>
+                            <button class="btn-primary" id="openContractWizard"><i class="fas fa-plus"></i> New contract</button>
+                        </div>
+                    </div>
                     <div class="contract-kpi-grid" id="contractKpis"></div>
-                    <div class="panel"><div class="panel-head"><h3>Contracts</h3><span class="muted small" id="contractCount"></span></div>
-                        <div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap">
-                            <input type="text" id="contractSearch" name="contractSearch" placeholder="Search reference..." style="flex:1;min-width:160px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-soft);color:var(--text)">
-                            <select id="contractStatusFilter" name="contractStatusFilter" style="padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-soft);color:var(--text)">
+                    <div class="panel">
+                        <div class="panel-head"><h3>Agreements</h3><span class="muted small" id="contractCount"></span></div>
+                        <div class="contract-toolbar">
+                            <label class="search-field"><i class="fas fa-magnifying-glass"></i><input type="search" id="contractSearch" name="contractSearch" placeholder="Search reference, customer or vehicle…" aria-label="Search contracts"></label>
+                            <select id="contractStatusFilter" name="contractStatusFilter" aria-label="Filter contracts">
                                 <option value="">All statuses</option>
                                 <option value="draft">Draft</option>
                                 <option value="pending_approval">Pending approval</option>
@@ -560,8 +593,19 @@
                                 <option value="archived">Archived</option>
                             </select>
                         </div>
-                        <div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Vehicle</th><th>Price (RWF)</th><th>Paid (RWF)</th><th>Outstanding (RWF)</th><th>Status</th><th>Actions</th></tr></thead><tbody id="contractRows"><tr><td colspan="8">Loading…</td></tr></tbody></table></div></div>
-                    <div class="panel"><div class="panel-head"><h3>Create demo contract</h3></div><div class="customer-form-actions"><button class="btn-primary" id="createDemoContract">Create demo contract (Jean Claude N. · BYD Song Plus EV)</button><button class="btn-ghost" id="viewSampleContract">View sample contract (read-only)</button><button class="btn-ghost" id="openContractWizard">New Contract Wizard</button><span id="contractCreateStatus" class="muted small" role="status"></span></div></div>
+                        <div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Vehicle</th><th>Price (RWF)</th><th>Paid (RWF)</th><th>Outstanding (RWF)</th><th>Status</th><th>Actions</th></tr></thead><tbody id="contractRows"><tr><td colspan="8">Loading…</td></tr></tbody></table></div>
+                    </div>
+                    <details class="advanced">
+                        <summary>Sample agreement &amp; demo tools</summary>
+                        <div class="panel">
+                            <div class="panel-head"><h3>Sample agreement (read-only)</h3><span class="muted small">Static fixture · no records are created</span></div>
+                            <div class="action-bar">
+                                <button class="btn-ghost btn-sm" id="viewSampleContract"><i class="fas fa-eye"></i> View sample contract</button>
+                                <button class="btn-ghost btn-sm" id="createDemoContract"><i class="fas fa-file-circle-plus"></i> Create demo contract</button>
+                                <span id="contractCreateStatus" class="status" role="status"></span>
+                            </div>
+                        </div>
+                    </details>
                     <div class="panel" id="contractDetailPanel" hidden>
                         <div class="panel-head"><h3>Contract detail</h3></div>
                         <div class="contract-detail-tabs" id="contractTabs">
@@ -571,8 +615,8 @@
                             <button data-tab="payments">Payments</button>
                             <button data-tab="audit">Audit</button>
                         </div>
-                        <div id="contractDetail" class="muted small" style="white-space:pre-wrap"></div>
-                        <div class="customer-form-actions">
+                        <div id="contractDetail" class="muted small"></div>
+                        <div class="action-bar">
                             <button class="btn-ghost btn-sm" id="btnSubmit">Submit</button>
                             <button class="btn-ghost btn-sm" id="btnApprove">Approve (owner)</button>
                             <button class="btn-ghost btn-sm" id="btnActivate">Activate</button>
@@ -582,12 +626,14 @@
                             <button class="btn-ghost btn-sm" id="btnRecompute">Recompute</button>
                             <button class="btn-ghost btn-sm" id="btnTransfer">Complete transfer</button>
                         </div>
-                        <span id="contractActionStatus" class="muted small" role="status"></span>
+                        <div class="contract-action-status"><span id="contractActionStatus" class="status" role="status"></span></div>
                     </div>
                 </section>
-                <div class="contract-modal-backdrop" id="reverseModal">
+                <div class="contract-modal-backdrop" id="reverseModal" role="dialog" aria-modal="true" aria-labelledby="reverseTitle">
                     <div class="contract-modal">
-                        <h3>Reverse payment (owner)</h3>
+                        <span class="eyebrow">OWNER ACTION</span>
+                        <h3 id="reverseTitle">Reverse payment</h3>
+                        <p class="modal-subtitle">Approved reversals only. The reason is recorded in the audit trail.</p>
                         <div class="form-row"><label>Payment ID<input id="revPaymentId" type="number" min="1"></label></div>
                         <div class="form-row"><label>Amount (RWF)<input id="revAmount" type="number" min="1"></label></div>
                         <div class="form-row"><label>Reason<textarea id="revReason" rows="2"></textarea></label></div>
@@ -595,38 +641,81 @@
                         <span id="revStatus" class="muted small" role="status"></span>
                     </div>
                 </div>
-                <div class="contract-modal-backdrop" id="wizardModal">
-                    <div class="contract-modal" style="max-width:640px">
-                        <h3>Contract Creation Wizard</h3>
-                        <div class="wizard-steps" id="wizardSteps">
-                            <span class="wizard-step active" data-step="1">1. Customer</span>
-                            <span class="wizard-step" data-step="2">2. Vehicle</span>
-                            <span class="wizard-step" data-step="3">3. Terms</span>
-                            <span class="wizard-step" data-step="4">4. Review</span>
+                <div class="contract-modal-backdrop" id="wizardModal" role="dialog" aria-modal="true" aria-labelledby="wizardTitle">
+                    <div class="contract-modal">
+                        <div class="wizard-header">
+                            <span class="eyebrow">NEW INSTALLMENT SALE</span>
+                            <h3 id="wizardTitle">Create a contract</h3>
+                            <p class="modal-subtitle">Choose an existing customer, optionally link a vehicle, then set the payment terms.</p>
+                            <div class="wizard-steps" id="wizardSteps">
+                                <span class="wizard-step active" data-step="1"><span class="step-num">1</span><span>Customer</span></span>
+                                <span class="wizard-step" data-step="2"><span class="step-num">2</span><span>Vehicle</span></span>
+                                <span class="wizard-step" data-step="3"><span class="step-num">3</span><span>Terms</span></span>
+                                <span class="wizard-step" data-step="4"><span class="step-num">4</span><span>Review</span></span>
+                            </div>
                         </div>
-                        <div class="wizard-panel active" data-panel="1">
-                            <div class="form-row"><label>Customer ID<input id="wizCustomerId" type="number" min="1"></label></div>
-                            <div class="muted small">Enter an existing CRM customer ID. (Search integration pending.)</div>
+                        <div class="wizard-body">
+                            <div class="wizard-panel active" data-panel="1">
+                                <h4>Select a customer</h4>
+                                <p class="panel-intro">Search the customer directory by name or phone. Only existing profiles can be used — nothing is created in this wizard.</p>
+                                <div class="field">
+                                    <label class="field-label" for="wizCustomerSearch">Customer<span class="req">*</span></label>
+                                    <div class="picker" id="wizCustomerPicker">
+                                        <input id="wizCustomerSearch" class="picker-input" type="search" autocomplete="off" placeholder="Type a name or phone number…" aria-label="Search customers">
+                                        <div class="picker-results" id="wizCustomerResults" hidden></div>
+                                    </div>
+                                    <span class="field-hint">Matching profiles appear below as you type.</span>
+                                </div>
+                                <div class="picker-chosen" id="wizCustomerChosen" hidden>
+                                    <div class="picker-chosen-main"><strong id="wizCustomerName"></strong><small id="wizCustomerMeta"></small></div>
+                                    <button type="button" class="picker-clear" id="wizCustomerClear" aria-label="Clear selected customer"><i class="fas fa-xmark"></i></button>
+                                </div>
+                                <input type="hidden" id="wizCustomerId">
+                            </div>
+                            <div class="wizard-panel" data-panel="2">
+                                <h4>Link a vehicle</h4>
+                                <p class="panel-intro">Optional. Search registered CRM vehicles by internal reference, plate or VIN.</p>
+                                <div class="field">
+                                    <label class="field-label" for="wizVehicleSearch">Vehicle</label>
+                                    <div class="picker" id="wizVehiclePicker">
+                                        <input id="wizVehicleSearch" class="picker-input" type="search" autocomplete="off" placeholder="Type a reference, plate or VIN…" aria-label="Search vehicles">
+                                        <div class="picker-results" id="wizVehicleResults" hidden></div>
+                                    </div>
+                                    <span class="field-hint">Leave empty to create the agreement without a linked unit.</span>
+                                </div>
+                                <div class="picker-chosen" id="wizVehicleChosen" hidden>
+                                    <div class="picker-chosen-main"><strong id="wizVehicleName"></strong><small id="wizVehicleMeta"></small></div>
+                                    <button type="button" class="picker-clear" id="wizVehicleClear" aria-label="Clear selected vehicle"><i class="fas fa-xmark"></i></button>
+                                </div>
+                                <input type="hidden" id="wizVehicleId">
+                            </div>
+                            <div class="wizard-panel" data-panel="3">
+                                <h4>Payment terms</h4>
+                                <p class="panel-intro">The deposit counts as the first installment. The balance is split evenly across the term.</p>
+                                <div class="form-subgrid wizard-terms">
+                                    <label class="field"><span class="field-label">Selling price (RWF)<span class="req">*</span></span><input id="wizPrice" type="number" min="1" step="1" aria-label="Selling price (RWF)" placeholder="e.g. 28000000"></label>
+                                    <label class="field"><span class="field-label">Deposit (RWF)</span><input id="wizDeposit" type="number" min="0" step="1" aria-label="Deposit (RWF)" placeholder="e.g. 8000000"></label>
+                                    <label class="field"><span class="field-label">Term (months)<span class="req">*</span></span><input id="wizTerm" type="number" min="1" step="1" aria-label="Term (months)" placeholder="e.g. 20"></label>
+                                    <label class="field"><span class="field-label">Start date<span class="req">*</span></span><input id="wizStart" type="date" aria-label="Start date"></label>
+                                </div>
+                                <div class="review-item wide" id="wizInstallmentPreview">Enter the price, deposit and term to see the installment preview.</div>
+                                <div class="field-error" id="wizTermsError"></div>
+                            </div>
+                            <div class="wizard-panel" data-panel="4">
+                                <h4>Review and create</h4>
+                                <p class="panel-intro">Confirm the details below. The agreement is created as a draft — it is not signed or activated here.</p>
+                                <div class="review-grid" id="wizSummary"></div>
+                                <p class="review-note">Owner approval is required before the agreement can become active. All amounts are in Rwandan francs.</p>
+                            </div>
                         </div>
-                        <div class="wizard-panel" data-panel="2">
-                            <div class="form-row"><label>Physical Vehicle ID (optional)<input id="wizVehicleId" type="number" min="1"></label></div>
-                        </div>
-                        <div class="wizard-panel" data-panel="3">
-                            <div class="form-row"><label>Selling price (RWF)<input id="wizPrice" type="number" min="1"></label></div>
-                            <div class="form-row"><label>Deposit (RWF)<input id="wizDeposit" type="number" min="0"></label></div>
-                            <div class="form-row"><label>Term (months)<input id="wizTerm" type="number" min="1"></label></div>
-                            <div class="form-row"><label>Start date<input id="wizStart" type="date"></label></div>
-                        </div>
-                        <div class="wizard-panel" data-panel="4">
-                            <div id="wizSummary" class="muted small"></div>
-                        </div>
-                        <div class="actions" style="display:flex;gap:8px;justify-content:space-between;margin-top:12px">
+                        <div class="wizard-footer">
                             <button class="btn-ghost" id="wizPrev">Previous</button>
-                            <button class="btn-ghost" id="wizNext">Next</button>
-                            <button class="btn-primary" id="wizSubmit" hidden>Submit contract</button>
                             <button class="btn-ghost" id="wizCancel">Cancel</button>
+                            <span class="spacer"></span>
+                            <button class="btn-ghost" id="wizNext">Next</button>
+                            <button class="btn-primary" id="wizSubmit" hidden><i class="fas fa-file-contract"></i> Create draft</button>
+                            <span id="wizStatus" class="muted small" role="status"></span>
                         </div>
-                        <span id="wizStatus" class="muted small" role="status"></span>
                     </div>
                 </div>
 

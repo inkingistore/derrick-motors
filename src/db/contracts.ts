@@ -277,29 +277,30 @@ function simpleHash(s: string): string {
   return h.toString(16);
 }
 
+function addMonthsClamped(startISO: string, months: number): string {
+  const [y, m, d] = startISO.split('-').map(Number);
+  const target = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(d, lastDay));
+  return target.toISOString().slice(0, 10);
+}
+
 async function generateInstallments(contractId: number, agreed: number, deposit: number, termMonths: number | null, startDate: string | null) {
-  const baseDate = startDate ? new Date(startDate) : new Date();
-  let seq = 1;
-  const insts: { type: InstallmentType; amount: number; due: Date }[] = [];
+  const baseISO = startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate)
+    ? startDate
+    : new Date().toISOString().slice(0, 10);
+  const insts: { type: InstallmentType; amount: number; due: string }[] = [];
   if (deposit > 0) {
-    insts.push({ type: 'deposit', amount: deposit, due: new Date(baseDate) });
-    seq++;
+    insts.push({ type: 'deposit', amount: deposit, due: baseISO });
   }
   const remaining = agreed - deposit;
   const n = termMonths && termMonths > 0 ? termMonths : (remaining > 0 ? 1 : 0);
   if (n > 0 && remaining > 0) {
     const monthly = Math.floor(remaining / n);
-    const lastExtra = remaining - monthly * (n - 1) - monthly; // remainder on last
-    // compute last = remaining - monthly*(n-1)
     const lastAmount = remaining - monthly * (n - 1);
     for (let i = 0; i < n; i++) {
       const amt = (i === n - 1) ? lastAmount : monthly;
-      const due = new Date(baseDate);
-      due.setMonth(due.getMonth() + (deposit > 0 ? i + 1 : i + (deposit > 0 ? 1 : 0)));
-      // For deposit case, monthly starts month after deposit
-      if (deposit === 0) due.setMonth(baseDate.getMonth() + (i + 1));
-      else due.setMonth(baseDate.getMonth() + (i + 1));
-      insts.push({ type: 'installment', amount: amt, due });
+      insts.push({ type: 'installment', amount: amt, due: addMonthsClamped(baseISO, i + 1) });
     }
   }
   // validate reconciliation
@@ -316,7 +317,7 @@ async function generateInstallments(contractId: number, agreed: number, deposit:
     await sql.insert(`INSERT INTO contract_installments
       (public_id, contract_id, sequence, installment_type, due_date, amount_rwf, status)
       VALUES (?,?,?,?,?,?, 'scheduled')`,
-      [newPublicId('ins'), contractId, i + 1, it.type, it.due.toISOString().slice(0, 10), it.amount]);
+      [newPublicId('ins'), contractId, i + 1, it.type, it.due, it.amount]);
   }
 }
 

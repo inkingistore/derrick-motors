@@ -454,3 +454,70 @@ describe('the dealer form warns about a duplicate name without blocking', () => 
   });
 });
 
+
+describe('Customer workspace and contract wizard UI', () => {
+  it('splits the Customers screen into three labelled workspaces', () => {
+    const html = readAdmin('index.html');
+    expect(html).toContain('id="customerWorkspace"');
+    expect(html).toContain('data-customer-tab="add"');
+    expect(html).toContain('data-customer-tab="followups"');
+    expect(html).toContain('data-customer-tab="directory"');
+    expect(html).toContain('data-customer-panel="add"');
+    expect(html).toContain('data-customer-panel="followups"');
+    expect(html).toContain('data-customer-panel="directory"');
+  });
+
+  it('lays out the customer fields in two columns with accessible names', () => {
+    const html = readAdmin('index.html');
+    expect(html).toContain('class="form-subgrid"');
+    expect(html).toContain('class="field-label"');
+    expect(html).toContain('aria-label="Full name"');
+    expect(html).toContain('aria-label="Maximum budget (RWF)"');
+    const css = readAdmin('admin.css');
+    expect(css).toMatch(/\.form-subgrid\s*\{[^}]*grid-template-columns:\s*repeat\(2/);
+    expect(css).toMatch(/@media \(max-width: 760px\)[^}]*\.form-subgrid/);
+  });
+
+  it('routes Tasks & Reminders to the follow-up workspace', () => {
+    const js = readAdmin('admin.js');
+    expect(js).toContain("name === 'tasks' ? 'followups' : 'add'");
+    expect(js).toContain('function setCustomerWorkspace(tab)');
+  });
+
+  it('replaces the manual customer and vehicle ID fields with real search', () => {
+    const html = readAdmin('index.html');
+    const js = readAdmin('admin.js');
+    expect(html).toContain('id="wizCustomerSearch"');
+    expect(html).toContain('id="wizCustomerResults"');
+    expect(html).toContain('id="wizVehicleSearch"');
+    expect(html).toContain('id="wizVehicleResults"');
+    expect(html).not.toContain('Search integration pending.');
+    expect(js).toContain('/api/customers?search=${encodeURIComponent(q)}');
+    expect(js).toContain("api('/api/crm/physical-vehicles')");
+    expect(js).toContain("api('/api/crm/vehicle-models')");
+  });
+
+  it('uses the selected search results in the create payload', () => {
+    const js = readAdmin('admin.js');
+    const start = js.indexOf('async function submitWizard()');
+    const fn = js.slice(start, start + 2200);
+    expect(fn).toContain('customerId: Number(wizSelectedCustomer.id)');
+    expect(fn).toContain('wizSelectedVehicle ? Number(wizSelectedVehicle.id) : null');
+    expect(fn).toContain('agreedPriceRwf: terms.price');
+    expect(fn).toContain('depositRwf: terms.deposit');
+    expect(fn).toContain('termMonths: terms.term');
+    expect(fn).toContain("api('/api/contracts'");
+  });
+
+  it('shows a structured review with the deposit-first schedule', () => {
+    const html = readAdmin('index.html');
+    const js = readAdmin('admin.js');
+    expect(html).toContain('id="wizSummary"');
+    expect(html).toContain('class="review-grid"');
+    expect(html).toContain('id="wizInstallmentPreview"');
+    expect(js).toContain('Deposit (first installment)');
+    expect(js).toContain('Math.floor(balance / term)');
+    expect(js).toContain('balance - monthly * (term - 1)');
+  });
+});
+

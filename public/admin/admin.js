@@ -3817,6 +3817,8 @@ function switchView(name, options = {}) {
     document.querySelectorAll('.nav-item[data-view]').forEach((a) => {
         a.classList.toggle('active', a.dataset.view === name);
     });
+    // Tasks & Reminders deep-links into the follow-up tab of the customer workspace.
+    if (sectionName === 'customers') setCustomerWorkspace(name === 'tasks' ? 'followups' : 'add');
 
     const meta = VIEWS[name];
     if ($('#pageTitle')) $('#pageTitle').textContent = meta.title;
@@ -4383,6 +4385,19 @@ document.addEventListener('DOMContentLoaded', () => {
 let customerSearchTimer = null;
 let customerEmployees = [];
 
+/** Switch between the three jobs in the Customer workspace. */
+function setCustomerWorkspace(tab) {
+    const valid = ['add', 'followups', 'directory'].includes(tab) ? tab : 'add';
+    document.querySelectorAll('#customerWorkspace [data-customer-tab]').forEach((button) => {
+        const active = button.dataset.customerTab === valid;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('#customerWorkspace [data-customer-panel]').forEach((panel) => {
+        panel.hidden = panel.dataset.customerPanel !== valid;
+    });
+}
+
 async function loadCustomerEmployees() {
     if (!currentSession.isAdmin) return [];
     try {
@@ -4426,6 +4441,8 @@ async function loadCustomers() {
     const canWriteCustomers = currentSession.isAdmin || currentSession.employee?.role === 'sales';
     const createPanel = document.querySelector('.customer-create-panel');
     if (createPanel) createPanel.hidden = !canWriteCustomers;
+    const activeCustomerTab = document.querySelector('#customerWorkspace [data-customer-tab].active');
+    if (!canWriteCustomers && activeCustomerTab?.dataset.customerTab === 'add') setCustomerWorkspace('directory');
     const body = $('#customerTableBody');
     if (!body) return;
     body.innerHTML = '<tr><td colspan="7">Loading customers…</td></tr>';
@@ -4458,6 +4475,9 @@ async function loadCustomers() {
 }
 
 function initCustomers() {
+    document.querySelectorAll('#customerWorkspace [data-customer-tab]').forEach((button) => {
+        button.addEventListener('click', () => setCustomerWorkspace(button.dataset.customerTab));
+    });
     $('#customerRefresh')?.addEventListener('click', () => loadCustomers());
     $('#taskRefresh')?.addEventListener('click', loadCustomerTasks);
     $('#taskCreateForm')?.addEventListener('submit', async (event) => {
@@ -6433,12 +6453,37 @@ if ('serviceWorker' in navigator) {
 
 let currentContractId = null;
 let allContracts = [];
+const contractNames = { customers: new Map(), vehicles: new Map() };
+
+async function loadContractNames() {
+    try {
+        const [customerData, vehicleData] = await Promise.all([
+            api('/api/customers'),
+            api('/api/crm/physical-vehicles'),
+        ]);
+        contractNames.customers = new Map((customerData.customers || []).map((c) => [Number(c.id), c.name]));
+        contractNames.vehicles = new Map((vehicleData.vehicles || []).map((v) => [Number(v.id), v.internalRef || `Unit #${v.id}`]));
+    } catch { /* Names are a presentation aid; the agreement list still renders. */ }
+}
+
+function contractStatusTone(status) {
+    if (['active', 'fully_paid', 'ownership_transferred', 'signed'].includes(status)) return 'positive';
+    if (['pending_approval', 'approved'].includes(status)) return 'info';
+    if (['cancelled', 'archived'].includes(status)) return 'neutral';
+    return 'warn';
+}
+
+function contractStatusLabel(status) {
+    return String(status || '').replace(/_/g, ' ').replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
 async function loadContracts() {
     const rows = $('#contractRows');
     if (rows) rows.innerHTML = '<tr><td colspan="8">Loading…</td></tr>';
     try {
         const data = await api('/api/contracts');
         allContracts = data.contracts || [];
+        await loadContractNames();
         renderContractKpis(allContracts);
         renderContractRows();
         if ($('#contractCount')) $('#contractCount').textContent = `${allContracts.length} contract${allContracts.length === 1 ? '' : 's'}`;
@@ -6461,7 +6506,7 @@ function renderContractKpis(list) {
         { label: 'Pending approval', value: pending, sub: 'Owner review' },
         { label: 'Active', value: active, sub: 'In progress' },
         { label: 'Fully paid', value: paid, sub: 'Completed' },
-        { label: 'Outstanding balance', value: outstanding.toLocaleString() + ' RWF', sub: 'Sum of agreed prices' },
+        { label: 'Total agreed value', value: outstanding.toLocaleString() + ' RWF', sub: 'Sum of contract prices' },
     ].map(k => `<div class="contract-kpi"><span class="label">${escapeHtml(k.label)}</span><span class="value">${escapeHtml(String(k.value))}</span><span class="sub">${escapeHtml(k.sub)}</span></div>`).join('');
 }
 function renderContractRows() {
@@ -6469,21 +6514,29 @@ function renderContractRows() {
     if (!rows) return;
     const q = String($('#contractSearch')?.value || '').toLowerCase();
     const st = $('#contractStatusFilter')?.value || '';
-    const filtered = allContracts.filter(c => (!q || String(c.contractReference).toLowerCase().includes(q)) && (!st || c.status === st));
+    const filtered = allContracts.filter(c => {
+        const customer = contractNames.customers.get(Number(c.customerId)) || '';
+        const vehicle = contractNames.vehicles.get(Number(c.physicalVehicleId)) || '';
+        const matchesText = !q || [c.contractReference, customer, vehicle].some((v) => String(v || '').toLowerCase().includes(q));
+        return matchesText && (!st || c.status === st);
+    });
     rows.innerHTML = filtered.length ? filtered.map(c => {
-        // paid/outstanding require detail; show price only here
+        const customer = contractNames.customers.get(Number(c.customerId)) || `Customer #${Number(c.customerId)}`;
+        const vehicle = c.physicalVehicleId == null ? '—' : (contractNames.vehicles.get(Number(c.physicalVehicleId)) || `Unit #${Number(c.physicalVehicleId)}`);
         return `<tr>
             <td><strong>${escapeHtml(c.contractReference)}</strong>${c.ownerReviewRequired ? ' <span class="muted small">(review)</span>' : ''}</td>
-            <td>${escapeHtml(String(c.customerId))}</td>
-            <td>${c.physicalVehicleId == null ? '-' : c.physicalVehicleId}</td>
-            <td style="text-align:right">${Number(c.agreedPriceRwf).toLocaleString()}</td>
-            <td style="text-align:right">-</td>
-            <td style="text-align:right">-</td>
-            <td><span class="status-pill">${escapeHtml(c.status)}</span></td>
-            <td><button class="btn-ghost btn-sm" data-contract-view="${Number(c.id)}">Open</button>
-                <button class="btn-ghost btn-sm" data-contract-preview="${Number(c.id)}">Preview</button></td>
+            <td>${escapeHtml(customer)}</td>
+            <td>${escapeHtml(vehicle)}</td>
+            <td class="price-cell">${Number(c.agreedPriceRwf).toLocaleString()}</td>
+            <td class="muted">—</td>
+            <td class="muted">—</td>
+            <td><span class="pill ${contractStatusTone(c.status)}">${escapeHtml(contractStatusLabel(c.status))}</span></td>
+            <td><div class="row-actions">
+                <button class="btn-ghost btn-sm" data-contract-view="${Number(c.id)}">Open</button>
+                <button class="btn-ghost btn-sm" data-contract-preview="${Number(c.id)}">Preview</button>
+            </div></td>
         </tr>`;
-    }).join('') : '<tr><td colspan="8">No contracts match.</td></tr>';
+    }).join('') : '<tr><td colspan="8" class="table-empty">No contracts match this search.</td></tr>';
 }
 
 function initContracts() {
@@ -6543,7 +6596,7 @@ async function showContractDetail(id) {
         const unallocated = pays.reduce((s, p) => s + Math.max(0, Number(p.amountRwf) - (d.allocations || []).filter(a => a.paymentId === p.id && a.status === 'active').reduce((x, a) => x + Number(a.allocatedAmountRwf), 0)), 0);
         const fmt = (n) => Number(n).toLocaleString();
         if (pre) pre.innerHTML = `
-            <div><strong>${escapeHtml(c.contractReference)}</strong> — <span class="status-pill">${escapeHtml(c.status)}</span>${c.ownerReviewRequired ? ' <span class="muted small">(owner review)</span>' : ''}</div>
+            <div><strong>${escapeHtml(c.contractReference)}</strong> — <span class="pill ${contractStatusTone(c.status)}">${escapeHtml(contractStatusLabel(c.status))}</span>${c.ownerReviewRequired ? ' <span class="muted small">(owner review)</span>' : ''}</div>
             <div class="muted small">Customer ID: ${escapeHtml(String(c.customerId))} · Vehicle ID: ${c.physicalVehicleId == null ? '-' : escapeHtml(String(c.physicalVehicleId))} · Created ${escapeHtml(c.createdAt)}</div>
             <div style="margin-top:8px"><strong>Price:</strong> ${fmt(c.agreedPriceRwf)} RWF · <strong>Deposit:</strong> ${fmt(c.depositRwf)} RWF · <strong>Paid:</strong> ${fmt(totalPaid)} RWF · <strong>Outstanding:</strong> ${fmt(outstanding)} RWF · <strong>Unallocated credit:</strong> ${fmt(unallocated)} RWF</div>
             <div><strong>Approval:</strong> ${escapeHtml(c.approvedBy || 'not approved')} ${c.approvedAt ? '(' + escapeHtml(c.approvedAt) + ')' : ''} · <strong>Signed version:</strong> ${c.approvedVersionId == null ? '-' : c.approvedVersionId}</div>
@@ -6661,67 +6714,288 @@ switchView = function(name, options) {
     _switchViewOrig(name, options);
     try { updateBreadcrumb(name); } catch (e) {}
 };
-/* ===== Contract wizard ===== */
+/* ===== Contract creation wizard ===== */
 let wizStep = 1;
-function showWizStep(n) {
-    wizStep = n;
-    document.querySelectorAll('#wizardSteps .wizard-step').forEach(s => {
-        const sn = Number(s.dataset.step);
-        s.classList.toggle('active', sn === n);
-        s.classList.toggle('done', sn < n);
-    });
-    document.querySelectorAll('#wizardModal .wizard-panel').forEach(p => {
-        p.classList.toggle('active', Number(p.dataset.panel) === n);
-    });
-    $('#wizPrev').style.display = n > 1 ? '' : 'none';
-    $('#wizNext').style.display = n < 4 ? '' : 'none';
-    $('#wizSubmit').hidden = n !== 4;
-    if (n === 4) {
-        const summary = $('#wizSummary');
-        if (summary) summary.textContent = `Customer: ${$('#wizCustomerId')?.value}, Vehicle: ${$('#wizVehicleId')?.value || '-'}, Price: ${$('#wizPrice')?.value}, Deposit: ${$('#wizDeposit')?.value}, Term: ${$('#wizTerm')?.value} months, Start: ${$('#wizStart')?.value}`;
+let wizSelectedCustomer = null;
+let wizSelectedVehicle = null;
+let wizCustomerTimer = null;
+let wizVehicleTimer = null;
+const wizCache = { customers: [], vehicles: [], models: new Map(), listings: new Map(), vehiclesLoaded: false };
+
+const wizMoney = (value) => `${new Intl.NumberFormat('en-RW', { maximumFractionDigits: 0 }).format(Number(value || 0))} RWF`;
+
+function wizSetStatus(message, isError = false) {
+    const el = $('#wizStatus');
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('error', Boolean(isError));
+}
+
+function wizVehicleLabel(vehicle) {
+    const model = wizCache.models.get(Number(vehicle.modelId));
+    const name = model ? crmModelLabel(model) : `Vehicle model #${Number(vehicle.modelId)}`;
+    return `${vehicle.internalRef || `Unit #${vehicle.id}`} · ${name}`;
+}
+
+function wizVehicleMeta(vehicle) {
+    return [vehicle.plate, vehicle.vin, vehicle.operationalStatus].filter(Boolean).join(' · ');
+}
+
+function wizSelectCustomer(customer) {
+    wizSelectedCustomer = customer;
+    $('#wizCustomerId').value = String(customer.id);
+    $('#wizCustomerName').textContent = customer.name;
+    $('#wizCustomerMeta').textContent = [customer.publicId, customer.phone, customer.city].filter(Boolean).join(' · ') || `Customer #${customer.id}`;
+    $('#wizCustomerChosen').hidden = false;
+    $('#wizCustomerResults').hidden = true;
+    $('#wizCustomerSearch').value = '';
+    wizSetStatus('');
+}
+
+function wizClearCustomer() {
+    wizSelectedCustomer = null;
+    $('#wizCustomerId').value = '';
+    $('#wizCustomerChosen').hidden = true;
+    $('#wizCustomerSearch').value = '';
+}
+
+function wizSelectVehicle(vehicle) {
+    wizSelectedVehicle = vehicle;
+    $('#wizVehicleId').value = String(vehicle.id);
+    $('#wizVehicleName').textContent = wizVehicleLabel(vehicle);
+    $('#wizVehicleMeta').textContent = wizVehicleMeta(vehicle) || `CRM unit #${vehicle.id}`;
+    $('#wizVehicleChosen').hidden = false;
+    $('#wizVehicleResults').hidden = true;
+    $('#wizVehicleSearch').value = '';
+}
+
+function wizClearVehicle() {
+    wizSelectedVehicle = null;
+    $('#wizVehicleId').value = '';
+    $('#wizVehicleChosen').hidden = true;
+    $('#wizVehicleSearch').value = '';
+}
+
+/** Search the real customer directory; never creates a profile from the wizard. */
+async function wizSearchCustomers(term) {
+    const results = $('#wizCustomerResults');
+    const q = term.trim();
+    if (q.length < 2) { results.hidden = true; results.innerHTML = ''; return; }
+    try {
+        const data = await api(`/api/customers?search=${encodeURIComponent(q)}`);
+        const matches = (data.customers || []).filter((c) => c.status !== 'archived').slice(0, 8);
+        wizCache.customers = matches;
+        results.innerHTML = matches.length
+            ? matches.map((c) => `<button type="button" class="picker-option" data-wiz-customer="${Number(c.id)}"><strong>${escapeHtml(c.name)}</strong><small>${escapeHtml(c.publicId || `Customer #${c.id}`)}${c.phone ? ` · ${escapeHtml(c.phone)}` : ''}${c.city ? ` · ${escapeHtml(c.city)}` : ''}</small></button>`).join('')
+            : '<div class="picker-empty">No customer profiles match that search.</div>';
+        results.hidden = false;
+    } catch (err) {
+        results.innerHTML = `<div class="picker-empty">${escapeHtml(err.message || 'Customer search is unavailable.')}</div>`;
+        results.hidden = false;
     }
 }
+
+/** Load the CRM unit list once, then filter it locally as the operator types. */
+async function wizEnsureVehicles() {
+    if (wizCache.vehiclesLoaded) return;
+    const [vehiclesData, modelsData, carsData] = await Promise.all([
+        api('/api/crm/physical-vehicles'),
+        api('/api/crm/vehicle-models'),
+        api('/api/cars'),
+    ]);
+    wizCache.models = new Map((modelsData.models || []).map((m) => [Number(m.id), m]));
+    wizCache.listings = new Map((carsData.cars || []).map((c) => [Number(c.id), c]));
+    wizCache.vehicles = (vehiclesData.vehicles || []).filter((v) => !v.archivedAt);
+    wizCache.vehiclesLoaded = true;
+}
+
+function wizSearchVehicles(term) {
+    const results = $('#wizVehicleResults');
+    const q = term.trim().toLowerCase();
+    if (q.length < 2) { results.hidden = true; results.innerHTML = ''; return; }
+    const matches = wizCache.vehicles.filter((v) => {
+        const listing = wizCache.listings.get(Number(v.carsId));
+        return [v.internalRef, v.plate, v.vin, wizVehicleLabel(v), listing?.name]
+            .some((value) => String(value || '').toLowerCase().includes(q));
+    }).slice(0, 8);
+    results.innerHTML = matches.length
+        ? matches.map((v) => `<button type="button" class="picker-option" data-wiz-vehicle="${Number(v.id)}"><strong>${escapeHtml(wizVehicleLabel(v))}</strong><small>${escapeHtml(wizVehicleMeta(v) || `CRM unit #${v.id}`)}</small></button>`).join('')
+        : '<div class="picker-empty">No registered vehicle matches that search.</div>';
+    results.hidden = false;
+}
+
+/** Mirrors the backend schedule: deposit first, floor-split balance, remainder last. */
+function wizTerms() {
+    const price = Number($('#wizPrice').value || 0);
+    const deposit = Number($('#wizDeposit').value || 0);
+    const term = Number($('#wizTerm').value || 0);
+    const start = $('#wizStart').value || '';
+    let message = '';
+    if (!Number.isFinite(price) || price <= 0) message = 'Enter a selling price greater than zero.';
+    else if (!Number.isFinite(deposit) || deposit < 0) message = 'Deposit cannot be negative.';
+    else if (deposit > price) message = 'Deposit cannot exceed the selling price.';
+    else if (!Number.isSafeInteger(term) || term < 1) message = 'Enter a whole number of months (at least 1).';
+    else if (!start) message = 'Choose a start date.';
+    const error = $('#wizTermsError');
+    if (error) error.textContent = message;
+    const preview = $('#wizInstallmentPreview');
+    if (preview) {
+        if (message) preview.textContent = 'Enter the price, deposit and term to see the installment preview.';
+        else {
+            const balance = price - deposit;
+            const monthly = Math.floor(balance / term);
+            const last = balance - monthly * (term - 1);
+            preview.innerHTML = `<span>Balance financed</span><strong>${wizMoney(balance)}</strong><span>Installment preview</span><strong>${wizMoney(monthly)} × ${term - 1} · ${wizMoney(last)} final</strong>`;
+        }
+    }
+    return { price, deposit, term, start, valid: !message };
+}
+
+function wizRenderSummary() {
+    const terms = wizTerms();
+    const balance = terms.price - terms.deposit;
+    const monthly = terms.term ? Math.floor(balance / terms.term) : 0;
+    const last = terms.term ? balance - monthly * (terms.term - 1) : 0;
+    const rows = [
+        ['Customer', wizSelectedCustomer?.name || 'Not selected'],
+        ['Vehicle', wizSelectedVehicle ? wizVehicleLabel(wizSelectedVehicle) : 'Not linked'],
+        ['Agreed price', wizMoney(terms.price)],
+        ['Deposit (first installment)', wizMoney(terms.deposit)],
+        ['Balance financed', wizMoney(balance)],
+        ['Term', `${terms.term} month${terms.term === 1 ? '' : 's'} from ${terms.start || '—'}`],
+        ['Schedule preview', `${wizMoney(monthly)} × ${Math.max(0, terms.term - 1)} · ${wizMoney(last)} final`],
+    ];
+    const summary = $('#wizSummary');
+    if (summary) summary.innerHTML = rows.map(([label, value], i) => `<div class="review-item${i === 0 || i === 1 ? ' wide' : ''}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(String(value))}</strong></div>`).join('');
+    return terms;
+}
+
+function showWizStep(n, options = {}) {
+    if (!options.skipValidation) {
+        if (n > wizStep && wizStep === 1 && !wizSelectedCustomer) { wizSetStatus('Select an existing customer to continue.', true); return; }
+        if (n > wizStep && wizStep === 3 && !wizTerms().valid) { wizSetStatus('Complete the payment terms to continue.', true); return; }
+    }
+    wizStep = Math.min(4, Math.max(1, n));
+    document.querySelectorAll('#wizardSteps .wizard-step').forEach((s) => {
+        const sn = Number(s.dataset.step);
+        s.classList.toggle('active', sn === wizStep);
+        s.classList.toggle('done', sn < wizStep);
+    });
+    document.querySelectorAll('#wizardModal .wizard-panel').forEach((p) => {
+        p.classList.toggle('active', Number(p.dataset.panel) === wizStep);
+    });
+    $('#wizPrev').style.display = wizStep > 1 ? '' : 'none';
+    $('#wizNext').style.display = wizStep < 4 ? '' : 'none';
+    $('#wizSubmit').hidden = wizStep !== 4;
+    if (wizStep === 4) wizRenderSummary();
+    wizSetStatus('');
+}
+
 function openWizard() {
-    wizStep = 1;
-    showWizStep(1);
-    const m = $('#wizardModal');
-    if (m) m.classList.add('open');
+    wizSelectedCustomer = null;
+    wizSelectedVehicle = null;
+    wizCache.customers = [];
+    $('#wizCustomerId').value = '';
+    $('#wizCustomerSearch').value = '';
+    $('#wizCustomerResults').hidden = true;
+    $('#wizCustomerChosen').hidden = true;
+    wizClearVehicle();
+    $('#wizPrice').value = '';
+    $('#wizDeposit').value = '';
+    $('#wizTerm').value = '';
+    $('#wizStart').value = new Date().toISOString().slice(0, 10);
+    $('#wizTermsError').textContent = '';
+    $('#wizInstallmentPreview').textContent = 'Enter the price, deposit and term to see the installment preview.';
+    showWizStep(1, { skipValidation: true });
+    const modal = $('#wizardModal');
+    if (modal) modal.classList.add('open');
+    // Best effort: search still works if the CRM schema has not been initialized.
+    wizEnsureVehicles().catch(() => { wizCache.vehicles = []; wizCache.vehiclesLoaded = true; });
 }
+
 function closeWizard() {
-    const m = $('#wizardModal');
-    if (m) m.classList.remove('open');
+    const modal = $('#wizardModal');
+    if (modal) modal.classList.remove('open');
 }
+
 async function submitWizard() {
     const status = $('#wizStatus');
     const btn = $('#wizSubmit');
+    const terms = wizRenderSummary();
+    if (!wizSelectedCustomer || !terms.valid) {
+        wizSetStatus('Check the customer and payment terms before creating the draft.', true);
+        return;
+    }
     if (btn) btn.disabled = true;
-    if (status) status.textContent = 'Creating…';
+    wizSetStatus('Creating draft…');
     try {
         const body = {
-            customerId: Number($('#wizCustomerId')?.value),
-            physicalVehicleId: $('#wizVehicleId')?.value ? Number($('#wizVehicleId').value) : null,
-            agreedPriceRwf: Number($('#wizPrice')?.value),
-            depositRwf: Number($('#wizDeposit')?.value || 0),
-            termMonths: Number($('#wizTerm')?.value),
-            startDate: $('#wizStart')?.value || new Date().toISOString().slice(0,10),
+            customerId: Number(wizSelectedCustomer.id),
+            physicalVehicleId: wizSelectedVehicle ? Number(wizSelectedVehicle.id) : null,
+            agreedPriceRwf: terms.price,
+            depositRwf: terms.deposit,
+            termMonths: terms.term,
+            startDate: terms.start,
             languagePrimary: 'en',
         };
-        const c = await api('/api/contracts', { method:'POST', body: JSON.stringify(body) });
-        if (status) status.textContent = `Created ${c.contract.contractReference}`;
+        const c = await api('/api/contracts', { method: 'POST', body: JSON.stringify(body) });
         closeWizard();
         await loadContracts();
         showContractDetail(c.contract.id);
+        showToast(`Draft ${c.contract.contractReference} created.`);
     } catch (err) {
-        if (status) status.textContent = err.message || 'Failed';
+        wizSetStatus(err.message || 'Could not create the contract.', true);
     } finally {
         if (btn) btn.disabled = false;
     }
 }
+
 // wire
 document.addEventListener('DOMContentLoaded', () => {
     $('#openContractWizard')?.addEventListener('click', openWizard);
-    $('#wizPrev')?.addEventListener('click', () => showWizStep(Math.max(1, wizStep - 1)));
-    $('#wizNext')?.addEventListener('click', () => showWizStep(Math.min(4, wizStep + 1)));
+    $('#wizPrev')?.addEventListener('click', () => showWizStep(wizStep - 1, { skipValidation: true }));
+    $('#wizNext')?.addEventListener('click', () => showWizStep(wizStep + 1));
     $('#wizCancel')?.addEventListener('click', closeWizard);
     $('#wizSubmit')?.addEventListener('click', submitWizard);
+    $('#wizardModal')?.addEventListener('click', (event) => { if (event.target.id === 'wizardModal') closeWizard(); });
+
+    $('#wizCustomerSearch')?.addEventListener('input', (event) => {
+        clearTimeout(wizCustomerTimer);
+        wizCustomerTimer = setTimeout(() => wizSearchCustomers(event.target.value), 220);
+    });
+    $('#wizCustomerResults')?.addEventListener('click', (event) => {
+        const option = event.target.closest('[data-wiz-customer]');
+        if (!option) return;
+        const customer = wizCache.customers.find((c) => Number(c.id) === Number(option.dataset.wizCustomer));
+        if (customer) wizSelectCustomer(customer);
+    });
+    $('#wizCustomerClear')?.addEventListener('click', wizClearCustomer);
+
+    const queueVehicleSearch = (value) => {
+        clearTimeout(wizVehicleTimer);
+        wizVehicleTimer = setTimeout(() => wizSearchVehicles(value), 180);
+    };
+    $('#wizVehicleSearch')?.addEventListener('input', (event) => queueVehicleSearch(event.target.value));
+    $('#wizVehicleSearch')?.addEventListener('change', (event) => queueVehicleSearch(event.target.value));
+    $('#wizVehicleSearch')?.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') { event.preventDefault(); wizSearchVehicles(event.target.value); }
+    });
+    $('#wizVehicleResults')?.addEventListener('click', (event) => {
+        const option = event.target.closest('[data-wiz-vehicle]');
+        if (!option) return;
+        const vehicle = wizCache.vehicles.find((v) => Number(v.id) === Number(option.dataset.wizVehicle));
+        if (vehicle) wizSelectVehicle(vehicle);
+    });
+    $('#wizVehicleClear')?.addEventListener('click', wizClearVehicle);
+
+    ['#wizPrice', '#wizDeposit', '#wizTerm', '#wizStart'].forEach((selector) => {
+        $(selector)?.addEventListener('input', wizTerms);
+        $(selector)?.addEventListener('change', wizTerms);
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        closeWizard();
+        closeReverseModal();
+    });
 });
