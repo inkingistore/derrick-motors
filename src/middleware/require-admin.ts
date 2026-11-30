@@ -17,6 +17,9 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
       return;
     }
     const base = req.baseUrl || '';
+    // Appearance is personal to every authenticated employee, including roles
+    // without an explicit admin-area permission.
+    if (base === '/api/admin' && req.path === '/preferences') return next();
     let permission = '';
     if (base === '/api/customers') permission = req.method === 'GET' ? 'customers.read' : 'customers.write';
     else if (base === '/api/leads') permission = req.method === 'GET' ? 'leads.read' : 'leads.write';

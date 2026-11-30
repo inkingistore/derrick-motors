@@ -8,9 +8,28 @@ import { resizeToWidth } from '../lib/resize';
 import { storeUpload, type UploadPurpose } from '../lib/storage';
 import { consumeRateLimit, clientIp } from '../lib/rate-limit';
 import { employees } from '../db/employees';
+import { settings } from '../db/settings';
 import { EMPLOYEE_ROLES, type EmployeeRole } from '../services/employee-access';
 
 export const adminAuthRouter = Router();
+
+const THEME_PREFERENCES = new Set(['light', 'dark', 'system']);
+type ThemePreference = 'light' | 'dark' | 'system';
+
+function themeKey(session: any): string {
+  return session?.isAdmin ? 'admin.theme.owner' : `admin.theme.employee.${Number(session?.employeeId || 0)}`;
+}
+
+async function themeForSession(session: any): Promise<ThemePreference> {
+  if (!session?.isAdmin && !session?.employeeId) return 'system';
+  try {
+    const stored = await settings.get<string>(themeKey(session), 'system');
+    return stored && THEME_PREFERENCES.has(stored) ? (stored as ThemePreference) : 'system';
+  } catch (err) {
+    console.error('[admin.preferences.read]', (err as Error).message);
+    return 'system';
+  }
+}
 
 /**
  * Constant-time password comparison. Both sides are hashed to a fixed size
@@ -49,7 +68,7 @@ adminAuthRouter.post('/login', async (req, res) => {
     if (safeEqual(String(password || ''), config.adminPassword)) {
       (req as any).__setStatelessSession?.({ isAdmin: true });
       if (!(req as any).session?.isAdmin) req.session = { isAdmin: true } as any;
-      return res.json({ ok: true });
+      return res.json({ ok: true, theme: await themeForSession((req as any).session) });
     }
     res.status(401).json({ error: 'Wrong password' });
   } catch (err) {
@@ -64,14 +83,39 @@ adminAuthRouter.post('/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-adminAuthRouter.get('/me', (req, res) => {
+adminAuthRouter.get('/me', async (req, res) => {
   const session = (req as any).session || {};
-  if (session.isAdmin) return res.json({ isAdmin: true, employee: null });
+  if (session.isAdmin) return res.json({ isAdmin: true, employee: null, theme: await themeForSession(session) });
   if (!session.employeeId || !Number.isSafeInteger(session.authVersion)) return res.json({ isAdmin: false, employee: null });
-  employees.sessionIsValid(session.employeeId, session.authVersion).then((valid) => {
+  try {
+    const valid = await employees.sessionIsValid(session.employeeId, session.authVersion);
     if (!valid) { (req as any).__clearStatelessSession?.(); return res.json({ isAdmin: false, employee: null }); }
-    return res.json({ isAdmin: false, employee: { id: session.employeeId, role: session.employeeRole } });
-  }).catch((err) => { console.error('[admin.me]', (err as Error).message); res.status(500).json({ error: 'Could not verify session' }); });
+    return res.json({ isAdmin: false, employee: { id: session.employeeId, role: session.employeeRole }, theme: await themeForSession(session) });
+  } catch (err) {
+    console.error('[admin.me]', (err as Error).message);
+    return res.status(500).json({ error: 'Could not verify session' });
+  }
+});
+
+// Appearance is a personal preference: the identity comes from the session and
+// callers can never read or write another account's theme.
+adminAuthRouter.get('/preferences', requireAdmin, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  return res.json({ theme: await themeForSession((req as any).session) });
+});
+
+adminAuthRouter.put('/preferences', requireAdmin, async (req, res) => {
+  const theme = String(req.body?.theme || '').trim();
+  if (!THEME_PREFERENCES.has(theme)) {
+    return res.status(400).json({ error: 'Theme must be light, dark or system' });
+  }
+  try {
+    await settings.set(themeKey((req as any).session), theme);
+    return res.json({ theme });
+  } catch (err) {
+    console.error('[admin.preferences.write]', (err as Error).message);
+    return res.status(500).json({ error: 'Could not save appearance preference' });
+  }
 });
 
 // Employee login is separate from the owner's legacy ADMIN_PASSWORD login.
@@ -86,7 +130,11 @@ adminAuthRouter.post('/employee-login', async (req, res) => {
     const employee = await employees.authenticate(email, password);
     if (!employee) return res.status(401).json({ error: 'Invalid employee credentials' });
     (req as any).__setStatelessSession?.({ isAdmin: false, employeeId: employee.id, employeeRole: employee.role, authVersion: employee.authVersion });
-    return res.json({ ok: true, employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, role: employee.role } });
+    return res.json({
+      ok: true,
+      employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, role: employee.role },
+      theme: await themeForSession((req as any).session),
+    });
   } catch (err) {
     console.error('[admin.employee-login] error:', (err as Error).message);
     return res.status(500).json({ error: 'Internal Server Error' });

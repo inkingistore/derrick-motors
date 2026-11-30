@@ -8,6 +8,164 @@ let cars = [];
 let loginMode = 'owner';
 let currentSession = { isAdmin: false, employee: null };
 
+/* ===== Appearance ===== */
+const THEME_KEY = 'dm-admin-theme';
+const THEME_CHOICES = ['light', 'dark', 'system'];
+const THEME_COLORS = { dark: '#111820', light: '#F4F6F8' };
+let themePreference = readThemePreference();
+
+function normalizeThemePreference(value) {
+    const candidate = String(value || '').toLowerCase();
+    return THEME_CHOICES.includes(candidate) ? candidate : null;
+}
+
+function readThemePreference() {
+    try {
+        return normalizeThemePreference(localStorage.getItem(THEME_KEY)) || 'system';
+    } catch (error) {
+        return 'system';
+    }
+}
+
+function effectiveTheme(preference) {
+    if (preference !== 'system') return preference;
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function themeLabel(preference) {
+    return preference === 'light' ? 'Light' : preference === 'dark' ? 'Dark' : 'System';
+}
+
+function themeIcon(preference) {
+    return preference === 'light' ? 'fa-sun' : preference === 'dark' ? 'fa-moon' : 'fa-circle-half-stroke';
+}
+
+function applyThemePreference(preference, options = {}) {
+    const next = normalizeThemePreference(preference) || 'system';
+    const resolved = effectiveTheme(next);
+    themePreference = next;
+
+    const root = document.documentElement;
+    root.setAttribute('data-theme', resolved);
+    root.setAttribute('data-theme-preference', next);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEME_COLORS[resolved] || THEME_COLORS.dark);
+
+    if (options.persist !== false) {
+        try { localStorage.setItem(THEME_KEY, next); } catch (error) { /* preference still applies for this page */ }
+    }
+    renderThemeControls();
+}
+
+function renderThemeControls() {
+    const label = themeLabel(themePreference);
+    const button = $('#themeBtn');
+    if (button) {
+        button.setAttribute('aria-label', `Appearance: ${label.toLowerCase()} theme`);
+        button.title = themePreference === 'system' ? `Appearance: System (${effectiveTheme('system')} now)` : `Appearance: ${label}`;
+    }
+    const icon = $('#themeIcon');
+    if (icon) icon.className = `fas ${themeIcon(themePreference)}`;
+    const current = $('#themeLabel');
+    if (current) current.textContent = label;
+
+    document.querySelectorAll('[data-theme-choice]').forEach((choice) => {
+        choice.setAttribute('aria-checked', choice.dataset.themeChoice === themePreference ? 'true' : 'false');
+    });
+}
+
+function setThemeStatus(message, type = '') {
+    const status = $('#themePreferenceStatus');
+    if (!status) return;
+    status.textContent = message;
+    status.className = `settings-status theme-preference-status${type ? ` ${type}` : ''}`;
+}
+
+function closeThemeMenu() {
+    const menu = $('#themeMenu');
+    const button = $('#themeBtn');
+    if (menu) menu.classList.remove('open');
+    if (button) button.setAttribute('aria-expanded', 'false');
+}
+
+function syncThemeFromSession(theme) {
+    const preference = normalizeThemePreference(theme);
+    if (!preference) return;
+    applyThemePreference(preference, { persist: true });
+    setThemeStatus(preference === 'system'
+        ? 'Following your device setting.'
+        : `${themeLabel(preference)} theme saved to your account.`);
+}
+
+async function saveThemePreference(preference) {
+    return api('/api/admin/preferences', {
+        method: 'PUT',
+        body: JSON.stringify({ theme: preference }),
+    });
+}
+
+function initThemeControls() {
+    const button = $('#themeBtn');
+    const menu = $('#themeMenu');
+    button?.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const open = menu?.classList.toggle('open');
+        button.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) menu?.querySelector('[data-theme-choice][aria-checked="true"]')?.focus();
+    });
+
+    document.querySelectorAll('[data-theme-choice]').forEach((choice) => {
+        choice.addEventListener('click', async () => {
+            const preference = normalizeThemePreference(choice.dataset.themeChoice) || 'system';
+            applyThemePreference(preference, { persist: true });
+            closeThemeMenu();
+            setThemeStatus('Saving to your account…');
+            try {
+                await saveThemePreference(preference);
+                setThemeStatus(preference === 'system'
+                    ? 'Saved. This account now follows your device setting.'
+                    : `Saved. This account uses the ${themeLabel(preference).toLowerCase()} theme.`);
+            } catch (error) {
+                setThemeStatus('Saved on this device only. Account sync failed — try again.', 'error');
+            }
+        });
+    });
+
+    document.addEventListener('click', (event) => {
+        if (!menu || !menu.classList.contains('open')) return;
+        if (event.target === button || button?.contains(event.target)) return;
+        if (!menu.contains(event.target)) closeThemeMenu();
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && menu?.classList.contains('open')) {
+            closeThemeMenu();
+            button?.focus();
+        }
+    });
+    menu?.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        const choices = [...menu.querySelectorAll('[data-theme-choice]')];
+        const index = choices.indexOf(document.activeElement);
+        if (index < 0) return;
+        event.preventDefault();
+        const next = event.key === 'ArrowDown'
+            ? (index + 1) % choices.length
+            : (index - 1 + choices.length) % choices.length;
+        choices[next].focus();
+    });
+
+    if (window.matchMedia) {
+        const media = window.matchMedia('(prefers-color-scheme: dark)');
+        const onSchemeChange = () => {
+            if (themePreference === 'system') applyThemePreference('system', { persist: false });
+        };
+        if (media.addEventListener) media.addEventListener('change', onSchemeChange);
+        else if (media.addListener) media.addListener(onSchemeChange);
+    }
+
+    applyThemePreference(themePreference, { persist: false });
+}
+
 // Neutral placeholder for records that have no vehicle image (never an actual car).
 const NO_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E';
 
@@ -76,6 +234,7 @@ async function checkAuth() {
         const data = await api('/api/admin/me');
         if (data.isAdmin || data.employee) {
             currentSession = data;
+            syncThemeFromSession(data.theme);
             showDashboard();
         }
     } catch (e) {
@@ -104,7 +263,10 @@ async function initLogin() {
             const endpoint = loginMode === 'employee' ? '/api/admin/employee-login' : '/api/admin/login';
             const payload = loginMode === 'employee' ? { email: $('#employeeEmail').value, password } : { password };
             const session = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
-            currentSession = loginMode === 'employee' ? { isAdmin: false, employee: session.employee } : { isAdmin: true, employee: null };
+            currentSession = loginMode === 'employee'
+                ? { isAdmin: false, employee: session.employee, theme: session.theme }
+                : { isAdmin: true, employee: null, theme: session.theme };
+            syncThemeFromSession(session.theme);
             showDashboard();
         } catch (err) {
             $('#loginError').textContent = err.message || 'Unable to sign in';
@@ -3274,8 +3436,10 @@ async function loadWhatsAppInbox() {
         rows.innerHTML = `<tr><td colspan="5">${escapeHtml(err.message || 'Could not load WhatsApp inbox')}</td></tr>`;
         if (status) status.textContent = 'Unavailable';
     }
-    // Ensure the composer is disabled until a conversation is selected.
-    disableWhatsAppComposer();
+    // Refreshing the inbox must not lock the composer for an already selected
+    // conversation. Only the no-selection state disables writing.
+    if (selectedWhatsAppConversation) enableWhatsAppComposer();
+    else disableWhatsAppComposer();
 }
 
 function disableWhatsAppComposer() {
@@ -3285,12 +3449,14 @@ function disableWhatsAppComposer() {
     const takeover = $('#waTakeoverBtn');
     const resume = $('#waResumeAiBtn');
     const thread = $('#waThread');
+    const title = $('#waThreadTitle');
     if (input) { input.disabled = true; input.placeholder = 'Select a conversation to reply'; }
     if (btn) btn.disabled = true;
     if (templateBtn) templateBtn.disabled = true;
     if (takeover) takeover.disabled = true;
     if (resume) resume.disabled = true;
-    if (thread && !selectedWhatsAppConversation) thread.innerHTML = '<span class="settings-status">Select a conversation to view the thread.</span>';
+    if (title) title.textContent = 'Select a conversation';
+    if (thread) thread.innerHTML = '<div class="wa-thread-empty"><i class="fab fa-whatsapp" aria-hidden="true"></i><strong>No conversation selected</strong><span>Choose a customer on the left to read the thread and reply.</span></div>';
 }
 
 function enableWhatsAppComposer() {
@@ -3304,6 +3470,13 @@ function enableWhatsAppComposer() {
     if (templateBtn) templateBtn.disabled = false;
     if (takeover) takeover.disabled = false;
     if (resume) resume.disabled = false;
+}
+
+function syncWhatsAppHandlingButtons(mode) {
+    const takeover = $('#waTakeoverBtn');
+    const resume = $('#waResumeAiBtn');
+    if (takeover) takeover.disabled = mode === 'human';
+    if (resume) resume.disabled = mode !== 'human';
 }
 
 async function loadAmbiguousWebhookEvents() {
@@ -3352,16 +3525,73 @@ let waConversationSearch = '';
 let waConversationOffset = 0;
 const waConversationPageSize = 50;
 
+function whatsAppShortTime(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const now = new Date();
+    if (date.toDateString() === now.toDateString()) {
+        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+function whatsAppDayLabel(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const now = new Date();
+    if (date.toDateString() === now.toDateString()) return 'Today';
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    const options = { weekday: 'short', month: 'short', day: 'numeric' };
+    if (date.getFullYear() !== now.getFullYear()) options.year = 'numeric';
+    return date.toLocaleDateString([], options);
+}
+
+function whatsAppDeliveryMeta(status) {
+    const value = String(status || '').toLowerCase();
+    if (['failed', 'error', 'undelivered'].includes(value)) return { icon: 'fa-circle-exclamation', label: 'Failed', failed: true };
+    if (value === 'read') return { icon: 'fa-check-double', label: 'Read' };
+    if (value === 'delivered') return { icon: 'fa-check-double', label: 'Delivered' };
+    if (['sent', 'accepted', 'received'].includes(value)) return { icon: 'fa-check', label: value === 'received' ? 'Received' : 'Sent' };
+    if (['pending', 'queued', 'sending'].includes(value)) return { icon: 'fa-clock', label: 'Pending' };
+    return { icon: 'fa-check', label: value ? value.replace(/_/g, ' ') : 'Sent' };
+}
+
+function setWhatsAppConversationSelection(id) {
+    const target = Number(id);
+    document.querySelectorAll('[data-wa-conversation]').forEach((row) => {
+        const selected = Number(row.dataset.waConversation) === target;
+        row.classList.toggle('is-selected', selected);
+        row.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    });
+}
+
+function markWhatsAppConversationRead(id) {
+    const row = document.querySelector(`[data-wa-conversation="${Number(id)}"]`);
+    if (!row) return;
+    row.classList.remove('is-unread');
+    row.querySelector('.wa-unread-badge')?.remove();
+}
+
+function whatsAppEmptyState(icon, title, text) {
+    return `<div class="wa-empty"><i class="fas ${escapeHtml(icon)}" aria-hidden="true"></i><strong>${escapeHtml(title)}</strong><span>${escapeHtml(text)}</span></div>`;
+}
+
 async function loadWhatsAppConversations() {
     const list = $('#waConversationList');
     if (!list) return;
-    list.innerHTML = '<span class="settings-status">Loading…</span>';
+    list.innerHTML = '<span class="settings-status">Loading conversations…</span>';
     try {
         const params = new URLSearchParams();
         params.set('limit', String(waConversationPageSize));
         params.set('offset', String(waConversationOffset));
         const data = await api(`/api/whatsapp/conversations?${params.toString()}`);
-        let conversations = data.conversations || [];
+        const fetched = data.conversations || [];
+        let conversations = fetched;
         // Client-side search filter
         if (waConversationSearch.trim()) {
             const q = waConversationSearch.trim().toLowerCase();
@@ -3378,9 +3608,26 @@ async function loadWhatsAppConversations() {
         } else if (waConversationFilter === 'unassigned') {
             conversations = conversations.filter((c) => !c.employeeId);
         }
+        const count = $('#waConversationCount');
+        if (count) count.textContent = `${conversations.length} ${conversations.length === 1 ? 'conversation' : 'conversations'}`;
         list.innerHTML = conversations.length
-            ? conversations.map((c) => `<div class="list-row ${selectedWhatsAppConversation === c.id ? 'is-selected' : ''}" data-wa-conversation="${c.id}"><div class="row-main"><div class="row-title">${escapeHtml(c.customerPhone || 'Unknown')} ${Number(c.unreadCount || 0) > 0 ? `<span class="status-pill status-pending">${Number(c.unreadCount)}</span>` : ''}</div><div class="row-meta">Employee ${escapeHtml(String(c.employeeId || 'unassigned'))} · ${escapeHtml(c.phoneNumberId || 'default number')} · ${escapeHtml(c.status || 'open')}</div></div></div>`).join('')
-            : '<span class="settings-status">No conversations recorded yet.</span>';
+            ? conversations.map((c) => {
+                const selected = Number(selectedWhatsAppConversation) === Number(c.id);
+                const unread = Number(c.unreadCount || 0);
+                const human = c.handlingMode === 'human';
+                return `<button type="button" class="wa-conversation${selected ? ' is-selected' : ''}${unread > 0 ? ' is-unread' : ''}" data-wa-conversation="${Number(c.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${escapeHtml(c.customerPhone || 'Unknown customer')}${unread > 0 ? `, ${unread} unread` : ''}">
+                    <span class="wa-avatar" aria-hidden="true"><i class="fas fa-user"></i></span>
+                    <span class="wa-conversation-main">
+                        <span class="wa-conversation-top"><span class="wa-name">${escapeHtml(c.customerPhone || 'Unknown')}</span><span class="wa-time">${escapeHtml(whatsAppShortTime(c.updatedAt))}</span></span>
+                        <span class="wa-preview">${human ? 'Human handling' : 'AI handling'} · ${escapeHtml(c.status || 'open')}${c.employeeId ? ' · assigned' : ''}</span>
+                    </span>
+                    <span class="wa-conversation-side">
+                        ${unread > 0 ? `<span class="wa-unread-badge" aria-label="${unread} unread">${unread > 99 ? '99+' : unread}</span>` : '<i class="fas fa-check wa-read-mark" aria-hidden="true"></i>'}
+                        <i class="fas ${human ? 'fa-user-check human' : 'fa-robot'} wa-mode-icon" aria-hidden="true"></i>
+                    </span>
+                </button>`;
+            }).join('')
+            : whatsAppEmptyState('fa-comments', 'No conversations found', waConversationSearch || waConversationFilter !== 'all' ? 'Try a different search or filter.' : 'Conversations appear here when a customer messages your WhatsApp number.');
         list.querySelectorAll('[data-wa-conversation]').forEach((row) => {
             row.addEventListener('click', () => loadWhatsAppConversation(Number(row.dataset.waConversation)));
         });
@@ -3389,7 +3636,7 @@ async function loadWhatsAppConversations() {
         const nextBtn = $('#waConvNextBtn');
         const pageInfo = $('#waConvPageInfo');
         if (prevBtn) prevBtn.disabled = waConversationOffset === 0;
-        if (nextBtn) nextBtn.disabled = conversations.length < waConversationPageSize;
+        if (nextBtn) nextBtn.disabled = fetched.length < waConversationPageSize;
         if (pageInfo) pageInfo.textContent = `Page ${Math.floor(waConversationOffset / waConversationPageSize) + 1}`;
     } catch (err) {
         list.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load conversations')}</span>`;
@@ -3397,75 +3644,100 @@ async function loadWhatsAppConversations() {
 }
 
 async function loadWhatsAppConversation(id) {
-    selectedWhatsAppConversation = id;
+    selectedWhatsAppConversation = Number(id);
+    setWhatsAppConversationSelection(id);
     enableWhatsAppComposer();
-    // Mark as read (best-effort, fire-and-forget).
-    api(`/api/whatsapp/conversations/${id}/read`, { method: 'POST' }).catch(() => {});
-    // Render customer details in the right panel.
+    // Mark as read (best-effort); clearing the list badge keeps the UI immediate.
+    api(`/api/whatsapp/conversations/${id}/read`, { method: 'POST' })
+        .then(() => markWhatsAppConversationRead(id))
+        .catch(() => {});
+
     const details = $('#waCustomerDetails');
+    const thread = $('#waThread');
+    const handling = $('#waHandlingStatus');
+    const title = $('#waThreadTitle');
+    const notesBox = $('#waConversationNotes');
+    const historyBox = $('#waTransferHistory');
+    if (thread) thread.innerHTML = '<span class="settings-status">Loading messages…</span>';
+    if (title) title.textContent = 'Loading conversation…';
+    if (details) details.innerHTML = '<span class="settings-status">Loading customer details…</span>';
+
     try {
         const data = await api(`/api/whatsapp/conversations/${id}`);
         const conv = data.conversation || {};
         const notes = data.notes || [];
         const activity = data.activity || [];
+        const phone = conv.customerPhone || 'Unknown customer';
+        const human = conv.handlingMode === 'human';
+
+        if (title) title.textContent = phone;
+        if (handling) {
+            handling.textContent = human ? 'Human handling' : 'AI handling';
+            handling.className = `status-pill wa-handling-pill ${human ? 'is-human' : 'is-ai'}`;
+        }
+        syncWhatsAppHandlingButtons(conv.handlingMode);
+
         if (details) {
             details.innerHTML = `
-                <div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(conv.customerPhone || 'Unknown')}</div><div class="row-meta">Phone: ${escapeHtml(conv.customerPhone || '—')}</div></div></div>
-                <div class="list-row"><div class="row-main"><div class="row-title">Assigned employee</div><div class="row-meta">${escapeHtml(String(conv.employeeId || 'Unassigned'))}</div></div></div>
-                <div class="list-row"><div class="row-main"><div class="row-title">Status</div><div class="row-meta">${escapeHtml(conv.status || 'open')} · ${escapeHtml(conv.handlingMode || 'ai')} handling</div></div></div>
-                <div class="list-row"><div class="row-main"><div class="row-title">Phone number ID</div><div class="row-meta">${escapeHtml(conv.phoneNumberId || 'default')}</div></div></div>
-                <div class="list-row"><div class="row-main"><div class="row-title">Customer record</div><div class="row-meta">${conv.customerId ? `Customer #${conv.customerId}` : 'Not linked'}</div></div></div>
-            `;
+                <div class="wa-detail-card">
+                    <div class="wa-detail-identity">
+                        <span class="wa-avatar" aria-hidden="true"><i class="fas fa-user"></i></span>
+                        <div><strong>${escapeHtml(phone)}</strong><span>WhatsApp customer</span></div>
+                    </div>
+                    <div class="wa-detail-grid">
+                        <div><span>Assigned</span><strong>${conv.employeeId ? `Employee #${Number(conv.employeeId)}` : 'Unassigned'}</strong></div>
+                        <div><span>Status</span><strong>${escapeHtml(conv.status || 'open')}</strong></div>
+                        <div><span>Handling</span><strong>${human ? 'Human' : 'AI'}</strong></div>
+                        <div><span>Number</span><strong>${escapeHtml(conv.phoneNumberId || 'Default')}</strong></div>
+                        <div><span>Customer record</span><strong>${conv.customerId ? `#${Number(conv.customerId)}` : 'Not linked'}</strong></div>
+                        <div><span>Last activity</span><strong>${escapeHtml(whatsAppShortTime(conv.updatedAt || conv.createdAt))}</strong></div>
+                    </div>
+                </div>`;
         }
-        const noteList = $('#waConversationNotes');
-        if (noteList) {
-            noteList.innerHTML = notes.length
-                ? notes.map((n) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(n.authorLabel || 'Staff')}</div><div class="row-meta">${escapeHtml(n.created_at || '')}</div><div>${escapeHtml(n.body || '')}</div></div></div>`).join('')
-                : '<span class="settings-status">No internal notes yet.</span>';
-        }
-        const transferHistory = $('#waTransferHistory');
-        if (transferHistory) {
-            const transfers = activity.filter((a) => a.action === 'conversation_transferred');
-            transferHistory.innerHTML = transfers.length
-                ? transfers.map((t) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(t.fromState || '?')} → ${escapeHtml(t.toState || '?')}</div><div class="row-meta">${escapeHtml(t.createdAt || '')} · ${escapeHtml(t.actor || '')}</div></div></div>`).join('')
-                : '<span class="settings-status">No transfers recorded.</span>';
-        }
-    } catch (err) {
-        if (details) details.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load details')}</span>`;
-    }
-    const notes = $('#waConversationNotes');
-    const thread = $('#waThread');
-    const status = $('#waHandlingStatus');
-    try {
-        const data = await api(`/api/whatsapp/conversations/${id}`);
-        if (status) {
-            status.textContent = data.conversation?.handlingMode === 'human' ? 'Human handling' : 'AI handling';
-            status.className = `status-pill ${data.conversation?.handlingMode === 'human' ? 'status-pending' : 'status-active'}`;
-        }
-        if (thread) {
-            const msgData = await api(`/api/whatsapp/conversations/${id}/messages`);
-            const list = (msgData.messages || []).slice().sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-            thread.innerHTML = list.length
-                ? list.map((m) => `<div class="list-row"><div class="row-main"><div class="row-title">${m.direction === 'inbound' ? 'Customer' : 'DERRICK Motors'}</div><div class="row-meta">${escapeHtml(new Date(m.createdAt).toLocaleString())} · ${escapeHtml(m.deliveryStatus || '')}</div><div>${escapeHtml(m.body || '')}</div></div></div>`).join('')
-                : '<span class="settings-status">No messages yet.</span>';
-        }
-        const noteList = data.notes || [];
-        if (notes) {
-            notes.innerHTML = noteList.length
-                ? noteList.map((n) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(n.authorLabel || 'Staff')}</div><div class="row-meta">${escapeHtml(n.createdAt || '')}</div><div>${escapeHtml(n.body || '')}</div></div></div>`).join('')
-                : '<span class="settings-status">No internal notes yet.</span>';
-        }
-    } catch (err) {
-        if (thread) thread.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load thread')}</span>`;
-        if (notes) notes.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load notes')}</span>`;
-    }
 
-    const history = $('#waTransferHistory');
-    if (history) {
-        const events = (data.activity || []).filter((e) => String(e.action || '').includes('transfer'));
-        history.innerHTML = events.length
-            ? events.map((e) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(e.action || '')}</div><div class="row-meta">${escapeHtml(e.fromState || '')} to ${escapeHtml(e.toState || '')} by ${escapeHtml(e.actor || '')} at ${escapeHtml(e.createdAt || '')}</div></div></div>`).join('')
-            : '<span class="settings-status">No transfer history.</span>';
+        if (notesBox) {
+            notesBox.innerHTML = notes.length
+                ? notes.map((n) => `<div class="wa-note">
+                    <div class="wa-note-head"><strong>${escapeHtml(n.author_label || n.authorLabel || 'Staff')}</strong><time>${escapeHtml(whatsAppShortTime(n.created_at || n.createdAt))}</time></div>
+                    <p>${escapeHtml(n.body || '')}</p>
+                </div>`).join('')
+                : whatsAppEmptyState('fa-note-sticky', 'No internal notes', 'Notes added here are visible to the team, not the customer.');
+        }
+
+        if (historyBox) {
+            const transfers = activity.filter((event) => String(event.action || '').includes('transfer'));
+            historyBox.innerHTML = transfers.length
+                ? transfers.map((event) => `<div class="wa-transfer"><strong>${escapeHtml(event.from_state || event.fromState || '—')} → ${escapeHtml(event.to_state || event.toState || '—')}</strong><span>${escapeHtml(event.actor || 'System')} · ${escapeHtml(whatsAppShortTime(event.createdAt))}</span></div>`).join('')
+                : whatsAppEmptyState('fa-arrow-right-arrow-left', 'No transfers yet', 'Handling transfers will appear here.');
+        }
+
+        const msgData = await api(`/api/whatsapp/conversations/${id}/messages`);
+        const messages = (msgData.messages || []).slice().sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        if (thread) {
+            if (!messages.length) {
+                thread.innerHTML = whatsAppEmptyState('fa-message', 'No messages yet', 'The customer has not sent a message in this conversation.');
+            } else {
+                let previousDay = '';
+                thread.innerHTML = messages.map((message) => {
+                    const day = whatsAppDayLabel(message.createdAt);
+                    const divider = day !== previousDay ? `<div class="wa-day-divider"><span>${escapeHtml(day)}</span></div>` : '';
+                    previousDay = day;
+                    const outbound = message.direction === 'outbound';
+                    const delivery = outbound ? whatsAppDeliveryMeta(message.deliveryStatus) : null;
+                    const body = message.body || `[${String(message.messageType || 'message').replace(/_/g, ' ')}]`;
+                    return `${divider}<div class="wa-bubble ${outbound ? 'outbound' : 'inbound'}">
+                        <div class="wa-bubble-body">${escapeHtml(body)}</div>
+                        <div class="wa-bubble-meta"><span>${escapeHtml(whatsAppShortTime(message.createdAt))}</span>${delivery ? `<span class="wa-bubble-status${delivery.failed ? ' is-failed' : ''}"><i class="fas ${delivery.icon}" aria-hidden="true"></i>${escapeHtml(delivery.label)}</span>` : ''}</div>
+                    </div>`;
+                }).join('');
+                requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
+            }
+        }
+    } catch (err) {
+        if (title) title.textContent = 'Conversation unavailable';
+        if (details) details.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load details')}</span>`;
+        if (thread) thread.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load thread')}</span>`;
+        if (notesBox) notesBox.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load notes')}</span>`;
     }
 }
 
@@ -4355,6 +4627,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initFinanceDesk();
     initOwnerApprovals();
     initLoans();
+    initThemeControls();
     initLogin();
     initEmployeeManagement();
     initLogout();

@@ -13,12 +13,13 @@
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="manifest" href="/manifest-admin.json">
-    <meta name="theme-color" content="#0f1219">
+    <meta name="theme-color" content="#111820">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <link rel="stylesheet" href="/admin/admin.css">
-    <link rel="stylesheet" href="/admin/contracts.css">
+    <script src="/admin/theme-init.js?v=20261130"></script>
+    <link rel="stylesheet" href="/admin/admin.css?v=20261130">
+    <link rel="stylesheet" href="/admin/contracts.css?v=20261130">
 </head>
 <body>
 
@@ -119,6 +120,30 @@
                     <div id="breadcrumb" class="breadcrumb"></div>
                 </div>
                 <div class="app-header-actions">
+                    <div class="theme-switcher">
+                        <button type="button" class="btn-ghost theme-trigger" id="themeBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu" aria-label="Appearance: system theme" title="Appearance">
+                            <i class="fas fa-circle-half-stroke" id="themeIcon" aria-hidden="true"></i>
+                            <span class="theme-current hide-sm" id="themeLabel">System</span>
+                        </button>
+                        <div class="theme-menu" id="themeMenu" role="menu" aria-label="Appearance">
+                            <span class="theme-menu-label">Appearance</span>
+                            <button type="button" class="theme-choice" role="menuitemradio" data-theme-choice="light" aria-checked="false">
+                                <span class="choice-icon" aria-hidden="true"><i class="fas fa-sun"></i></span>
+                                <span class="choice-copy"><strong>Light</strong><small>Bright and crisp</small></span>
+                                <i class="fas fa-check theme-check" aria-hidden="true"></i>
+                            </button>
+                            <button type="button" class="theme-choice" role="menuitemradio" data-theme-choice="dark" aria-checked="false">
+                                <span class="choice-icon" aria-hidden="true"><i class="fas fa-moon"></i></span>
+                                <span class="choice-copy"><strong>Dark</strong><small>Comfortable at night</small></span>
+                                <i class="fas fa-check theme-check" aria-hidden="true"></i>
+                            </button>
+                            <button type="button" class="theme-choice" role="menuitemradio" data-theme-choice="system" aria-checked="false">
+                                <span class="choice-icon" aria-hidden="true"><i class="fas fa-circle-half-stroke"></i></span>
+                                <span class="choice-copy"><strong>System</strong><small>Follow your device</small></span>
+                                <i class="fas fa-check theme-check" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                    </div>
                     <a href="https://wa.me/250796882681" target="_blank" rel="noopener" class="btn-wa"><i class="fab fa-whatsapp"></i><span class="hide-sm">WhatsApp</span></a>
                     <a href="/" target="_blank" class="btn-ghost"><i class="fas fa-external-link-alt"></i><span class="hide-sm">View site</span></a>
                     <button id="logoutBtn" class="btn-ghost"><i class="fas fa-sign-out-alt"></i><span class="hide-sm">Logout</span></button>
@@ -216,7 +241,7 @@
                     <div class="wa-inbox-layout">
                         <!-- LEFT PANEL: Conversations -->
                         <div class="wa-panel wa-panel-left">
-                            <div class="wa-panel-head"><h3>Conversations</h3></div>
+                            <div class="wa-panel-head"><h3>Conversations</h3><span id="waConversationCount" class="muted small"></span></div>
                             <div class="wa-search-bar">
                                 <input type="search" id="waConversationSearch" placeholder="Search by name or phone" aria-label="Search conversations" style="flex:1">
                             </div>
@@ -235,22 +260,24 @@
                         </div>
                         <!-- CENTER PANEL: Chat -->
                         <div class="wa-panel wa-panel-center">
-                            <div class="wa-panel-head"><h3 id="waThreadTitle">Conversation</h3><span id="waHandlingStatus" class="status-pill">AI handling</span></div>
-                            <div id="waThread" class="wa-thread"><span class="settings-status">Select a conversation to view the thread.</span></div>
+                            <div class="wa-panel-head"><h3 id="waThreadTitle">Select a conversation</h3><span id="waHandlingStatus" class="status-pill wa-handling-pill is-ai">AI handling</span></div>
+                            <div id="waThread" class="wa-thread">
+                                <div class="wa-thread-empty"><i class="fab fa-whatsapp" aria-hidden="true"></i><strong>No conversation selected</strong><span>Choose a customer on the left to read the thread and reply.</span></div>
+                            </div>
                             <div class="wa-composer">
-                                <div class="disc-inline-form" style="margin-top:10px">
-                                    <textarea id="waReplyInput" rows="2" placeholder="Select a conversation to reply" aria-label="Reply message" style="flex:1" disabled></textarea>
+                                <div class="disc-inline-form">
+                                    <textarea id="waReplyInput" rows="2" placeholder="Select a conversation to reply" aria-label="Reply message" disabled></textarea>
                                     <button type="button" class="btn-primary" id="waReplyBtn" disabled><i class="fas fa-paper-plane"></i> Send</button>
                                 </div>
-                                <div class="disc-inline-form" style="margin-top:8px">
-                                    <select id="waReplyTemplate" aria-label="Approved WhatsApp template" style="flex:1"><option value="">Choose approved template</option></select>
-                                    <input type="text" id="waReplyTemplateParams" placeholder="Body parameters, separated by |" aria-label="Template body parameters" style="flex:1" disabled>
+                                <div class="disc-inline-form">
+                                    <select id="waReplyTemplate" aria-label="Approved WhatsApp template"><option value="">Choose approved template</option></select>
+                                    <input type="text" id="waReplyTemplateParams" placeholder="Body parameters, separated by |" aria-label="Template body parameters" disabled>
                                     <button type="button" class="btn-ghost" id="waSendTemplateBtn" disabled><i class="fas fa-file-lines"></i> Send template</button>
                                 </div>
-                                <p class="muted small">Free-form replies are available only within 24 hours of the customer's last message. Outside that window, use a Meta-approved template.</p>
-                                <div class="disc-inline-form" style="margin-top:8px">
-                                    <button type="button" class="btn-ghost" id="waTakeoverBtn" disabled><i class="fas fa-user-check"></i> Take over (human)</button>
-                                    <button type="button" class="btn-ghost" id="waResumeAiBtn" disabled><i class="fas fa-robot"></i> Resume AI</button>
+                                <p class="wa-composer-note">Free-form replies are available only within 24 hours of the customer's last message. Outside that window, use a Meta-approved template.</p>
+                                <div class="wa-composer-secondary">
+                                    <button type="button" class="btn-ghost btn-sm" id="waTakeoverBtn" disabled><i class="fas fa-user-check"></i> Take over (human)</button>
+                                    <button type="button" class="btn-ghost btn-sm" id="waResumeAiBtn" disabled><i class="fas fa-robot"></i> Resume AI</button>
                                 </div>
                             </div>
                         </div>
@@ -260,9 +287,9 @@
                             <div id="waCustomerDetails" class="list-stack"><span class="settings-status">Select a conversation to view details.</span></div>
                             <div class="wa-panel-head" style="margin-top:16px"><h3>Internal notes</h3></div>
                             <div id="waConversationNotes" class="list-stack"></div>
-                            <div class="disc-inline-form" style="margin-top:10px">
-                                <textarea id="waNoteInput" rows="2" placeholder="Add an internal note" aria-label="Internal note" style="flex:1"></textarea>
-                                <button type="button" class="btn-primary" id="waNoteSaveBtn"><i class="fas fa-note-sticky"></i> Add note</button>
+                            <div class="wa-note-form">
+                                <textarea id="waNoteInput" rows="2" placeholder="Add an internal note" aria-label="Internal note"></textarea>
+                                <button type="button" class="btn-primary btn-sm" id="waNoteSaveBtn"><i class="fas fa-note-sticky"></i> Add note</button>
                             </div>
                             <div class="wa-panel-head" style="margin-top:16px"><h3>Transfer history</h3></div>
                             <div id="waTransferHistory" class="list-stack"></div>
@@ -1455,6 +1482,42 @@
                         </div>
                         <div class="view-actions">
                             <button class="btn-ghost" id="systemRefresh"><i class="fas fa-rotate"></i> Refresh</button>
+                        </div>
+                    </div>
+                    <div class="panel" id="appearancePanel">
+                        <div class="panel-head">
+                            <div>
+                                <h3><i class="fas fa-circle-half-stroke"></i> Appearance</h3>
+                                <p class="muted small">Choose how the admin looks for your account.</p>
+                            </div>
+                            <span class="status-pill status-draft">Personal preference</span>
+                        </div>
+                        <div class="appearance-body">
+                            <div class="appearance-copy">
+                                <i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i>
+                                <div>
+                                    <strong>Your theme, everywhere you work</strong>
+                                    <p>Your choice is saved to your employee account and follows you across every admin page and device. System follows your device’s light or dark setting.</p>
+                                </div>
+                            </div>
+                            <div class="theme-option-grid" id="appearanceThemeOptions" role="radiogroup" aria-label="Theme preference">
+                                <button type="button" class="theme-choice" role="radio" data-theme-choice="light" aria-checked="false">
+                                    <span class="choice-icon" aria-hidden="true"><i class="fas fa-sun"></i></span>
+                                    <span class="choice-copy"><strong>Light</strong><small>Bright canvas, crisp borders</small></span>
+                                    <i class="fas fa-check theme-check" aria-hidden="true"></i>
+                                </button>
+                                <button type="button" class="theme-choice" role="radio" data-theme-choice="dark" aria-checked="false">
+                                    <span class="choice-icon" aria-hidden="true"><i class="fas fa-moon"></i></span>
+                                    <span class="choice-copy"><strong>Dark</strong><small>Deep slate, low glare</small></span>
+                                    <i class="fas fa-check theme-check" aria-hidden="true"></i>
+                                </button>
+                                <button type="button" class="theme-choice" role="radio" data-theme-choice="system" aria-checked="false">
+                                    <span class="choice-icon" aria-hidden="true"><i class="fas fa-circle-half-stroke"></i></span>
+                                    <span class="choice-copy"><strong>System</strong><small>Match this device</small></span>
+                                    <i class="fas fa-check theme-check" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <p id="themePreferenceStatus" class="settings-status theme-preference-status" role="status" aria-live="polite">Following your device setting.</p>
                         </div>
                     </div>
                     <div class="panel">

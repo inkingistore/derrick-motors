@@ -38,14 +38,14 @@
 /* Modals */
 .contract-modal-backdrop {
   position: fixed; inset: 0; z-index: 1000;
-  background: rgba(3, 3, 5, .78); backdrop-filter: blur(4px);
+  background: var(--overlay); backdrop-filter: blur(4px);
   display: none; align-items: center; justify-content: center; padding: 18px;
 }
 .contract-modal-backdrop.open { display: flex; }
 .contract-modal {
   background: var(--bg-elev); border: 1px solid var(--border-2);
   border-radius: var(--radius-lg); width: 100%; max-width: 520px;
-  padding: 22px; box-shadow: var(--shadow-lg), 0 0 0 1px rgba(255,90,31,.08);
+  padding: 22px; box-shadow: var(--shadow-lg), 0 0 0 1px color-mix(in srgb, var(--primary) 10%, transparent);
   max-height: calc(100dvh - 36px); overflow-y: auto;
 }
 .contract-modal h3 { margin: 0; font-size: 19px; }
@@ -81,9 +81,9 @@
   background: var(--bg-soft-2); font-size: 10px; color: var(--text-muted);
 }
 .wizard-step.active { background: var(--color-primary-soft); color: var(--text); border-color: color-mix(in srgb, var(--color-primary) 55%, transparent); }
-.wizard-step.active .step-num { background: var(--color-primary); color: #fff; }
+.wizard-step.active .step-num { background: var(--primary); color: var(--primary-foreground); }
 .wizard-step.done { background: var(--color-success-soft); color: var(--color-success); border-color: color-mix(in srgb, var(--color-success) 40%, transparent); }
-.wizard-step.done .step-num { background: var(--color-success); color: #06180f; }
+.wizard-step.done .step-num { background: var(--color-success); color: var(--bg-elev); }
 .wizard-panel { display: none; animation: viewIn .2s ease both; }
 .wizard-panel.active { display: block; }
 .wizard-panel > h4 { font-size: 14px; margin-bottom: 4px; }
