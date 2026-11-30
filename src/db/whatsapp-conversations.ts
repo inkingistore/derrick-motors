@@ -5,7 +5,9 @@ export interface WhatsAppConversation {
   id: number;
   publicId: string;
   customerId: number | null;
+  customerName: string | null;
   employeeId: number | null;
+  assignedEmployeeName: string | null;
   phoneNumberId: string | null;
   customerPhone: string;
   status: 'open' | 'closed' | 'transferred';
@@ -14,14 +16,15 @@ export interface WhatsAppConversation {
   handlingChangedAt: string | null;
   lastReadAt: string | null;
   unreadCount: number;
+  lastMessagePreview: string | null;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
 }
 
 type Row = {
-  id: number; public_id: string; customer_id: number | null; employee_id: number | null; phone_number_id: string | null;
-  customer_phone: string; status: string; handling_mode: string; handling_changed_by: string | null; handling_changed_at: string | null; last_read_at: string | null; unread_count?: number;
+  id: number; public_id: string; customer_id: number | null; customer_name?: string | null; employee_id: number | null; assigned_employee_name?: string | null; phone_number_id: string | null;
+  customer_phone: string; status: string; handling_mode: string; handling_changed_by: string | null; handling_changed_at: string | null; last_read_at: string | null; unread_count?: number; last_message_preview?: string | null;
   created_at: string; updated_at: string; archived_at: string | null;
 };
 
@@ -30,7 +33,9 @@ function shape(r: Row): WhatsAppConversation {
     id: Number(r.id),
     publicId: r.public_id,
     customerId: r.customer_id === null ? null : Number(r.customer_id),
+    customerName: r.customer_name ?? null,
     employeeId: r.employee_id === null ? null : Number(r.employee_id),
+    assignedEmployeeName: r.assigned_employee_name ?? null,
     phoneNumberId: r.phone_number_id,
     customerPhone: r.customer_phone,
     status: r.status as WhatsAppConversation['status'],
@@ -39,6 +44,7 @@ function shape(r: Row): WhatsAppConversation {
     handlingChangedAt: r.handling_changed_at,
     lastReadAt: r.last_read_at,
     unreadCount: Number(r.unread_count ?? 0),
+    lastMessagePreview: r.last_message_preview ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     archivedAt: r.archived_at,
@@ -47,12 +53,19 @@ function shape(r: Row): WhatsAppConversation {
 
 export const whatsappConversations = {
   async get(id: number) {
-    const row = await sql.get<Row>('SELECT * FROM whatsapp_conversations WHERE id=?', [id]);
+    const row = await sql.get<Row>(`SELECT c.*,
+      (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
+      (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
+      (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name
+      FROM whatsapp_conversations c WHERE c.id=?`, [id]);
     return row ? shape(row) : null;
   },
   async findOpen(customerPhone: string, phoneNumberId: string | null, employeeId: number | null) {
-    const row = await sql.get<Row>(
-      'SELECT * FROM whatsapp_conversations WHERE customer_phone=? AND COALESCE(phone_number_id,\'\')=COALESCE(?,\'\') AND COALESCE(employee_id,0)=COALESCE(?,0) AND archived_at IS NULL AND status IN (\'open\',\'transferred\') ORDER BY id DESC LIMIT 1',
+    const row = await sql.get<Row>(`SELECT c.*,
+      (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
+      (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
+      (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name
+      FROM whatsapp_conversations c WHERE c.customer_phone=? AND COALESCE(c.phone_number_id,'')=COALESCE(?, '') AND COALESCE(c.employee_id,0)=COALESCE(?,0) AND c.archived_at IS NULL AND c.status IN ('open','transferred') ORDER BY c.id DESC LIMIT 1`,
       [customerPhone, phoneNumberId, employeeId]
     );
     return row ? shape(row) : null;
@@ -70,13 +83,21 @@ export const whatsappConversations = {
     return this.create(input);
   },
   async listForEmployee(employeeId: number, limit = 100) {
-    const rows = await sql.all<Row>('SELECT * FROM whatsapp_conversations WHERE employee_id=? AND archived_at IS NULL ORDER BY updated_at DESC LIMIT ?', [employeeId, Math.min(Math.max(limit, 1), 300)]);
+    const rows = await sql.all<Row>(`SELECT c.*,
+      (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
+      (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
+      (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name
+      FROM whatsapp_conversations c WHERE c.employee_id=? AND c.archived_at IS NULL ORDER BY c.updated_at DESC LIMIT ?`, [employeeId, Math.min(Math.max(limit, 1), 300)]);
     return rows.map(shape);
   },
   async listAll(limit = 100, offset = 0) {
     const safeLimit = Math.min(Math.max(limit, 1), 300);
     const safeOffset = Math.max(offset, 0);
-    const rows = await sql.all<Row>(`SELECT c.*, (SELECT COUNT(*) FROM whatsapp_messages m WHERE m.conversation_id = c.id AND m.direction = 'inbound' AND (c.last_read_at IS NULL OR m.created_at > c.last_read_at)) AS unread_count FROM whatsapp_conversations c WHERE c.archived_at IS NULL ORDER BY c.updated_at DESC LIMIT ? OFFSET ?`, [safeLimit, safeOffset]);
+    const rows = await sql.all<Row>(`SELECT c.*, (SELECT COUNT(*) FROM whatsapp_messages m WHERE m.conversation_id = c.id AND m.direction = 'inbound' AND (c.last_read_at IS NULL OR m.created_at > c.last_read_at)) AS unread_count,
+      (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
+      (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
+      (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name
+      FROM whatsapp_conversations c WHERE c.archived_at IS NULL ORDER BY c.updated_at DESC LIMIT ? OFFSET ?`, [safeLimit, safeOffset]);
     return rows.map(shape);
   },
   async markRead(id: number) {

@@ -260,7 +260,14 @@
                         </div>
                         <!-- CENTER PANEL: Chat -->
                         <div class="wa-panel wa-panel-center">
-                            <div class="wa-panel-head"><h3 id="waThreadTitle">Select a conversation</h3><span id="waHandlingStatus" class="status-pill wa-handling-pill is-ai">AI handling</span></div>
+                            <div class="wa-panel-head">
+                                <div class="wa-thread-heading">
+                                    <span class="wa-avatar" id="waThreadAvatar" aria-hidden="true"><i class="fas fa-user"></i></span>
+                                    <div><h3 id="waThreadTitle">Select a conversation</h3><span id="waThreadSubtitle" class="muted small">Choose a customer to view messages</span></div>
+                                </div>
+                                <span id="waHandlingStatus" class="status-pill wa-handling-pill is-ai">AI handling</span>
+                            </div>
+                            <div id="waThreadMeta" class="wa-thread-meta"></div>
                             <div id="waThread" class="wa-thread">
                                 <div class="wa-thread-empty"><i class="fab fa-whatsapp" aria-hidden="true"></i><strong>No conversation selected</strong><span>Choose a customer on the left to read the thread and reply.</span></div>
                             </div>
@@ -283,16 +290,22 @@
                         </div>
                         <!-- RIGHT PANEL: Customer details -->
                         <div class="wa-panel wa-panel-right">
-                            <div class="wa-panel-head"><h3>Customer details</h3></div>
-                            <div id="waCustomerDetails" class="list-stack"><span class="settings-status">Select a conversation to view details.</span></div>
-                            <div class="wa-panel-head" style="margin-top:16px"><h3>Internal notes</h3></div>
-                            <div id="waConversationNotes" class="list-stack"></div>
-                            <div class="wa-note-form">
-                                <textarea id="waNoteInput" rows="2" placeholder="Add an internal note" aria-label="Internal note"></textarea>
-                                <button type="button" class="btn-primary btn-sm" id="waNoteSaveBtn"><i class="fas fa-note-sticky"></i> Add note</button>
-                            </div>
-                            <div class="wa-panel-head" style="margin-top:16px"><h3>Transfer history</h3></div>
-                            <div id="waTransferHistory" class="list-stack"></div>
+                            <details class="wa-section" open>
+                                <summary class="wa-section-summary">Customer details</summary>
+                                <div id="waCustomerDetails" class="list-stack"><span class="settings-status">Select a conversation to view details.</span></div>
+                            </details>
+                            <details class="wa-section" open>
+                                <summary class="wa-section-summary">Internal notes</summary>
+                                <div id="waConversationNotes" class="list-stack"></div>
+                                <div class="wa-note-form">
+                                    <textarea id="waNoteInput" rows="2" placeholder="Add an internal note" aria-label="Internal note"></textarea>
+                                    <button type="button" class="btn-primary btn-sm" id="waNoteSaveBtn"><i class="fas fa-note-sticky"></i> Add note</button>
+                                </div>
+                            </details>
+                            <details class="wa-section">
+                                <summary class="wa-section-summary">Transfer history</summary>
+                                <div id="waTransferHistory" class="list-stack"></div>
+                            </details>
                         </div>
                     </div>
                     <!-- Secondary panels (collapsed by default) -->

@@ -3456,6 +3456,10 @@ function disableWhatsAppComposer() {
     if (takeover) takeover.disabled = true;
     if (resume) resume.disabled = true;
     if (title) title.textContent = 'Select a conversation';
+    const subtitle = $('#waThreadSubtitle');
+    if (subtitle) subtitle.textContent = 'Choose a customer to view messages';
+    const meta = $('#waThreadMeta');
+    if (meta) meta.innerHTML = '';
     if (thread) thread.innerHTML = '<div class="wa-thread-empty"><i class="fab fa-whatsapp" aria-hidden="true"></i><strong>No conversation selected</strong><span>Choose a customer on the left to read the thread and reply.</span></div>';
 }
 
@@ -3468,8 +3472,8 @@ function enableWhatsAppComposer() {
     if (input) { input.disabled = false; input.placeholder = 'Reply to customer'; }
     if (btn) btn.disabled = false;
     if (templateBtn) templateBtn.disabled = false;
-    if (takeover) takeover.disabled = false;
-    if (resume) resume.disabled = false;
+    if (takeover) takeover.disabled = true;
+    if (resume) resume.disabled = true;
 }
 
 function syncWhatsAppHandlingButtons(mode) {
@@ -3615,15 +3619,19 @@ async function loadWhatsAppConversations() {
                 const selected = Number(selectedWhatsAppConversation) === Number(c.id);
                 const unread = Number(c.unreadCount || 0);
                 const human = c.handlingMode === 'human';
-                return `<button type="button" class="wa-conversation${selected ? ' is-selected' : ''}${unread > 0 ? ' is-unread' : ''}" data-wa-conversation="${Number(c.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${escapeHtml(c.customerPhone || 'Unknown customer')}${unread > 0 ? `, ${unread} unread` : ''}">
-                    <span class="wa-avatar" aria-hidden="true"><i class="fas fa-user"></i></span>
+                const name = c.customerName || c.customerPhone || 'Unknown customer';
+                const preview = String(c.lastMessagePreview || '').trim() || (human ? 'Human handling' : 'AI handling');
+                const assignment = c.assignedEmployeeName || (c.employeeId ? `Employee #${Number(c.employeeId)}` : 'Unassigned');
+                return `<button type="button" class="wa-conversation${selected ? ' is-selected' : ''}${unread > 0 ? ' is-unread' : ''}" data-wa-conversation="${Number(c.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${escapeHtml(name)}${unread > 0 ? `, ${unread} unread` : ''}">
+                    <span class="wa-avatar" aria-hidden="true">${escapeHtml((name || '?').trim().charAt(0).toUpperCase())}</span>
                     <span class="wa-conversation-main">
-                        <span class="wa-conversation-top"><span class="wa-name">${escapeHtml(c.customerPhone || 'Unknown')}</span><span class="wa-time">${escapeHtml(whatsAppShortTime(c.updatedAt))}</span></span>
-                        <span class="wa-preview">${human ? 'Human handling' : 'AI handling'} · ${escapeHtml(c.status || 'open')}${c.employeeId ? ' · assigned' : ''}</span>
+                        <span class="wa-conversation-top"><span class="wa-name">${escapeHtml(name)}</span><span class="wa-time">${escapeHtml(whatsAppShortTime(c.updatedAt))}</span></span>
+                        <span class="wa-preview">${escapeHtml(preview)}</span>
+                        <span class="wa-assignment">${escapeHtml(assignment)}${c.status && c.status !== 'open' ? ` · ${escapeHtml(c.status)}` : ''}</span>
                     </span>
                     <span class="wa-conversation-side">
                         ${unread > 0 ? `<span class="wa-unread-badge" aria-label="${unread} unread">${unread > 99 ? '99+' : unread}</span>` : '<i class="fas fa-check wa-read-mark" aria-hidden="true"></i>'}
-                        <i class="fas ${human ? 'fa-user-check human' : 'fa-robot'} wa-mode-icon" aria-hidden="true"></i>
+                        <i class="fas ${human ? 'fa-user-check human' : 'fa-robot'} wa-mode-icon" aria-hidden="true" title="${human ? 'Human handling' : 'AI handling'}"></i>
                     </span>
                 </button>`;
             }).join('')
@@ -3669,27 +3677,44 @@ async function loadWhatsAppConversation(id) {
         const activity = data.activity || [];
         const phone = conv.customerPhone || 'Unknown customer';
         const human = conv.handlingMode === 'human';
+        let linkedCustomer = null;
+        if (conv.customerId) {
+            try {
+                const customerData = await api(`/api/customers/${Number(conv.customerId)}`);
+                linkedCustomer = customerData?.customer || null;
+            } catch (_) {}
+        }
+        const customerName = linkedCustomer?.name || conv.customerName || phone;
 
-        if (title) title.textContent = phone;
+        if (title) title.textContent = customerName;
         if (handling) {
             handling.textContent = human ? 'Human handling' : 'AI handling';
             handling.className = `status-pill wa-handling-pill ${human ? 'is-human' : 'is-ai'}`;
         }
         syncWhatsAppHandlingButtons(conv.handlingMode);
+        const subtitle = $('#waThreadSubtitle');
+        const meta = $('#waThreadMeta');
+        if (subtitle) subtitle.textContent = phone;
+        if (meta) {
+            meta.innerHTML = `<span><i class="fas fa-user-check" aria-hidden="true"></i> ${escapeHtml(conv.assignedEmployeeName || (conv.employeeId ? `Employee #${Number(conv.employeeId)}` : 'Unassigned'))}</span><span><i class="fas fa-circle-info" aria-hidden="true"></i> ${escapeHtml(conv.status || 'open')}</span>`;
+        }
 
         if (details) {
             details.innerHTML = `
                 <div class="wa-detail-card">
                     <div class="wa-detail-identity">
                         <span class="wa-avatar" aria-hidden="true"><i class="fas fa-user"></i></span>
-                        <div><strong>${escapeHtml(phone)}</strong><span>WhatsApp customer</span></div>
+                        <div><strong>${escapeHtml(customerName)}</strong><span>${escapeHtml(phone)}</span></div>
                     </div>
                     <div class="wa-detail-grid">
-                        <div><span>Assigned</span><strong>${conv.employeeId ? `Employee #${Number(conv.employeeId)}` : 'Unassigned'}</strong></div>
+                        <div><span>Assigned</span><strong>${conv.employeeId ? (conv.assignedEmployeeName || `Employee #${Number(conv.employeeId)}`) : 'Unassigned'}</strong></div>
                         <div><span>Status</span><strong>${escapeHtml(conv.status || 'open')}</strong></div>
                         <div><span>Handling</span><strong>${human ? 'Human' : 'AI'}</strong></div>
                         <div><span>Number</span><strong>${escapeHtml(conv.phoneNumberId || 'Default')}</strong></div>
                         <div><span>Customer record</span><strong>${conv.customerId ? `#${Number(conv.customerId)}` : 'Not linked'}</strong></div>
+                        <div><span>Lead source</span><strong>${escapeHtml(linkedCustomer?.sourceType || linkedCustomer?.sourceName || '—')}</strong></div>
+                        <div><span>Lead status</span><strong>${escapeHtml(linkedCustomer?.status || '—')}</strong></div>
+                        <div><span>Interested vehicle</span><strong>${escapeHtml(linkedCustomer?.vehicleInterest || '—')}</strong></div>
                         <div><span>Last activity</span><strong>${escapeHtml(whatsAppShortTime(conv.updatedAt || conv.createdAt))}</strong></div>
                     </div>
                 </div>`;
