@@ -3452,6 +3452,7 @@ async function loadWhatsAppInbox() {
     // conversation. Only the no-selection state disables writing.
     if (selectedWhatsAppConversation) enableWhatsAppComposer();
     else disableWhatsAppComposer();
+    ensureWhatsAppRealtime();
 }
 
 function disableWhatsAppComposer() {
@@ -7349,4 +7350,80 @@ document.addEventListener('DOMContentLoaded', () => {
         closeWizard();
         closeReverseModal();
     });
+});
+
+// Real-time WhatsApp Inbox updates.
+let waRealtimeSource = null;
+let waRealtimeFallbackTimer = null;
+let waRealtimeConnected = false;
+let waRealtimeToastShownAt = 0;
+
+function refreshWhatsAppSilently() {
+    if (document.hidden) return;
+    const view = document.getElementById('view-whatsapp');
+    if (!view || view.hidden) return;
+    loadWhatsAppInbox().catch(() => {});
+    if (selectedWhatsAppConversation) loadWhatsAppConversation(selectedWhatsAppConversation).catch(() => {});
+}
+
+function showWhatsAppRealtimeToast() {
+    const now = Date.now();
+    if (now - waRealtimeToastShownAt < 4000) return;
+    waRealtimeToastShownAt = now;
+    if (typeof showToast === 'function') showToast('New WhatsApp activity', 'info');
+}
+
+function startWhatsAppPollingFallback() {
+    if (waRealtimeFallbackTimer) return;
+    waRealtimeFallbackTimer = setInterval(refreshWhatsAppSilently, 4000);
+}
+
+function stopWhatsAppPollingFallback() {
+    if (waRealtimeFallbackTimer) {
+        clearInterval(waRealtimeFallbackTimer);
+        waRealtimeFallbackTimer = null;
+    }
+}
+
+function ensureWhatsAppRealtime() {
+    if (waRealtimeSource || waRealtimeFallbackTimer) return;
+    if (!('EventSource' in window)) {
+        startWhatsAppPollingFallback();
+        return;
+    }
+    try {
+        const source = new EventSource('/api/whatsapp/events');
+        source.onopen = () => {
+            waRealtimeConnected = true;
+            stopWhatsAppPollingFallback();
+        };
+        source.onmessage = () => {
+            showWhatsAppRealtimeToast();
+            refreshWhatsAppSilently();
+        };
+        source.addEventListener('ready', () => {
+            waRealtimeConnected = true;
+            stopWhatsAppPollingFallback();
+        });
+        source.onerror = () => {
+            waRealtimeConnected = false;
+            try { source.close(); } catch (_) {}
+            waRealtimeSource = null;
+            startWhatsAppPollingFallback();
+        };
+        waRealtimeSource = source;
+    } catch (_) {
+        startWhatsAppPollingFallback();
+    }
+}
+
+window.addEventListener('beforeunload', () => {
+    if (waRealtimeSource) {
+        try { waRealtimeSource.close(); } catch (_) {}
+        waRealtimeSource = null;
+    }
+    stopWhatsAppPollingFallback();
+});
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshWhatsAppSilently();
 });

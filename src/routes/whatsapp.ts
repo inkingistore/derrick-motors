@@ -16,6 +16,7 @@ import { customers } from '../db/customers';
 import { sql } from '../db/connection';
 import { whatsappPhoneVariants, compactPhoneSql } from '../lib/whatsapp-phone';
 import { isWithinWindow } from '../lib/database-time';
+import { broadcastWhatsAppInboxEvent, addWhatsAppInboxClient, removeWhatsAppInboxClient } from '../lib/whatsapp-broadcast';
 
 export const whatsappRouter = Router();
 
@@ -65,6 +66,7 @@ whatsappRouter.post('/webhook', async (req, res) => {
     const { event, inserted } = await whatsappWebhookEvents.enqueue(digest, req.body || {});
     console.info(`[WhatsApp][${correlationId}] event ${event.id} ${inserted ? 'enqueued' : 'duplicate'}`);
     if (inserted) await processWhatsAppWebhookEvent(event.id);
+    broadcastWhatsAppInboxEvent({ type: 'whatsapp:update', reason: inserted ? 'incoming' : 'duplicate', conversationId: null });
     return res.status(200).json({ ok: true, duplicate: !inserted });
   } catch (err) {
     console.error(`[WhatsApp][${correlationId}] could not durably accept webhook:`, (err as Error)?.message || 'unknown error');
@@ -119,6 +121,28 @@ whatsappRouter.post('/webhook-events/:id/review', requireAdmin, async (req, res)
   if (!updated) return res.status(409).json({ error: 'Webhook event is not awaiting review' });
   await activity.log({ subjectType: 'whatsapp_webhook_event', subjectId: id, actor: 'owner', action: 'whatsapp_webhook_event_reviewed', detail: { note } });
   res.json({ ok: true, reviewed: true });
+});
+
+// Server-sent events for authenticated Inbox clients. The connection is
+// intentionally short-lived on serverless platforms; the client reconnects
+// automatically and falls back to polling if needed.
+whatsappRouter.get('/events', requireAdmin, (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write('event: ready\ndata: {}\n\n');
+  addWhatsAppInboxClient(res);
+  const heartbeat = setInterval(() => {
+    try { res.write(': heartbeat\n\n'); } catch { /* cleaned up below */ }
+  }, 15000);
+  const cleanup = () => {
+    clearInterval(heartbeat);
+    removeWhatsAppInboxClient(res);
+    try { res.end(); } catch { /* ignore */ }
+  };
+  req.on('close', cleanup);
+  req.on('error', cleanup);
 });
 
 // Shared inbox history is available only to authenticated, authorized staff.
