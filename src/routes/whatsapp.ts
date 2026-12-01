@@ -581,15 +581,21 @@ whatsappRouter.post('/conversations/:id/reply', requireAdmin, async (req, res) =
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
   if (!conversation.phoneNumberId) return res.status(400).json({ error: 'No WhatsApp number is assigned to this conversation' });
-  const number = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
-  if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') return res.status(400).json({ error: 'The assigned WhatsApp number must be verified with Meta and connected' });
+  let number = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
+  if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') {
+    const registeredNumbers = await employeeWhatsAppNumbers.listAll();
+    number = registeredNumbers.find((candidate) => candidate.connectionStatus === 'connected' && candidate.verificationStatus === 'verified') || null;
+  }
+  if (!number) return res.status(400).json({ error: 'No verified and connected WhatsApp number is registered in the CRM. Verify the business number in Meta first.' });
+  const senderPhoneNumberId = number.phoneNumberId;
+  const conversationWithSender = senderPhoneNumberId === conversation.phoneNumberId ? conversation : { ...conversation, phoneNumberId: senderPhoneNumberId };
   const body = (req.body ?? {}) as Record<string, unknown>;
   const text = String(body.body || '').trim();
   if (!text) return res.status(400).json({ error: 'Message body is required' });
   if (!await isWhatsAppServiceWindowOpen(conversation.customerPhone, conversation.phoneNumberId)) {
     return res.status(409).json({ error: 'The 24-hour WhatsApp service window is closed. Send an approved template instead.', code: 'whatsapp_template_required' });
   }
-  return sendManualWhatsAppReply(req, res, { conversation, session, messageType: 'text', body: text, payload: { body: text }, send: () => whatsapp.sendText(conversation.customerPhone, text, conversation.phoneNumberId!) });
+  return sendManualWhatsAppReply(req, res, { conversation: conversationWithSender, session, messageType: 'text', body: text, payload: { body: text }, send: () => whatsapp.sendText(conversation.customerPhone, text, senderPhoneNumberId) });
 });
 
 // Approved template reply is available even when the 24-hour service window is closed.
@@ -600,8 +606,14 @@ whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
   if (!conversation.phoneNumberId) return res.status(400).json({ error: 'No WhatsApp number is assigned to this conversation' });
-  const number = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
-  if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') return res.status(400).json({ error: 'The assigned WhatsApp number must be verified with Meta and connected' });
+  let number = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
+  if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') {
+    const registeredNumbers = await employeeWhatsAppNumbers.listAll();
+    number = registeredNumbers.find((candidate) => candidate.connectionStatus === 'connected' && candidate.verificationStatus === 'verified') || null;
+  }
+  if (!number) return res.status(400).json({ error: 'No verified and connected WhatsApp number is registered in the CRM. Verify the business number in Meta first.' });
+  const senderPhoneNumberId = number.phoneNumberId;
+  const conversationWithSender = senderPhoneNumberId === conversation.phoneNumberId ? conversation : { ...conversation, phoneNumberId: senderPhoneNumberId };
   const body = (req.body ?? {}) as Record<string, unknown>;
   const name = String(body.name || '').trim();
   const language = String(body.language || 'en').trim() || 'en';
@@ -613,7 +625,7 @@ whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res
   if (!template || template.status !== 'APPROVED') return res.status(400).json({ error: 'Template is not locally marked APPROVED. Verify approval in Meta first.' });
   if (parameters.length !== Number(template.parameter_count || 0)) return res.status(400).json({ error: `Template requires exactly ${Number(template.parameter_count || 0)} body parameter(s)` });
   const summary = `Template ${name} (${language})${parameters.length ? ` — ${parameters.join(' | ')}` : ''}`;
-  return sendManualWhatsAppReply(req, res, { conversation, session, messageType: 'template', body: summary, payload: { name, language, parameters }, send: () => whatsapp.sendTemplate(conversation.customerPhone, name, language, parameters, conversation.phoneNumberId!) });
+  return sendManualWhatsAppReply(req, res, { conversation: conversationWithSender, session, messageType: 'template', body: summary, payload: { name, language, parameters }, send: () => whatsapp.sendTemplate(conversation.customerPhone, name, language, parameters, senderPhoneNumberId) });
 });
 
 // Explicit AI/human handling control.
