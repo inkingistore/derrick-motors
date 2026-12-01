@@ -33,6 +33,9 @@ const PAGES: Record<string, string> = {
   '/financing': 'financing.html',
   '/contact': 'contact.html',
   '/amabwiriza': 'amabwiriza.html',
+  '/privacy-policy': 'privacy-policy.html',
+  '/terms-of-service': 'terms-of-service.html',
+  '/data-deletion': 'data-deletion.html',
 };
 
 function sendPage(file: string) {
