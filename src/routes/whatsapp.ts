@@ -84,6 +84,30 @@ whatsappRouter.get('/status', requireAdmin, async (_req, res) => {
   res.json({ configured: whatsapp.isConfigured() && missing.length === 0, missing, signatureConfigured: whatsapp.signatureConfigured(), registeredNumbers: registeredNumbers.length, connectedNumbers });
 });
 
+whatsappRouter.get('/diagnostics/meta', requireAdmin, async (_req, res) => {
+  const session = (_req as any).session || {};
+  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can view WhatsApp diagnostics' });
+  const numbers = await employeeWhatsAppNumbers.listAll();
+  const wabaId = numbers.find((n) => n.wabaId)?.wabaId || String(process.env.WA_WABA_ID || '').trim() || null;
+  let subscribedApps: unknown = null;
+  let subscriptionError: string | null = null;
+  if (wabaId) {
+    try { subscribedApps = await whatsapp.fetchMetaSubscribedApps(wabaId); }
+    catch (err) { subscriptionError = (err as Error).message; }
+  } else {
+    subscriptionError = 'No WABA ID is configured';
+  }
+  res.json({
+    configured: whatsapp.isConfigured(),
+    signatureConfigured: whatsapp.signatureConfigured(),
+    registeredNumbers: numbers.length,
+    connectedNumbers: numbers.filter((n) => n.connectionStatus === 'connected' && n.verificationStatus === 'verified').length,
+    wabaIdPresent: Boolean(wabaId),
+    subscribedApps,
+    subscriptionError
+  });
+});
+
 // Events whose worker stopped or whose reply outcome was uncertain are never
 // replayed automatically. Only the owner can close the review item; a new reply
 // must be sent manually from the conversation after checking the inbox/Meta.

@@ -138,7 +138,26 @@ export async function fetchMetaWabaId(phoneNumberId: string): Promise<string> {
   }
 }
 
-/** Read-only Meta Business Management API template sync; safe to retry. */
+/** Read-only check of apps subscribed to a WABA. */
+export async function fetchMetaSubscribedApps(wabaId: string): Promise<any> {
+  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!/^\d{5,30}$/.test(String(wabaId || ''))) throw new Error('Invalid WhatsApp Business Account ID');
+  const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${wabaId}/subscribed_apps`);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+  try {
+    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Meta subscribed apps returned unreadable JSON (HTTP ${response.status})`); }
+    if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta subscribed apps lookup failed (HTTP ${response.status})`);
+    return data;
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('Meta subscribed apps lookup timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 export async function fetchMetaMessageTemplates(wabaId: string): Promise<MetaWhatsAppTemplate[]> {
   if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
   if (!/^\d{5,30}$/.test(String(wabaId || ''))) throw new Error('Invalid WhatsApp Business Account ID');
