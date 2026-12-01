@@ -3536,6 +3536,7 @@ async function loadAmbiguousWebhookEvents() {
 }
 
 let selectedWhatsAppConversation = null;
+let waConversationLoadToken = 0;
 
 let waConversationFilter = 'all';
 let waConversationSearch = '';
@@ -3690,6 +3691,7 @@ function whatsAppThreadMarkup(messages) {
 }
 
 async function loadWhatsAppConversation(id) {
+    const loadToken = ++waConversationLoadToken;
     selectedWhatsAppConversation = Number(id);
     setWhatsAppConversationSelection(id);
     enableWhatsAppComposer();
@@ -3710,6 +3712,7 @@ async function loadWhatsAppConversation(id) {
 
     try {
         const data = await api(`/api/whatsapp/conversations/${id}`);
+        if (loadToken !== waConversationLoadToken) return;
         const conv = data.conversation || {};
         const notes = data.notes || [];
         const activity = data.activity || [];
@@ -3722,6 +3725,7 @@ async function loadWhatsAppConversation(id) {
                 linkedCustomer = customerData?.customer || null;
             } catch (_) {}
         }
+        if (loadToken !== waConversationLoadToken) return;
         const customerName = linkedCustomer?.name || conv.customerName || phone;
 
         if (title) title.textContent = customerName;
@@ -3775,6 +3779,7 @@ async function loadWhatsAppConversation(id) {
         }
 
         const msgData = await api(`/api/whatsapp/conversations/${id}/messages`);
+        if (loadToken !== waConversationLoadToken) return;
         const messages = (msgData.messages || []).slice().sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
         if (thread) {
             thread.innerHTML = whatsAppThreadMarkup(messages);
@@ -3782,9 +3787,14 @@ async function loadWhatsAppConversation(id) {
             requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
         }
     } catch (err) {
+        if (loadToken !== waConversationLoadToken) return;
         if (title) title.textContent = 'Conversation unavailable';
         if (details) details.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load details')}</span>`;
-        if (thread) thread.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load thread')}</span>`;
+        if (thread) {
+            thread.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load thread')}</span> <button type="button" class="btn-ghost btn-sm" data-wa-retry="${Number(id)}">Retry</button>`;
+            const retry = thread.querySelector('[data-wa-retry]');
+            if (retry) retry.addEventListener('click', () => loadWhatsAppConversation(Number(id)));
+        }
         if (notesBox) notesBox.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load notes')}</span>`;
     }
 }
