@@ -7,6 +7,7 @@ import { whatsappConversations } from '../db/whatsapp-conversations';
 import { whatsappInbox } from '../db/whatsapp-inbox';
 import { whatsappManualSends } from '../db/whatsapp-manual-sends';
 import { sql } from '../db/connection';
+import { publishWhatsAppInboxEvent } from '../lib/whatsapp-broadcast';
 import { normalizeWhatsAppPhone } from '../lib/whatsapp-phone';
 
 // eslint-disable-next-line prefer-const
@@ -357,7 +358,7 @@ export async function handleStatusUpdates(body: unknown): Promise<void> {
         if (!['sent', 'delivered', 'read', 'failed'].includes(next)) continue;
 
         // Never move a more advanced status backwards.
-        const existing = await sql.get<{ delivery_status: string }>('SELECT delivery_status FROM whatsapp_messages WHERE wamid=?', [id]);
+        const existing = await sql.get<{ delivery_status: string; conversation_id: number | null }>('SELECT delivery_status, conversation_id FROM whatsapp_messages WHERE wamid=?', [id]);
         const rank: Record<string, number> = { sent: 1, delivered: 2, read: 3, failed: 0 };
         const currentRank = rank[String(existing?.delivery_status || '').toLowerCase()] ?? -1;
         const nextRank = rank[next] ?? -1;
@@ -367,11 +368,23 @@ export async function handleStatusUpdates(body: unknown): Promise<void> {
         const errorText = status.errors?.map((e) => e.message || e.title || String(e.code || '')).filter(Boolean).join('; ') || null;
         await sql.run('UPDATE whatsapp_messages SET delivery_status=? WHERE wamid=?', [next, id]);
         const manualSend = await whatsappManualSends.reconcileByWamid(id, next, errorText);
+        let conversationId = existing?.conversation_id === null || existing?.conversation_id === undefined
+          ? null
+          : Number(existing.conversation_id);
         if (manualSend) {
           let stored: Record<string, unknown> = {};
           try { stored = JSON.parse(manualSend.payload) as Record<string, unknown>; } catch { /* keep a safe fallback body */ }
           const body = String(stored.body || (stored.name ? `Template ${stored.name} (${stored.language || 'en'})` : 'WhatsApp message'));
-          await whatsappInbox.record({ wamid: id, phone: manualSend.recipientPhone, direction: 'outbound', messageType: manualSend.messageType, body, status: next, phoneNumberId: manualSend.phoneNumberId, employeeId: manualSend.employeeId });
+          await whatsappInbox.record({
+            wamid: id, phone: manualSend.recipientPhone, direction: 'outbound',
+            messageType: manualSend.messageType, body, status: next,
+            phoneNumberId: manualSend.phoneNumberId, employeeId: manualSend.employeeId,
+            conversationId: manualSend.conversationId,
+          });
+          conversationId = manualSend.conversationId ?? conversationId;
+        }
+        if (conversationId) {
+          await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'status', conversationId });
         }
         if (next === 'delivered') await sql.run('UPDATE vehicle_request_distributions SET status=?, delivered_at=COALESCE(delivered_at, ?) WHERE wamid=? AND status IN (?,?,?,?)', ['DELIVERED', now, id, 'SENT', 'QUEUED', 'PROCESSING', 'AMBIGUOUS']);
         if (next === 'read') await sql.run('UPDATE vehicle_request_distributions SET status=?, read_at=COALESCE(read_at, ?) WHERE wamid=?', ['READ', now, id]);

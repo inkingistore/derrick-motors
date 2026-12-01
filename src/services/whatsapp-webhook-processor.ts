@@ -9,9 +9,70 @@ import { sql } from '../db/connection';
 import { whatsappPhoneVariants } from '../lib/whatsapp-phone';
 import { whatsappWebhookEvents } from '../db/whatsapp-webhook-events';
 import { whatsappManualSends } from '../db/whatsapp-manual-sends';
+import { publishWhatsAppInboxEvent } from '../lib/whatsapp-broadcast';
 import * as whatsapp from './whatsapp';
 
 const WA_HISTORY_MAX = 40;
+
+type InboundMessage = {
+  id?: string;
+  type?: string;
+  from?: string;
+  text?: { body?: string };
+  image?: { caption?: string };
+  video?: { caption?: string };
+  document?: { caption?: string; filename?: string };
+  audio?: { mime_type?: string };
+  sticker?: { mime_type?: string };
+  location?: { name?: string; address?: string; latitude?: number; longitude?: number };
+  contacts?: Array<{ name?: { formatted_name?: string } }>;
+  button?: { text?: string; payload?: string };
+  interactive?: { type?: string; button_reply?: { title?: string; id?: string }; list_reply?: { title?: string; id?: string } };
+  reaction?: { emoji?: string; message_id?: string };
+  order?: { catalog_id?: string; text?: string };
+  system?: { body?: string; new_wa_id?: string };
+};
+
+/**
+ * Turns every supported inbound WhatsApp message into a durable Inbox row.
+ *
+ * Text keeps its exact body so AI routing and history are unchanged. Media and
+ * rich replies get a readable placeholder instead of being silently dropped by
+ * the text-only reservation path.
+ */
+function describeInboundMessage(message: InboundMessage): { messageType: string; body: string } | null {
+  const type = String(message.type || 'text').trim().toLowerCase() || 'text';
+  const text = (value: unknown) => String(value ?? '').trim();
+  switch (type) {
+    case 'text': {
+      const body = text(message.text?.body);
+      return body ? { messageType: 'text', body } : null;
+    }
+    case 'image': return { messageType: type, body: text(message.image?.caption) || '[Image]' };
+    case 'video': return { messageType: type, body: text(message.video?.caption) || '[Video]' };
+    case 'document': return { messageType: type, body: text(message.document?.caption) || text(message.document?.filename) || '[Document]' };
+    case 'audio': return { messageType: type, body: '[Audio]' };
+    case 'sticker': return { messageType: type, body: '[Sticker]' };
+    case 'location': {
+      const parts = [message.location?.name, message.location?.address].map(text).filter(Boolean);
+      const coordinates = [message.location?.latitude, message.location?.longitude].filter((value) => value !== undefined && value !== null).join(',');
+      return { messageType: type, body: parts.join(' — ') || (coordinates ? `[Location ${coordinates}]` : '[Location]') };
+    }
+    case 'contacts': {
+      const names = (message.contacts || []).map((contact) => text(contact?.name?.formatted_name)).filter(Boolean);
+      return { messageType: type, body: names.length ? names.join(', ') : '[Contact]' };
+    }
+    case 'button': return { messageType: type, body: text(message.button?.text) || '[Button reply]' };
+    case 'interactive': {
+      const reply = message.interactive?.button_reply || message.interactive?.list_reply;
+      return { messageType: type, body: text(reply?.title) || '[Interactive reply]' };
+    }
+    case 'reaction': return { messageType: type, body: text(message.reaction?.emoji) ? `${text(message.reaction?.emoji)} (reaction)` : '[Reaction]' };
+    case 'order': return { messageType: type, body: text(message.order?.text) || '[Order]' };
+    case 'system': return { messageType: type, body: text(message.system?.body) || '[System message]' };
+    default: return { messageType: type, body: `[${type.replace(/_/g, ' ')}]` };
+  }
+}
 
 async function waAgentReply(from: string, text: string, phoneNumberId?: string | null): Promise<string> {
   const previous = await whatsappInbox.list({ phone: from, phoneNumberId: phoneNumberId ?? null, limit: WA_HISTORY_MAX });
@@ -125,16 +186,18 @@ export async function processWhatsAppWebhookEvent(eventId: number): Promise<'COM
         const employeeId = registeredNumber?.employeeId ?? null;
         const fresh: any[] = [];
         for (const raw of value.messages) {
-          const msg = raw as { id?: string; type?: string; from?: string; text?: { body?: string } };
-          if (msg?.type === 'text' && msg.id && msg.from && String(msg.text?.body || '').trim()) {
-            const reserved = await whatsappInbox.recordIfNew({
-              wamid: String(msg.id), phone: String(msg.from), direction: 'inbound',
-              body: String(msg.text?.body || '').trim(), phoneNumberId, employeeId,
-            });
-            if (reserved.inserted) fresh.push(raw);
-          } else if (!msg?.id) {
-            fresh.push(raw);
-          }
+          const msg = raw as InboundMessage;
+          if (!msg?.id || !msg.from) continue;
+          const described = describeInboundMessage(msg);
+          if (!described) continue;
+          const reserved = await whatsappInbox.recordIfNew({
+            wamid: String(msg.id), phone: String(msg.from), direction: 'inbound',
+            body: described.body, messageType: described.messageType,
+            phoneNumberId, employeeId,
+          });
+          // Only fresh text can trigger an AI or keyword reply. Media is still
+          // persisted above, so it appears in the Inbox immediately.
+          if (reserved.inserted && described.messageType === 'text') fresh.push(raw);
         }
         value.messages = fresh;
       }
@@ -157,17 +220,23 @@ export async function processWhatsAppWebhookEvent(eventId: number): Promise<'COM
       .filter(Boolean);
     if (errors.length) {
       await whatsappWebhookEvents.ambiguous(eventId, workerId, errors.join('; '));
+      await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'incoming' });
       return 'AMBIGUOUS';
     }
     if (!await whatsappWebhookEvents.complete(eventId, workerId)) {
       await whatsappWebhookEvents.ambiguous(eventId, workerId, 'Worker lost ownership before completion');
+      await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'incoming' });
       return 'AMBIGUOUS';
     }
+    await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'incoming' });
     return 'COMPLETED';
   } catch (err) {
     const message = (err as Error)?.message || 'Unknown webhook processing error';
     await whatsappWebhookEvents.ambiguous(eventId, workerId, message).catch(() => {});
     console.error('[WhatsApp] durable webhook processing failed:', message);
+    // Some inbound rows may have been reserved before the failure; wake the
+    // Inbox so an operator sees them rather than waiting for a manual refresh.
+    await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'incoming-ambiguous' });
     return 'AMBIGUOUS';
   }
 }

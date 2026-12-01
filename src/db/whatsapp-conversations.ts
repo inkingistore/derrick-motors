@@ -115,6 +115,16 @@ export const whatsappConversations = {
   async touch(id: number) {
     await sql.run(`UPDATE whatsapp_conversations SET updated_at=${sql.nowExpr} WHERE id=?`, [id]);
   },
+  /**
+   * Repairs a conversation that was created against a stale or test Phone
+   * Number ID. Only the reply/template path calls this after Meta accepted a
+   * message from the verified registered sender, so the header, thread and
+   * future service-window checks all point at the number that actually sent.
+   */
+  async updatePhoneNumberId(id: number, phoneNumberId: string) {
+    await sql.run(`UPDATE whatsapp_conversations SET phone_number_id=?, updated_at=${sql.nowExpr} WHERE id=?`, [phoneNumberId, id]);
+    return this.get(id);
+  },
   async setHandlingMode(id: number, mode: 'ai' | 'human', actor: string) {
     await sql.run(`UPDATE whatsapp_conversations SET handling_mode=?, handling_changed_by=?, handling_changed_at=${sql.nowExpr}, updated_at=${sql.nowExpr} WHERE id=?`, [mode, actor, id]);
     return this.get(id);

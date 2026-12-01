@@ -13,6 +13,7 @@ import { customers } from '../db/customers';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
 import { whatsappConversations, whatsappConversationNotes } from '../db/whatsapp-conversations';
 import { whatsappInbox } from '../db/whatsapp-inbox';
+import { whatsappInboxEvents } from '../db/whatsapp-inbox-events';
 import { whatsappManualSends } from '../db/whatsapp-manual-sends';
 import * as whatsappService from '../services/whatsapp';
 
@@ -32,6 +33,7 @@ async function employeeAgent(email: string, password: string) {
 
 async function reset() {
   for (const t of [
+    'whatsapp_inbox_events',
     'whatsapp_webhook_events',
     'whatsapp_manual_sends',
     'whatsapp_conversation_notes',
@@ -242,6 +244,92 @@ describe('WhatsApp routing security completion', () => {
     const response = await owner.post(`/api/whatsapp/conversations/${conversation.id}/template`).set('Idempotency-Key', 'template-reply-test-key-0001').send({ name: 'approved_reply', language: 'en', parameters: ['Hello'] }).expect(201);
     expect(vi.mocked(whatsappService.sendTemplate)).toHaveBeenCalledWith('+250700000013', 'approved_reply', 'en', ['Hello'], number.phoneNumberId);
     expect(response.body.message.messageType).toBe('template');
+  });
+
+  it('repairs a stale conversation sender without forking the thread', async () => {
+    const employee = await employees.create({ fullName: 'Repair Agent', email: 'repair@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'production-phone', displayNumber: '+250700000031' });
+    await employeeWhatsAppNumbers.markVerified(number.id);
+    const conversation = await whatsappConversations.create({ customerPhone: '+250700000030', phoneNumberId: 'stale-test-number', employeeId: null });
+    await whatsappInbox.record({
+      wamid: 'wamid.stale-inbound', phone: conversation.customerPhone, direction: 'inbound',
+      body: 'Still here', phoneNumberId: 'stale-test-number', conversationId: conversation.id,
+    });
+    // A message saved before `conversation_id` existed must remain visible in
+    // the same thread instead of disappearing from the repaired conversation.
+    await sql.run(
+      'INSERT INTO whatsapp_messages (wamid, phone, direction, message_type, body, delivery_status) VALUES (?,?,?,?,?,?)',
+      ['wamid.legacy-thread', conversation.customerPhone, 'inbound', 'text', 'Legacy inbound', 'received'],
+    );
+    vi.mocked(whatsappService.sendText).mockResolvedValueOnce({ messages: [{ id: 'wamid.stale-reply' }] } as any);
+    const owner = await ownerAgent();
+
+    await owner.post(`/api/whatsapp/conversations/${conversation.id}/reply`)
+      .set('Idempotency-Key', 'stale-sender-repair-key-0001')
+      .send({ body: 'Repaired reply' })
+      .expect(201);
+
+    expect(whatsappService.sendText).toHaveBeenCalledWith(conversation.customerPhone, 'Repaired reply', number.phoneNumberId);
+    expect((await whatsappConversations.get(conversation.id))?.phoneNumberId).toBe(number.phoneNumberId);
+
+    const thread = await owner.get(`/api/whatsapp/conversations/${conversation.id}/messages`).expect(200);
+    expect(thread.body.messages.map((message: any) => message.wamid)).toEqual(['wamid.stale-inbound', 'wamid.legacy-thread', 'wamid.stale-reply']);
+    const count = await sql.get<{ count: number }>('SELECT COUNT(*) AS count FROM whatsapp_conversations WHERE customer_phone=?', [conversation.customerPhone]);
+    expect(Number(count?.count)).toBe(1);
+    const events = await whatsappInboxEvents.after(0, 200);
+    expect(events.some((event) => event.reason === 'manual-send' && event.conversationId === conversation.id)).toBe(true);
+  });
+
+  it('does not bypass a registered but unverified number with an unrelated fallback', async () => {
+    const employee = await employees.create({ fullName: 'Broken Number Agent', email: 'broken-number@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const broken = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'broken-phone', displayNumber: '+250700000040' });
+    const healthy = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'healthy-phone', displayNumber: '+250700000041' });
+    await employeeWhatsAppNumbers.markVerified(healthy.id);
+    const conversation = await whatsappConversations.create({ customerPhone: '+250700000042', phoneNumberId: broken.phoneNumberId, employeeId: employee.id });
+    await whatsappInbox.record({
+      wamid: 'wamid.broken-window', phone: conversation.customerPhone, direction: 'inbound',
+      body: 'Hello', phoneNumberId: broken.phoneNumberId, conversationId: conversation.id,
+    });
+    const owner = await ownerAgent();
+
+    const response = await owner.post(`/api/whatsapp/conversations/${conversation.id}/reply`)
+      .set('Idempotency-Key', 'broken-sender-key-0001')
+      .send({ body: 'Hello?' })
+      .expect(409);
+
+    expect(response.body.code).toBe('whatsapp_number_unavailable');
+    expect(response.body.error).toContain('Reconnect and verify');
+    expect(whatsappService.sendText).not.toHaveBeenCalled();
+  });
+
+  it('persists non-text inbound messages so media appears in the inbox', async () => {
+    const payload = {
+      entry: [{
+        changes: [{
+          value: {
+            metadata: { phone_number_id: 'media-phone' },
+            messages: [{ id: 'wamid.image-1', type: 'image', from: '250700000050', image: { caption: 'Vehicle photo' } }],
+          },
+        }],
+      }],
+    };
+    await request(app).post('/api/whatsapp/webhook').send(payload).expect(200);
+
+    const row = await sql.get<{ body: string; message_type: string }>('SELECT body, message_type FROM whatsapp_messages WHERE wamid=?', ['wamid.image-1']);
+    expect(row).toMatchObject({ body: 'Vehicle photo', message_type: 'image' });
+    const event = await sql.get<{ id: number }>('SELECT id FROM whatsapp_inbox_events ORDER BY id DESC LIMIT 1');
+    expect(event).toBeTruthy();
+  });
+
+  it('durably appends and pages inbox events by sequence id', async () => {
+    const first = await whatsappInboxEvents.append({ type: 'whatsapp:update', reason: 'test-one', conversationId: 5, payload: { hello: 'world' } });
+    const second = await whatsappInboxEvents.append({ type: 'whatsapp:update', reason: 'test-two' });
+    expect(second).toBeGreaterThan(first);
+    expect(await whatsappInboxEvents.latestId()).toBeGreaterThanOrEqual(second);
+    const events = await whatsappInboxEvents.after(first - 1, 10);
+    expect(events.map((event) => event.id)).toEqual([first, second]);
+    expect(events[0].payload).toMatchObject({ hello: 'world' });
+    expect(events[0].conversationId).toBe(5);
   });
 
   it('invalid webhook signature is rejected when configured', async () => {

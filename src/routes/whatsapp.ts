@@ -14,24 +14,87 @@ import { brokerApplications } from '../db/broker-applications';
 import { customerRoles } from '../db/customer-roles';
 import { customers } from '../db/customers';
 import { sql } from '../db/connection';
+import { whatsappInboxEvents } from '../db/whatsapp-inbox-events';
 import { whatsappPhoneVariants, compactPhoneSql } from '../lib/whatsapp-phone';
 import { isWithinWindow } from '../lib/database-time';
-import { broadcastWhatsAppInboxEvent, addWhatsAppInboxClient, removeWhatsAppInboxClient } from '../lib/whatsapp-broadcast';
+import { publishWhatsAppInboxEvent } from '../lib/whatsapp-broadcast';
 
 export const whatsappRouter = Router();
 
 /** Log the unsigned-webhook warning once, not on every delivery. */
 let warnedUnsigned = false;
 
-async function isWhatsAppServiceWindowOpen(phone: string, phoneNumberId: string): Promise<boolean> {
-  const variants = whatsappPhoneVariants(phone);
-  if (!variants.length) return false;
+type WhatsAppSenderNumber = NonNullable<Awaited<ReturnType<typeof employeeWhatsAppNumbers.get>>>;
+
+/**
+ * The 24-hour policy is a property of the customer thread, not of whichever
+ * Phone Number ID happens to be stored on the conversation. Looking it up by
+ * `conversation_id` keeps the check correct after a sender repair and prevents
+ * a stale/test number from making an open thread look closed.
+ */
+async function isWhatsAppServiceWindowOpen(conversation: { id: number; customerPhone: string }): Promise<boolean> {
+  const conversationId = Number(conversation?.id);
+  if (!Number.isSafeInteger(conversationId) || conversationId <= 0) return false;
   const row = await sql.get<{ created_at: string }>(
-    `SELECT created_at FROM whatsapp_messages WHERE ${compactPhoneSql()} IN (${variants.map(() => '?').join(',')}) AND phone_number_id=? AND direction='inbound' ORDER BY created_at DESC LIMIT 1`,
-    [...variants, phoneNumberId],
+    `SELECT created_at FROM whatsapp_messages WHERE conversation_id=? AND direction='inbound' ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [conversationId],
   );
-  if (!row?.created_at) return false;
-  return isWithinWindow(row.created_at, 24 * 60 * 60 * 1000);
+  if (row?.created_at) return isWithinWindow(row.created_at, 24 * 60 * 60 * 1000);
+
+  // Messages stored before `conversation_id` existed are still part of the same
+  // customer thread. Match them by phone rather than refusing a reply the
+  // customer is still allowed to receive.
+  const variants = whatsappPhoneVariants(conversation.customerPhone);
+  if (!variants.length) return false;
+  const legacy = await sql.get<{ created_at: string }>(
+    `SELECT created_at FROM whatsapp_messages WHERE ${compactPhoneSql()} IN (${variants.map(() => '?').join(',')}) AND direction='inbound' ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [...variants],
+  );
+  if (!legacy?.created_at) return false;
+  return isWithinWindow(legacy.created_at, 24 * 60 * 60 * 1000);
+}
+
+/**
+ * Resolves the number that must actually send this reply.
+ *
+ * - A registered but disconnected/unverified number is never bypassed: the
+ *   owner must reconnect and verify it in Meta first.
+ * - A legacy/test Phone Number ID that is not in the registry is repaired to a
+ *   connected, verified registered number. This is the mapping repair for the
+ *   conversation that was created before the production number was registered.
+ */
+async function resolveWhatsAppSender(conversation: NonNullable<Awaited<ReturnType<typeof whatsappConversations.get>>>): Promise<
+  { ok: true; number: WhatsAppSenderNumber; repaired: boolean } |
+  { ok: false; status: number; error: string; code: string; details?: Record<string, unknown> }
+> {
+  const registered = await employeeWhatsAppNumbers.listAll();
+  const verified = registered.find((candidate) => candidate.connectionStatus === 'connected' && candidate.verificationStatus === 'verified');
+
+  if (conversation.phoneNumberId) {
+    const assigned = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
+    if (assigned) {
+      if (assigned.connectionStatus !== 'connected' || assigned.verificationStatus !== 'verified') {
+        return {
+          ok: false,
+          status: 409,
+          code: 'whatsapp_number_unavailable',
+          error: `The WhatsApp number assigned to this conversation (${assigned.displayNumber}) is ${assigned.connectionStatus} and ${assigned.verificationStatus}. Reconnect and verify it in Meta before replying.`,
+          details: { phoneNumberId: assigned.phoneNumberId, connectionStatus: assigned.connectionStatus, verificationStatus: assigned.verificationStatus },
+        };
+      }
+      return { ok: true, number: assigned, repaired: false };
+    }
+  }
+
+  if (!verified) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'whatsapp_number_missing',
+      error: 'No verified and connected WhatsApp number is registered in the CRM. Register the business number and verify it with Meta before replying.',
+    };
+  }
+  return { ok: true, number: verified, repaired: true };
 }
 
 // Webhook verification — called once by Meta when you set the webhook URL.
@@ -65,8 +128,9 @@ whatsappRouter.post('/webhook', async (req, res) => {
     console.info(`[WhatsApp][${correlationId}] webhook received, digest=${digest.slice(0, 12)}`);
     const { event, inserted } = await whatsappWebhookEvents.enqueue(digest, req.body || {});
     console.info(`[WhatsApp][${correlationId}] event ${event.id} ${inserted ? 'enqueued' : 'duplicate'}`);
+    // The processor appends its own durable Inbox event once the payload has
+    // been processed, so a cron retry fans out exactly like a live delivery.
     if (inserted) await processWhatsAppWebhookEvent(event.id);
-    broadcastWhatsAppInboxEvent({ type: 'whatsapp:update', reason: inserted ? 'incoming' : 'duplicate', conversationId: null });
     return res.status(200).json({ ok: true, duplicate: !inserted });
   } catch (err) {
     console.error(`[WhatsApp][${correlationId}] could not durably accept webhook:`, (err as Error)?.message || 'unknown error');
@@ -147,26 +211,84 @@ whatsappRouter.post('/webhook-events/:id/review', requireAdmin, async (req, res)
   res.json({ ok: true, reviewed: true });
 });
 
-// Server-sent events for authenticated Inbox clients. The connection is
-// intentionally short-lived on serverless platforms; the client reconnects
-// automatically and falls back to polling if needed.
-whatsappRouter.get('/events', requireAdmin, (req, res) => {
+// Server-sent events for authenticated Inbox clients.
+//
+// The stream tails the durable `whatsapp_inbox_events` table instead of an
+// in-process client registry. On Vercel the webhook and this response are
+// normally served by different function instances, so an in-memory broadcast
+// would drop almost every real event. `Last-Event-ID` (native reconnect) and
+// `lastEventId` (our manual reconnect) both resume without replaying or
+// skipping messages.
+whatsappRouter.get('/events', requireAdmin, async (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
-  res.write('event: ready\ndata: {}\n\n');
-  addWhatsAppInboxClient(res);
-  const heartbeat = setInterval(() => {
-    try { res.write(': heartbeat\n\n'); } catch { /* cleaned up below */ }
-  }, 15000);
-  const cleanup = () => {
-    clearInterval(heartbeat);
-    removeWhatsAppInboxClient(res);
-    try { res.end(); } catch { /* ignore */ }
+
+  let closed = false;
+  let pollTimer: NodeJS.Timeout | null = null;
+  let heartbeat: NodeJS.Timeout | null = null;
+  let lifetime: NodeJS.Timeout | null = null;
+
+  const write = (chunk: string): boolean => {
+    if (closed) return false;
+    try { res.write(chunk); return true; }
+    catch { cleanup(); return false; }
   };
+
+  function cleanup() {
+    if (closed) return;
+    closed = true;
+    if (pollTimer) clearTimeout(pollTimer);
+    if (heartbeat) clearInterval(heartbeat);
+    if (lifetime) clearTimeout(lifetime);
+    try { res.end(); } catch { /* client already gone */ }
+  }
+
+  const requested = String(req.query.lastEventId || req.headers['last-event-id'] || '').trim();
+  let cursor = 0;
+  if (/^\d+$/.test(requested)) {
+    cursor = Number(requested);
+  } else {
+    try { cursor = await whatsappInboxEvents.latestId(); }
+    catch (err) { console.error('[WhatsApp] could not read Inbox event cursor:', (err as Error)?.message || 'unknown error'); }
+  }
+
+  write('retry: 3000\n\n');
+  write(`id: ${cursor}\nevent: ready\ndata: ${JSON.stringify({ cursor })}\n\n`);
+
+  const poll = async () => {
+    if (closed) return;
+    try {
+      const events = await whatsappInboxEvents.after(cursor, 50);
+      for (const event of events) {
+        if (closed) return;
+        cursor = event.id;
+        const payload = event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
+          ? event.payload as Record<string, unknown>
+          : {};
+        if (!write(`id: ${event.id}\ndata: ${JSON.stringify({ ...payload, id: event.id, eventType: event.eventType, reason: event.reason, conversationId: event.conversationId, createdAt: event.createdAt })}\n\n`)) return;
+      }
+    } catch (err) {
+      // Keep the connection alive and let the client's polling fallback cover
+      // the gap; a transient database error must not tear down the Inbox.
+      write(`event: warning\ndata: ${JSON.stringify({ message: 'Realtime feed temporarily unavailable' })}\n\n`);
+    }
+    if (!closed) pollTimer = setTimeout(poll, 1500);
+  };
+
+  heartbeat = setInterval(() => { write(': heartbeat\n\n'); }, 15000);
+  // Vercel stops this function at 60s. Close one step earlier and let the
+  // browser reconnect from the last delivered id.
+  lifetime = setTimeout(() => {
+    write('event: bye\ndata: {}\n\n');
+    cleanup();
+  }, 55000);
+
   req.on('close', cleanup);
   req.on('error', cleanup);
+  poll();
 });
 
 // Shared inbox history is available only to authenticated, authorized staff.
@@ -453,6 +575,7 @@ whatsappRouter.post('/conversations/:id/read', requireAdmin, async (req, res) =>
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.markRead(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'read', conversationId: id });
   res.json({ conversation });
 });
 
@@ -477,6 +600,7 @@ whatsappRouter.post('/conversations/:id/transfer', requireAdmin, async (req, res
   if (!Number.isSafeInteger(toEmployeeId) || toEmployeeId <= 0) return res.status(400).json({ error: 'toEmployeeId is required' });
   const conversation = await whatsappConversations.transfer(id, toEmployeeId, 'admin', body.reason ? String(body.reason) : null);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'transfer', conversationId: id });
   res.json({ conversation });
 });
 
@@ -491,6 +615,7 @@ whatsappRouter.post('/conversations/:id/notes', requireAdmin, async (req, res) =
   if (!note) return res.status(400).json({ error: 'Note body is required' });
   const authorLabel = session.isAdmin ? 'Owner' : `Employee ${session.employeeId}`;
   const created = await whatsappConversationNotes.add({ conversationId: id, authorEmployeeId: session.employeeId ?? null, authorLabel, body: note });
+  await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'note', conversationId: id });
   res.status(201).json({ note: created });
 });
 // Conversation thread messages.
@@ -500,7 +625,11 @@ whatsappRouter.get('/conversations/:id/messages', requireAdmin, async (req, res)
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
-  const messages = await whatsappInbox.list({ phone: conversation.customerPhone, phoneNumberId: conversation.phoneNumberId, limit: 300 });
+  // The thread is the conversation, not a phone/number pair. Using the
+  // conversation id keeps every message visible after a sender-number repair
+  // and avoids mixing threads that happen to share a customer number. Legacy
+  // rows saved before `conversation_id` existed are still included.
+  const messages = await whatsappInbox.listForConversation(conversation.id, conversation.customerPhone, 300);
   res.json({ conversation, messages: messages.reverse() });
 });
 
@@ -511,8 +640,10 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
   body: string;
   payload: Record<string, unknown>;
   send: () => Promise<any>;
+  /** The conversation carried a stale/test Phone Number ID and was resolved to a registered one. */
+  repairSender?: boolean;
 }) {
-  const { conversation, session, messageType, body, payload, send } = input;
+  const { conversation, session, messageType, body, payload, send, repairSender } = input;
   const idempotencyKey = String(req.header('Idempotency-Key') || '').trim();
   if (!/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) return res.status(400).json({ error: 'A valid Idempotency-Key header is required' });
   const storedPayload = { messageType, body, ...payload };
@@ -539,9 +670,23 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
     sent = await send();
   } catch (err) {
     const message = (err as Error)?.message || 'WhatsApp send failed';
-    if (err instanceof whatsapp.WhatsAppApiError || message === 'WhatsApp not configured') {
+    if (err instanceof whatsapp.WhatsAppApiError) {
       await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
-      return res.status(502).json({ error: message, definiteFailure: true });
+      return res.status(502).json({
+        error: message,
+        definiteFailure: true,
+        code: 'meta_rejected',
+        metaStatus: err.status,
+        retryable: err.retryable,
+      });
+    }
+    if (message === 'WhatsApp not configured') {
+      await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
+      return res.status(503).json({
+        error: 'WhatsApp is not configured on the server. Add the Meta access token and phone number ID, then redeploy.',
+        definiteFailure: true,
+        code: 'whatsapp_not_configured',
+      });
     }
     await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, message).catch(() => {});
     return res.status(202).json({ ok: false, ambiguous: true, error: message, code: 'send_outcome_unknown' });
@@ -562,13 +707,21 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
   let recorded: unknown = null;
   let historySaved = true;
   try {
-    recorded = await whatsappInbox.record({ wamid, phone: conversation.customerPhone, direction: 'outbound', messageType, body, status: 'sent', phoneNumberId: conversation.phoneNumberId, employeeId: session.employeeId ?? conversation.employeeId });
+    // Pin the message to the conversation the user is viewing. A number repair
+    // must never fork a duplicate conversation for the same customer.
+    recorded = await whatsappInbox.record({ wamid, phone: conversation.customerPhone, direction: 'outbound', messageType, body, status: 'sent', phoneNumberId: conversation.phoneNumberId, employeeId: session.employeeId ?? conversation.employeeId, conversationId: conversation.id });
   } catch (err) {
     historySaved = false;
     console.error('[WhatsApp] Meta accepted a manual reply but inbox persistence failed:', (err as Error).message);
   }
+  if (repairSender && conversation.phoneNumberId) {
+    await whatsappConversations.updatePhoneNumberId(conversation.id, conversation.phoneNumberId)
+      .catch((err) => console.error('[WhatsApp] could not repair conversation sender number:', (err as Error).message));
+  }
   await whatsappConversations.setHandlingMode(conversation.id, 'human', session.isAdmin ? 'admin' : `employee:${session.employeeId}`).catch((err) => console.error('[WhatsApp] could not set human handling mode:', (err as Error).message));
   await activity.log({ subjectType: 'whatsapp_conversation', subjectId: conversation.id, actor: session.isAdmin ? 'owner' : `employee:${session.employeeId}`, action: messageType === 'template' ? 'manual_whatsapp_template_sent' : 'manual_whatsapp_reply_sent', detail: { phoneNumberId: conversation.phoneNumberId, wamid, historySaved } }).catch((err) => console.error('[WhatsApp] could not log manual send activity:', (err as Error).message));
+  // Wake every other tab/employee immediately, including the sender's own tab.
+  await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'manual-send', conversationId: conversation.id });
   return res.status(201).json({ ok: true, message: recorded, sent, wamid, historySaved, idempotencyKey });
 }
 
@@ -580,22 +733,21 @@ whatsappRouter.post('/conversations/:id/reply', requireAdmin, async (req, res) =
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
-  if (!conversation.phoneNumberId) return res.status(400).json({ error: 'No WhatsApp number is assigned to this conversation' });
-  let number = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
-  if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') {
-    const registeredNumbers = await employeeWhatsAppNumbers.listAll();
-    number = registeredNumbers.find((candidate) => candidate.connectionStatus === 'connected' && candidate.verificationStatus === 'verified') || null;
-  }
-  if (!number) return res.status(400).json({ error: 'No verified and connected WhatsApp number is registered in the CRM. Verify the business number in Meta first.' });
-  const senderPhoneNumberId = number.phoneNumberId;
+  const resolved = await resolveWhatsAppSender(conversation);
+  if (!resolved.ok) return res.status(resolved.status).json({ error: resolved.error, code: resolved.code, ...resolved.details });
+  const senderPhoneNumberId = resolved.number.phoneNumberId;
   const conversationWithSender = senderPhoneNumberId === conversation.phoneNumberId ? conversation : { ...conversation, phoneNumberId: senderPhoneNumberId };
   const body = (req.body ?? {}) as Record<string, unknown>;
   const text = String(body.body || '').trim();
   if (!text) return res.status(400).json({ error: 'Message body is required' });
-  if (!await isWhatsAppServiceWindowOpen(conversation.customerPhone, conversation.phoneNumberId)) {
+  if (!await isWhatsAppServiceWindowOpen(conversation)) {
     return res.status(409).json({ error: 'The 24-hour WhatsApp service window is closed. Send an approved template instead.', code: 'whatsapp_template_required' });
   }
-  return sendManualWhatsAppReply(req, res, { conversation: conversationWithSender, session, messageType: 'text', body: text, payload: { body: text }, send: () => whatsapp.sendText(conversation.customerPhone, text, senderPhoneNumberId) });
+  return sendManualWhatsAppReply(req, res, {
+    conversation: conversationWithSender, session, messageType: 'text', body: text,
+    payload: { body: text }, repairSender: resolved.repaired,
+    send: () => whatsapp.sendText(conversation.customerPhone, text, senderPhoneNumberId),
+  });
 });
 
 // Approved template reply is available even when the 24-hour service window is closed.
@@ -605,14 +757,9 @@ whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
-  if (!conversation.phoneNumberId) return res.status(400).json({ error: 'No WhatsApp number is assigned to this conversation' });
-  let number = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
-  if (!number || number.connectionStatus !== 'connected' || number.verificationStatus !== 'verified') {
-    const registeredNumbers = await employeeWhatsAppNumbers.listAll();
-    number = registeredNumbers.find((candidate) => candidate.connectionStatus === 'connected' && candidate.verificationStatus === 'verified') || null;
-  }
-  if (!number) return res.status(400).json({ error: 'No verified and connected WhatsApp number is registered in the CRM. Verify the business number in Meta first.' });
-  const senderPhoneNumberId = number.phoneNumberId;
+  const resolved = await resolveWhatsAppSender(conversation);
+  if (!resolved.ok) return res.status(resolved.status).json({ error: resolved.error, code: resolved.code, ...resolved.details });
+  const senderPhoneNumberId = resolved.number.phoneNumberId;
   const conversationWithSender = senderPhoneNumberId === conversation.phoneNumberId ? conversation : { ...conversation, phoneNumberId: senderPhoneNumberId };
   const body = (req.body ?? {}) as Record<string, unknown>;
   const name = String(body.name || '').trim();
@@ -625,7 +772,11 @@ whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res
   if (!template || template.status !== 'APPROVED') return res.status(400).json({ error: 'Template is not locally marked APPROVED. Verify approval in Meta first.' });
   if (parameters.length !== Number(template.parameter_count || 0)) return res.status(400).json({ error: `Template requires exactly ${Number(template.parameter_count || 0)} body parameter(s)` });
   const summary = `Template ${name} (${language})${parameters.length ? ` — ${parameters.join(' | ')}` : ''}`;
-  return sendManualWhatsAppReply(req, res, { conversation: conversationWithSender, session, messageType: 'template', body: summary, payload: { name, language, parameters }, send: () => whatsapp.sendTemplate(conversation.customerPhone, name, language, parameters, senderPhoneNumberId) });
+  return sendManualWhatsAppReply(req, res, {
+    conversation: conversationWithSender, session, messageType: 'template', body: summary,
+    payload: { name, language, parameters }, repairSender: resolved.repaired,
+    send: () => whatsapp.sendTemplate(conversation.customerPhone, name, language, parameters, senderPhoneNumberId),
+  });
 });
 
 // Explicit AI/human handling control.
@@ -641,5 +792,6 @@ whatsappRouter.patch('/conversations/:id/handling', requireAdmin, async (req, re
   const actor = session.isAdmin ? 'admin' : `employee:${session.employeeId}`;
   const updated = await whatsappConversations.setHandlingMode(id, mode, actor);
   await activity.log({ subjectType: 'whatsapp_conversation', subjectId: id, actor, action: mode === 'human' ? 'human_takeover' : 'ai_resumed', toState: mode });
+  await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'handling', conversationId: id });
   res.json({ conversation: updated });
 });

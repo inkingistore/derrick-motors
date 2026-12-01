@@ -101,4 +101,17 @@ export const WHATSAPP_DDL = `
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_whatsapp_manual_sends_status ON whatsapp_manual_sends(status, created_at);
+
+  -- Durable fan-out log for the Inbox. Serverless instances cannot share an
+  -- in-process EventEmitter, so every change is appended here and the SSE
+  -- connection tails this table. Old rows are pruned by the webhook cron.
+  CREATE TABLE IF NOT EXISTS whatsapp_inbox_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type TEXT NOT NULL,
+    reason TEXT,
+    conversation_id INTEGER,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_whatsapp_inbox_events_created ON whatsapp_inbox_events(created_at);
 `;

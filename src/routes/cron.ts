@@ -6,6 +6,7 @@ import { runScheduledDiscovery } from '../services/discovery/scheduler';
 import { runDistributionRecovery } from '../services/vehicle-request-distribution';
 import { runWhatsAppWebhookRecovery } from '../services/whatsapp-webhook-processor';
 import { recordCronRun, getCronRuns } from '../services/cron-status';
+import { whatsappInboxEvents } from '../db/whatsapp-inbox-events';
 
 /**
  * Cron entry point for serverless hosts.
@@ -109,9 +110,10 @@ cronRouter.get('/whatsapp-webhook-events', async (req: Request, res: Response) =
   const startedIso = new Date(startedAt).toISOString();
   try {
     const summary = await runWhatsAppWebhookRecovery(10);
+    const prunedEvents = await whatsappInboxEvents.prune(7).catch(() => 0);
     const finishedAt = Date.now();
     await recordCronRun({ route: 'whatsapp-webhook-events', status: 'success', startedAt: startedIso, finishedAt: new Date(finishedAt).toISOString(), durationMs: finishedAt - startedAt, trigger: 'cron' }).catch(() => {});
-    return res.json({ ok: true, ...summary, durationMs: finishedAt - startedAt });
+    return res.json({ ok: true, ...summary, prunedInboxEvents: prunedEvents, durationMs: finishedAt - startedAt });
   } catch (err) {
     console.error('[cron] WhatsApp webhook recovery failed:', (err as Error).message);
     await recordCronRun({ route: 'whatsapp-webhook-events', status: 'failure', startedAt: startedIso, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedAt, error: (err as Error).message, trigger: 'cron' }).catch(() => {});
