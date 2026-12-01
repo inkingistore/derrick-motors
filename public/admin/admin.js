@@ -3541,6 +3541,9 @@ let waConversationFilter = 'all';
 let waConversationSearch = '';
 let waConversationOffset = 0;
 const waConversationPageSize = 50;
+let waLastConversationsSignature = '';
+let waLastThreadSignature = '';
+let waThreadScrollTop = 0;
 
 function whatsAppShortTime(value) {
     const date = new Date(value);
@@ -3627,6 +3630,10 @@ async function loadWhatsAppConversations() {
         }
         const count = $('#waConversationCount');
         if (count) count.textContent = `${conversations.length} ${conversations.length === 1 ? 'conversation' : 'conversations'}`;
+        const signature = JSON.stringify(conversations.map((c) => [c.id, c.updatedAt, c.unreadCount, c.handlingMode, c.status, c.lastMessagePreview, c.customerName, c.assignedEmployeeName]));
+        if (signature === waLastConversationsSignature) return;
+        waLastConversationsSignature = signature;
+        const previousScroll = list.scrollTop;
         list.innerHTML = conversations.length
             ? conversations.map((c) => {
                 const selected = Number(selectedWhatsAppConversation) === Number(c.id);
@@ -3652,6 +3659,7 @@ async function loadWhatsAppConversations() {
         list.querySelectorAll('[data-wa-conversation]').forEach((row) => {
             row.addEventListener('click', () => loadWhatsAppConversation(Number(row.dataset.waConversation)));
         });
+        list.scrollTop = previousScroll;
         // Pagination controls
         const prevBtn = $('#waConvPrevBtn');
         const nextBtn = $('#waConvNextBtn');
@@ -3662,6 +3670,23 @@ async function loadWhatsAppConversations() {
     } catch (err) {
         list.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load conversations')}</span>`;
     }
+}
+
+function whatsAppThreadMarkup(messages) {
+    if (!messages.length) return whatsAppEmptyState('fa-message', 'No messages yet', 'The customer has not sent a message in this conversation.');
+    let previousDay = '';
+    return messages.map((message) => {
+        const day = whatsAppDayLabel(message.createdAt);
+        const divider = day !== previousDay ? `<div class="wa-day-divider"><span>${escapeHtml(day)}</span></div>` : '';
+        previousDay = day;
+        const outbound = message.direction === 'outbound';
+        const delivery = outbound ? whatsAppDeliveryMeta(message.deliveryStatus) : null;
+        const body = message.body || `[${String(message.messageType || 'message').replace(/_/g, ' ')}]`;
+        return `${divider}<div class="wa-bubble ${outbound ? 'outbound' : 'inbound'}">
+            <div class="wa-bubble-body">${escapeHtml(body)}</div>
+            <div class="wa-bubble-meta"><span>${escapeHtml(whatsAppShortTime(message.createdAt))}</span>${delivery ? `<span class="wa-bubble-status${delivery.failed ? ' is-failed' : ''}"><i class="fas ${delivery.icon}" aria-hidden="true"></i>${escapeHtml(delivery.label)}</span>` : ''}</div>
+        </div>`;
+    }).join('');
 }
 
 async function loadWhatsAppConversation(id) {
@@ -3752,24 +3777,9 @@ async function loadWhatsAppConversation(id) {
         const msgData = await api(`/api/whatsapp/conversations/${id}/messages`);
         const messages = (msgData.messages || []).slice().sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
         if (thread) {
-            if (!messages.length) {
-                thread.innerHTML = whatsAppEmptyState('fa-message', 'No messages yet', 'The customer has not sent a message in this conversation.');
-            } else {
-                let previousDay = '';
-                thread.innerHTML = messages.map((message) => {
-                    const day = whatsAppDayLabel(message.createdAt);
-                    const divider = day !== previousDay ? `<div class="wa-day-divider"><span>${escapeHtml(day)}</span></div>` : '';
-                    previousDay = day;
-                    const outbound = message.direction === 'outbound';
-                    const delivery = outbound ? whatsAppDeliveryMeta(message.deliveryStatus) : null;
-                    const body = message.body || `[${String(message.messageType || 'message').replace(/_/g, ' ')}]`;
-                    return `${divider}<div class="wa-bubble ${outbound ? 'outbound' : 'inbound'}">
-                        <div class="wa-bubble-body">${escapeHtml(body)}</div>
-                        <div class="wa-bubble-meta"><span>${escapeHtml(whatsAppShortTime(message.createdAt))}</span>${delivery ? `<span class="wa-bubble-status${delivery.failed ? ' is-failed' : ''}"><i class="fas ${delivery.icon}" aria-hidden="true"></i>${escapeHtml(delivery.label)}</span>` : ''}</div>
-                    </div>`;
-                }).join('');
-                requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
-            }
+            thread.innerHTML = whatsAppThreadMarkup(messages);
+            waLastThreadSignature = JSON.stringify(messages.map((m) => [m.id, m.direction, m.body, m.deliveryStatus, m.createdAt]));
+            requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
         }
     } catch (err) {
         if (title) title.textContent = 'Conversation unavailable';
@@ -7362,8 +7372,11 @@ function refreshWhatsAppSilently() {
     if (document.hidden) return;
     const view = document.getElementById('view-whatsapp');
     if (!view || view.hidden) return;
-    loadWhatsAppInbox().catch(() => {});
-    if (selectedWhatsAppConversation) loadWhatsAppConversation(selectedWhatsAppConversation).catch(() => {});
+    const previousConversationSignature = waLastConversationsSignature;
+    loadWhatsAppConversations().then(() => {
+        if (waLastConversationsSignature && waLastConversationsSignature !== previousConversationSignature) showWhatsAppRealtimeToast();
+    }).catch(() => {});
+    if (selectedWhatsAppConversation) refreshWhatsAppThread().catch(() => {});
 }
 
 function showWhatsAppRealtimeToast() {
@@ -7375,7 +7388,7 @@ function showWhatsAppRealtimeToast() {
 
 function startWhatsAppPollingFallback() {
     if (waRealtimeFallbackTimer) return;
-    waRealtimeFallbackTimer = setInterval(refreshWhatsAppSilently, 4000);
+    waRealtimeFallbackTimer = setInterval(refreshWhatsAppSilently, 10000);
 }
 
 function stopWhatsAppPollingFallback() {
@@ -7398,7 +7411,6 @@ function ensureWhatsAppRealtime() {
             stopWhatsAppPollingFallback();
         };
         source.onmessage = () => {
-            showWhatsAppRealtimeToast();
             refreshWhatsAppSilently();
         };
         source.addEventListener('ready', () => {
@@ -7427,3 +7439,21 @@ window.addEventListener('beforeunload', () => {
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshWhatsAppSilently();
 });
+
+async function refreshWhatsAppThread() {
+    if (!selectedWhatsAppConversation) return;
+    const thread = $('#waThread');
+    if (!thread) return;
+    try {
+        const msgData = await api(`/api/whatsapp/conversations/${selectedWhatsAppConversation}/messages`);
+        const messages = (msgData.messages || []).slice().sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        const signature = JSON.stringify(messages.map((m) => [m.id, m.direction, m.body, m.deliveryStatus, m.createdAt]));
+        if (signature === waLastThreadSignature) return;
+        const wasNearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
+        const previousScroll = thread.scrollTop;
+        thread.innerHTML = whatsAppThreadMarkup(messages);
+        waLastThreadSignature = signature;
+        if (wasNearBottom) requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
+        else thread.scrollTop = previousScroll;
+    } catch (_) {}
+}
