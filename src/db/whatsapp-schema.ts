@@ -22,5 +22,9 @@ export function ensureWhatsAppSchema(): void {
       const columns = await sql.columns(table);
       if (!columns.includes(column)) await sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
     }
+    // Company-level/shared WhatsApp numbers do not belong to one employee.
+    if (sql.engine === 'postgres') {
+      try { await sql.exec('ALTER TABLE employee_whatsapp_numbers ALTER COLUMN employee_id DROP NOT NULL'); } catch (err) { console.warn('[WhatsApp schema] could not relax employee_id:', (err as Error).message); }
+    }
   });
 }

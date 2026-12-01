@@ -2,7 +2,7 @@ import { sql } from './connection';
 
 export interface EmployeeWhatsAppNumber {
   id: number;
-  employeeId: number;
+  employeeId: number | null;
   phoneNumberId: string;
   wabaId: string | null;
   displayNumber: string;
@@ -15,7 +15,7 @@ export interface EmployeeWhatsAppNumber {
 }
 
 type Row = {
-  id: number; employee_id: number; phone_number_id: string; waba_id: string | null; display_number: string;
+  id: number; employee_id: number | null; phone_number_id: string; waba_id: string | null; display_number: string;
   connection_status: string; verification_status: string; connected_at: string | null; disconnected_at: string | null;
   created_at: string; updated_at: string;
 };
@@ -23,7 +23,7 @@ type Row = {
 function shape(r: Row): EmployeeWhatsAppNumber {
   return {
     id: Number(r.id),
-    employeeId: Number(r.employee_id),
+    employeeId: r.employee_id === null ? null : Number(r.employee_id),
     phoneNumberId: r.phone_number_id,
     wabaId: r.waba_id,
     displayNumber: r.display_number,
@@ -53,7 +53,7 @@ export const employeeWhatsAppNumbers = {
     const rows = await sql.all<Row>('SELECT * FROM employee_whatsapp_numbers ORDER BY id DESC');
     return rows.map(shape);
   },
-  async create(input: { employeeId: number; phoneNumberId: string; wabaId?: string | null; displayNumber: string }) {
+  async create(input: { employeeId: number | null; phoneNumberId: string; wabaId?: string | null; displayNumber: string }) {
     const id = await sql.insert(`INSERT INTO employee_whatsapp_numbers (employee_id, phone_number_id, waba_id, display_number, connection_status, verification_status)
       VALUES (?,?,?,?, 'pending', 'unverified')`, [input.employeeId, input.phoneNumberId, input.wabaId ?? null, input.displayNumber]);
     const row = await sql.get<Row>('SELECT * FROM employee_whatsapp_numbers WHERE id=?', [id]);

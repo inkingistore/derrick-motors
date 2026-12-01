@@ -50,7 +50,7 @@ export const WHATSAPP_DDL = `
 
   CREATE TABLE IF NOT EXISTS employee_whatsapp_numbers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    employee_id INTEGER NOT NULL REFERENCES employees(id),
+    employee_id INTEGER REFERENCES employees(id),
     phone_number_id TEXT NOT NULL UNIQUE,
     waba_id TEXT,
     display_number TEXT NOT NULL,

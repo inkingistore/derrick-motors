@@ -3801,10 +3801,10 @@ async function loadWhatsAppNumbers() {
         const [numberData, employeeData] = await Promise.all([api('/api/whatsapp/numbers'), api('/api/admin/employees')]);
         const employees = employeeData.employees || [];
         const employeeSelect = $('#waNumberEmployeeId');
-        if (employeeSelect) employeeSelect.innerHTML = '<option value="">Assigned employee</option>' + employees.filter((e) => e.status === 'active').map((e) => `<option value="${Number(e.id)}">${escapeHtml(e.fullName)} · ${escapeHtml(e.role)}</option>`).join('');
+        if (employeeSelect) employeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.filter((e) => e.status === 'active').map((e) => `<option value="${Number(e.id)}">${escapeHtml(e.fullName)} · ${escapeHtml(e.role)}</option>`).join('');
         const numbers = numberData.numbers || [];
         const employeeNames = new Map(employees.map((employee) => [Number(employee.id), employee.fullName]));
-        list.innerHTML = numbers.length ? numbers.map((number) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(number.displayNumber || number.phoneNumberId)} <span class="status-pill">${escapeHtml(number.connectionStatus)}</span> <span class="muted small">Meta: ${escapeHtml(number.verificationStatus || 'unverified')}</span></div><div class="row-meta">Phone Number ID: ${escapeHtml(number.phoneNumberId)} · WABA: ${escapeHtml(number.wabaId || 'not set')} · Assigned: ${escapeHtml(employeeNames.get(Number(number.employeeId)) || `Employee #${Number(number.employeeId)}`)}</div></div><div class="row-actions">${number.connectionStatus === 'connected' && number.verificationStatus === 'verified' ? `<button type="button" class="btn-ghost btn-sm" data-wa-number-status="${Number(number.id)}" data-status="disconnected">Disconnect</button>` : `<button type="button" class="btn-primary btn-sm" data-wa-number-verify="${Number(number.id)}">Verify with Meta</button>`}</div></div>`).join('') : '<span class="settings-status">No WhatsApp numbers registered.</span>';
+        list.innerHTML = numbers.length ? numbers.map((number) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(number.displayNumber || number.phoneNumberId)} <span class="status-pill">${escapeHtml(number.connectionStatus)}</span> <span class="muted small">Meta: ${escapeHtml(number.verificationStatus || 'unverified')}</span></div><div class="row-meta">Phone Number ID: ${escapeHtml(number.phoneNumberId)} · WABA: ${escapeHtml(number.wabaId || 'not set')} · Assigned: ${number.employeeId ? escapeHtml(employeeNames.get(Number(number.employeeId)) || `Employee #${Number(number.employeeId)}`) : 'Company / shared inbox'}</div></div><div class="row-actions">${number.connectionStatus === 'connected' && number.verificationStatus === 'verified' ? `<button type="button" class="btn-ghost btn-sm" data-wa-number-status="${Number(number.id)}" data-status="disconnected">Disconnect</button>` : `<button type="button" class="btn-primary btn-sm" data-wa-number-verify="${Number(number.id)}">Verify with Meta</button>`}</div></div>`).join('') : '<span class="settings-status">No WhatsApp numbers registered.</span>';
         list.querySelectorAll('[data-wa-number-verify]').forEach((button) => button.addEventListener('click', async () => {
             button.disabled = true;
             try {
@@ -4064,7 +4064,7 @@ $('#waNumberCreateForm')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const payload = Object.fromEntries(new FormData(form).entries());
-    payload.employeeId = Number(payload.employeeId);
+    payload.employeeId = String(payload.employeeId || '').trim() ? Number(payload.employeeId) : null;
     const status = $('#waNumberCreateStatus');
     status.textContent = 'Registering…';
     try {

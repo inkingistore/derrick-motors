@@ -283,16 +283,20 @@ whatsappRouter.post('/numbers', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can manage WhatsApp numbers' });
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const employeeId = Number(body.employeeId);
+  const rawEmployeeId = body.employeeId;
   const phoneNumberId = String(body.phoneNumberId || '').trim();
   const displayNumber = String(body.displayNumber || '').trim();
-  if (!Number.isSafeInteger(employeeId) || employeeId <= 0) return res.status(400).json({ error: 'employeeId is required' });
+  let employeeId: number | null = null;
+  if (rawEmployeeId !== undefined && rawEmployeeId !== null && String(rawEmployeeId).trim() !== '') {
+    employeeId = Number(rawEmployeeId);
+    if (!Number.isSafeInteger(employeeId) || employeeId <= 0) return res.status(400).json({ error: 'employeeId must be a positive integer or omitted for a shared number' });
+    const employee = await employees.getById(employeeId);
+    if (!employee || employee.status !== 'active') return res.status(400).json({ error: 'Select an active employee' });
+  }
   if (!/^\d{5,30}$/.test(phoneNumberId)) return res.status(400).json({ error: 'phoneNumberId must be a valid Meta numeric ID' });
   if (!displayNumber || !/^\+?[0-9][0-9\s().-]{6,20}$/.test(displayNumber)) return res.status(400).json({ error: 'displayNumber must be a valid phone number' });
   const wabaId = body.wabaId ? String(body.wabaId).trim() : null;
   if (wabaId && !/^\d{5,30}$/.test(wabaId)) return res.status(400).json({ error: 'wabaId must be a valid Meta numeric ID' });
-  const employee = await employees.getById(employeeId);
-  if (!employee || employee.status !== 'active') return res.status(400).json({ error: 'Select an active employee' });
   try {
     const created = await employeeWhatsAppNumbers.create({ employeeId, phoneNumberId, wabaId, displayNumber });
     res.status(201).json({ number: created });
