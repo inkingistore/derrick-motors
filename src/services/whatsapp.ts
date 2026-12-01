@@ -114,6 +114,30 @@ export async function verifyMetaPhoneNumber(phoneNumberId: string): Promise<Meta
   }
 }
 
+/** Read-only Meta lookup for the WABA that owns a Phone Number ID. */
+export async function fetchMetaWabaId(phoneNumberId: string): Promise<string> {
+  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!/^\d{5,30}$/.test(String(phoneNumberId || ''))) throw new Error('Invalid Meta Phone Number ID');
+  const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${phoneNumberId}`);
+  url.searchParams.set('fields', 'whatsapp_business_account');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+  try {
+    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Meta WABA lookup returned unreadable JSON (HTTP ${response.status})`); }
+    if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta WABA lookup failed (HTTP ${response.status})`);
+    const wabaId = String(data?.whatsapp_business_account?.id || '').trim();
+    if (!/^\d{5,30}$/.test(wabaId)) throw new Error('Meta did not return a valid WhatsApp Business Account ID');
+    return wabaId;
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('Meta WABA lookup timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /** Read-only Meta Business Management API template sync; safe to retry. */
 export async function fetchMetaMessageTemplates(wabaId: string): Promise<MetaWhatsAppTemplate[]> {
   if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');

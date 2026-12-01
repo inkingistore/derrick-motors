@@ -3804,7 +3804,7 @@ async function loadWhatsAppNumbers() {
         if (employeeSelect) employeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.filter((e) => e.status === 'active').map((e) => `<option value="${Number(e.id)}">${escapeHtml(e.fullName)} · ${escapeHtml(e.role)}</option>`).join('');
         const numbers = numberData.numbers || [];
         const employeeNames = new Map(employees.map((employee) => [Number(employee.id), employee.fullName]));
-        list.innerHTML = numbers.length ? numbers.map((number) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(number.displayNumber || number.phoneNumberId)} <span class="status-pill">${escapeHtml(number.connectionStatus)}</span> <span class="muted small">Meta: ${escapeHtml(number.verificationStatus || 'unverified')}</span></div><div class="row-meta">Phone Number ID: ${escapeHtml(number.phoneNumberId)} · WABA: ${escapeHtml(number.wabaId || 'not set')} · Assigned: ${number.employeeId ? escapeHtml(employeeNames.get(Number(number.employeeId)) || `Employee #${Number(number.employeeId)}`) : 'Company / shared inbox'}</div></div><div class="row-actions">${number.connectionStatus === 'connected' && number.verificationStatus === 'verified' ? `<button type="button" class="btn-ghost btn-sm" data-wa-number-status="${Number(number.id)}" data-status="disconnected">Disconnect</button>` : `<button type="button" class="btn-primary btn-sm" data-wa-number-verify="${Number(number.id)}">Verify with Meta</button>`}</div></div>`).join('') : '<span class="settings-status">No WhatsApp numbers registered.</span>';
+        list.innerHTML = numbers.length ? numbers.map((number) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(number.displayNumber || number.phoneNumberId)} <span class="status-pill">${escapeHtml(number.connectionStatus)}</span> <span class="muted small">Meta: ${escapeHtml(number.verificationStatus || 'unverified')}</span></div><div class="row-meta">Phone Number ID: ${escapeHtml(number.phoneNumberId)} · WABA: ${escapeHtml(number.wabaId || 'not set')} · Assigned: ${number.employeeId ? escapeHtml(employeeNames.get(Number(number.employeeId)) || `Employee #${Number(number.employeeId)}`) : 'Company / shared inbox'}</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-number-edit-waba="${Number(number.id)}">Edit WABA</button>${number.connectionStatus === 'connected' && number.verificationStatus === 'verified' ? `<button type="button" class="btn-ghost btn-sm" data-wa-number-status="${Number(number.id)}" data-status="disconnected">Disconnect</button>` : `<button type="button" class="btn-primary btn-sm" data-wa-number-verify="${Number(number.id)}">Verify with Meta</button>`}</div></div>`).join('') : '<span class="settings-status">No WhatsApp numbers registered.</span>';
         list.querySelectorAll('[data-wa-number-verify]').forEach((button) => button.addEventListener('click', async () => {
             button.disabled = true;
             try {
@@ -4060,6 +4060,31 @@ document.querySelectorAll('.wa-filter-btn').forEach((btn) => {
 $('#waConvPrevBtn')?.addEventListener('click', () => { waConversationOffset = Math.max(0, waConversationOffset - waConversationPageSize); loadWhatsAppConversations(); });
 $('#waConvNextBtn')?.addEventListener('click', () => { waConversationOffset += waConversationPageSize; loadWhatsAppConversations(); });
 $('#waNumbersRefreshBtn')?.addEventListener('click', loadWhatsAppNumbers);
+$('#waNumberList')?.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-wa-number-edit-waba]');
+    if (!button) return;
+    const id = Number(button.dataset.waNumberEditWaba);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    const row = button.closest('.list-row');
+    const meta = row?.querySelector('.row-meta')?.textContent || '';
+    const match = meta.match(/WABA:\s*(.*)/);
+    const current = match ? match[1].trim() : '';
+    const entered = prompt('WABA ID for this number (leave blank to fetch from Meta, Cancel to keep unchanged)', current && current !== 'not set' ? current : '');
+    if (entered === null) return;
+    button.disabled = true;
+    try {
+        if (entered.trim()) {
+            await api('/api/whatsapp/numbers/' + id, { method: 'PATCH', body: JSON.stringify({ wabaId: entered.trim() }) });
+        } else {
+            await api('/api/whatsapp/numbers/' + id + '/sync-waba', { method: 'POST', body: JSON.stringify({}) });
+        }
+        await loadWhatsAppNumbers();
+    } catch (err) {
+        showToast(err.message || 'Could not update WABA ID', 'error');
+    } finally {
+        button.disabled = false;
+    }
+});
 $('#waNumberCreateForm')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;

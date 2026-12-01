@@ -72,6 +72,10 @@ export const employeeWhatsAppNumbers = {
     await sql.run(`UPDATE employee_whatsapp_numbers SET connection_status='disconnected', disconnected_at=${sql.nowExpr}, updated_at=${sql.nowExpr} WHERE id=?`, [id]);
     return this.get(id);
   },
+  async updateWabaId(id: number, wabaId: string | null) {
+    await sql.run(`UPDATE employee_whatsapp_numbers SET waba_id=?, updated_at=${sql.nowExpr} WHERE id=?`, [wabaId, id]);
+    return this.get(id);
+  },
   async remove(id: number) {
     await sql.run('DELETE FROM employee_whatsapp_numbers WHERE id=?', [id]);
   },
