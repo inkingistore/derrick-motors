@@ -363,6 +363,20 @@ whatsappRouter.post('/numbers/:id/sync-waba', requireAdmin, async (req, res) => 
   }
 });
 
+whatsappRouter.post('/numbers/:id/use-env-waba', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can manage WhatsApp numbers' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const number = await employeeWhatsAppNumbers.get(id);
+  if (!number) return res.status(404).json({ error: 'WhatsApp number not found' });
+  const wabaId = String(process.env.WA_WABA_ID || '').trim();
+  if (!/^\d{5,30}$/.test(wabaId)) return res.status(400).json({ error: 'WA_WABA_ID is not configured with a valid Meta numeric ID' });
+  const updated = await employeeWhatsAppNumbers.updateWabaId(id, wabaId);
+  await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_verified', detail: { phoneNumberId: number.phoneNumberId, wabaId } }).catch(() => {});
+  res.json({ number: updated, wabaId });
+});
+
 whatsappRouter.delete('/numbers/:id', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can manage WhatsApp numbers' });

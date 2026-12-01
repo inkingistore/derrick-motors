@@ -4076,7 +4076,11 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
         if (entered.trim()) {
             await api('/api/whatsapp/numbers/' + id, { method: 'PATCH', body: JSON.stringify({ wabaId: entered.trim() }) });
         } else {
-            await api('/api/whatsapp/numbers/' + id + '/sync-waba', { method: 'POST', body: JSON.stringify({}) });
+            try {
+                await api('/api/whatsapp/numbers/' + id + '/use-env-waba', { method: 'POST', body: JSON.stringify({}) });
+            } catch (envErr) {
+                await api('/api/whatsapp/numbers/' + id + '/sync-waba', { method: 'POST', body: JSON.stringify({}) });
+            }
         }
         await loadWhatsAppNumbers();
     } catch (err) {
