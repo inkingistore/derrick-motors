@@ -280,6 +280,32 @@ describe('WhatsApp routing security completion', () => {
     expect(events.some((event) => event.reason === 'manual-send' && event.conversationId === conversation.id)).toBe(true);
   });
 
+  it('routes inbound from a newly registered number into the existing customer thread', async () => {
+    const conversation = await whatsappConversations.create({
+      customerPhone: '+250700000032',
+      phoneNumberId: 'stale-company-number',
+      employeeId: null,
+    });
+
+    const found = await whatsappConversations.findOpen(conversation.customerPhone, 'production-company-number', null);
+    expect(found?.id).toBe(conversation.id);
+
+    await whatsappInbox.record({
+      wamid: 'wamid.recovered-inbound',
+      phone: conversation.customerPhone,
+      direction: 'inbound',
+      body: 'Hello from the real number',
+      phoneNumberId: 'production-company-number',
+      employeeId: null,
+    });
+
+    const count = await sql.get<{ count: number }>('SELECT COUNT(*) AS count FROM whatsapp_conversations WHERE customer_phone=?', [conversation.customerPhone]);
+    expect(Number(count?.count)).toBe(1);
+    expect((await whatsappConversations.get(conversation.id))?.phoneNumberId).toBe('production-company-number');
+    const thread = await whatsappInbox.listForConversation(conversation.id, conversation.customerPhone);
+    expect(thread.some((message) => message.wamid === 'wamid.recovered-inbound')).toBe(true);
+  });
+
   it('does not bypass a registered but unverified number with an unrelated fallback', async () => {
     const employee = await employees.create({ fullName: 'Broken Number Agent', email: 'broken-number@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const broken = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'broken-phone', displayNumber: '+250700000040' });

@@ -61,14 +61,24 @@ export const whatsappConversations = {
     return row ? shape(row) : null;
   },
   async findOpen(customerPhone: string, phoneNumberId: string | null, employeeId: number | null) {
-    const row = await sql.get<Row>(`SELECT c.*,
+    const select = `SELECT c.*,
       (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
       (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
       (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name
-      FROM whatsapp_conversations c WHERE c.customer_phone=? AND COALESCE(c.phone_number_id,'')=COALESCE(?, '') AND COALESCE(c.employee_id,0)=COALESCE(?,0) AND c.archived_at IS NULL AND c.status IN ('open','transferred') ORDER BY c.id DESC LIMIT 1`,
+      FROM whatsapp_conversations c`;
+    const exact = await sql.get<Row>(`${select} WHERE c.customer_phone=? AND COALESCE(c.phone_number_id,'')=COALESCE(?, '') AND COALESCE(c.employee_id,0)=COALESCE(?,0) AND c.archived_at IS NULL AND c.status IN ('open','transferred') ORDER BY c.updated_at DESC, c.id DESC LIMIT 1`,
       [customerPhone, phoneNumberId, employeeId]
     );
-    return row ? shape(row) : null;
+    if (exact) return shape(exact);
+    // A conversation created before its number was registered, or whose stored
+    // number was stale, still belongs to the same customer and inbox owner.
+    // Reuse that thread instead of forking a duplicate one. Scoping by
+    // employee keeps two employees' numbers on separate conversations.
+    if (!phoneNumberId) return null;
+    const fallback = await sql.get<Row>(`${select} WHERE c.customer_phone=? AND COALESCE(c.employee_id,0)=COALESCE(?,0) AND c.archived_at IS NULL AND c.status IN ('open','transferred') ORDER BY c.updated_at DESC, c.id DESC LIMIT 1`,
+      [customerPhone, employeeId]
+    );
+    return fallback ? shape(fallback) : null;
   },
   async create(input: { customerPhone: string; customerId?: number | null; employeeId?: number | null; phoneNumberId?: string | null }) {
     const id = await sql.insert(`INSERT INTO whatsapp_conversations (public_id, customer_id, employee_id, phone_number_id, customer_phone, status)
@@ -79,7 +89,17 @@ export const whatsappConversations = {
   },
   async getOrCreate(input: { customerPhone: string; customerId?: number | null; employeeId?: number | null; phoneNumberId?: string | null }) {
     const existing = await this.findOpen(input.customerPhone, input.phoneNumberId ?? null, input.employeeId ?? null);
-    if (existing) return existing;
+    if (existing) {
+      const nextPhoneNumberId = input.phoneNumberId ?? null;
+      if (nextPhoneNumberId && existing.phoneNumberId !== nextPhoneNumberId) {
+        // The thread was found by phone because its number was stale or saved
+        // before the number was registered. Point it at the number that is
+        // actually receiving messages so the header and sender resolution stay
+        // correct.
+        return (await this.updatePhoneNumberId(existing.id, nextPhoneNumberId)) ?? existing;
+      }
+      return existing;
+    }
     return this.create(input);
   },
   async listForEmployee(employeeId: number, limit = 100) {
