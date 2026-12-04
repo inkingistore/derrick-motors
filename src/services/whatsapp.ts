@@ -159,6 +159,91 @@ export async function fetchMetaSubscribedApps(wabaId: string): Promise<any> {
     clearTimeout(timeout);
   }
 }
+async function metaGetJson(path: string, authorization: string): Promise<any> {
+  const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}${path}`);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+  try {
+    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${authorization}` }, signal: controller.signal });
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Meta returned unreadable JSON (HTTP ${response.status})`); }
+    if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta returned HTTP ${response.status}`);
+    return data;
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('Meta request timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * Read-only diagnostic for the app-level webhook configuration.
+ *
+ * A WABA can be subscribed to an app that is not the app whose token/secret the
+ * CRM uses. That looks exactly like "the webhook is fine but no messages
+ * arrive", so this reports every candidate app ID, the app-token subscription
+ * result for each, and the token's own app. It never returns the token or secret.
+ */
+export async function fetchMetaWebhookDiagnostics(wabaId: string | null): Promise<any> {
+  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  const errors: Record<string, string> = {};
+  let tokenApp: any = null;
+  try { tokenApp = await metaGetJson('/app?fields=id,name,link,app_type', ACCESS_TOKEN); }
+  catch (err) { errors.tokenApp = (err as Error).message; }
+
+  let subscribedApps: any = null;
+  let subscribedAppId: string | null = null;
+  if (wabaId) {
+    try {
+      subscribedApps = await fetchMetaSubscribedApps(wabaId);
+      const first = Array.isArray(subscribedApps?.data) ? subscribedApps.data[0] : null;
+      subscribedAppId = String(first?.whatsapp_business_api_data?.id || first?.id || '').trim() || null;
+    } catch (err) {
+      errors.subscribedApps = (err as Error).message;
+    }
+  }
+
+  const appIdFromEnv = (process.env.WA_APP_ID || '').trim() || null;
+  const candidateAppIds = [...new Set([appIdFromEnv, subscribedAppId, tokenApp?.id].filter(Boolean).map(String))];
+  const secret = appSecret();
+  const subscriptionAttempts: Array<{ appId: string; ok: boolean; data?: any; error?: string }> = [];
+  const tokenDebugAttempts: Array<{ appId: string; ok: boolean; data?: any; error?: string }> = [];
+
+  for (const appId of candidateAppIds) {
+    if (!secret) {
+      subscriptionAttempts.push({ appId, ok: false, error: 'WA_APP_SECRET is not configured' });
+      continue;
+    }
+    try {
+      subscriptionAttempts.push({ appId, ok: true, data: await metaGetJson(`/${appId}/subscriptions`, `${appId}|${secret}`) });
+    } catch (err) {
+      subscriptionAttempts.push({ appId, ok: false, error: (err as Error).message });
+    }
+    try {
+      tokenDebugAttempts.push({
+        appId,
+        ok: true,
+        data: await metaGetJson(`/debug_token?input_token=${encodeURIComponent(ACCESS_TOKEN)}`, `${appId}|${secret}`)
+      });
+    } catch (err) {
+      tokenDebugAttempts.push({ appId, ok: false, error: (err as Error).message });
+    }
+  }
+
+  return {
+    wabaId: wabaId || null,
+    tokenApp,
+    subscribedApps,
+    subscribedAppId,
+    appIdFromEnv,
+    candidateAppIds,
+    subscriptionAttempts,
+    tokenDebugAttempts,
+    errors
+  };
+}
+
 export async function fetchMetaMessageTemplates(wabaId: string): Promise<MetaWhatsAppTemplate[]> {
   if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
   if (!/^\d{5,30}$/.test(String(wabaId || ''))) throw new Error('Invalid WhatsApp Business Account ID');

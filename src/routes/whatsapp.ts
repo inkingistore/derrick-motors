@@ -175,6 +175,18 @@ whatsappRouter.get('/diagnostics/meta', requireAdmin, async (_req, res) => {
 // Events whose worker stopped or whose reply outcome was uncertain are never
 // replayed automatically. Only the owner can close the review item; a new reply
 // must be sent manually from the conversation after checking the inbox/Meta.
+whatsappRouter.get('/diagnostics/meta/webhook', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can view WhatsApp diagnostics' });
+  const numbers = await employeeWhatsAppNumbers.listAll();
+  const wabaId = numbers.find((n) => n.wabaId)?.wabaId || String(process.env.WA_WABA_ID || '').trim() || null;
+  try {
+    res.json(await whatsapp.fetchMetaWebhookDiagnostics(wabaId));
+  } catch (err) {
+    res.status(502).json({ error: (err as Error).message || 'Meta webhook diagnostics failed' });
+  }
+});
+
 whatsappRouter.get('/webhook-events/ambiguous', requireAdmin, async (req, res) => {
   if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Only the owner can review webhook events' });
   const events = await whatsappWebhookEvents.listAmbiguous(50);
