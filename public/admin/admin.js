@@ -3573,6 +3573,43 @@ let waLastThreadSignature = '';
 let waThreadScrollTop = 0;
 let waThreadRefreshToken = 0;
 
+const WA_SELECTED_CONVERSATION_KEY = 'waSelectedConversation';
+
+function readStoredWhatsAppConversation() {
+    try {
+        const id = Number(sessionStorage.getItem(WA_SELECTED_CONVERSATION_KEY));
+        return Number.isSafeInteger(id) && id > 0 ? id : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function storeWhatsAppConversation(id) {
+    try {
+        if (id) sessionStorage.setItem(WA_SELECTED_CONVERSATION_KEY, String(id));
+        else sessionStorage.removeItem(WA_SELECTED_CONVERSATION_KEY);
+    } catch (_) { /* storage can be unavailable in private mode; selection still works for this page */ }
+}
+
+// The Inbox should never look like an empty chat after it finishes loading. On
+// first open (or a reload) restore the conversation this tab last viewed, or
+// fall back to the most recent one. Auto-opening must not clear an unread badge.
+function selectStoredOrFirstWhatsAppConversation() {
+    if (selectedWhatsAppConversation) return;
+    const view = document.getElementById('view-whatsapp');
+    if (!view || view.hidden) return;
+    const stored = readStoredWhatsAppConversation();
+    const storedConversation = stored
+        ? waConversationsCache.find((conversation) => Number(conversation.id) === stored)
+        : null;
+    if (storedConversation) {
+        loadWhatsAppConversation(stored, { markRead: true, persist: true });
+        return;
+    }
+    const first = waConversationsCache[0];
+    if (first) loadWhatsAppConversation(Number(first.id), { markRead: false, persist: false });
+}
+
 function whatsAppShortTime(value) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '';
@@ -3745,9 +3782,14 @@ async function loadWhatsAppConversations(options = {}) {
         params.set('limit', String(waConversationPageSize));
         params.set('offset', String(waConversationOffset));
         const data = await api(`/api/whatsapp/conversations?${params.toString()}`);
-        if (loadToken !== waConversationListToken) return;
+        // If a newer refresh already painted, leave its rows alone. But a first
+        // load superseded by a background refresh must still paint, otherwise
+        // the Inbox can sit on "Loading conversations…" forever when that
+        // newer request is slow or fails.
+        if (loadToken !== waConversationListToken && list.dataset.waRendered === '1') return;
         waConversationsCache = data.conversations || [];
         renderWhatsAppConversationView();
+        selectStoredOrFirstWhatsAppConversation();
         // Pagination controls
         const prevBtn = $('#waConvPrevBtn');
         const nextBtn = $('#waConvNextBtn');
@@ -3792,12 +3834,17 @@ async function loadWhatsAppConversation(id, options = {}) {
     // the conversation the user just selected.
     const threadToken = ++waThreadRefreshToken;
     selectedWhatsAppConversation = Number(id);
+    if (options.persist !== false) storeWhatsAppConversation(selectedWhatsAppConversation);
     setWhatsAppConversationSelection(id);
     enableWhatsAppComposer();
     // Mark as read (best-effort); clearing the list badge keeps the UI immediate.
-    api(`/api/whatsapp/conversations/${id}/read`, { method: 'POST' })
-        .then(() => markWhatsAppConversationRead(id))
-        .catch(() => {});
+    // Auto-opening the newest conversation on first load must not clear its
+    // unread badge, so that path passes markRead: false.
+    if (options.markRead !== false) {
+        api(`/api/whatsapp/conversations/${id}/read`, { method: 'POST' })
+            .then(() => markWhatsAppConversationRead(id))
+            .catch(() => {});
+    }
 
     const details = $('#waCustomerDetails');
     const thread = $('#waThread');
@@ -4170,13 +4217,15 @@ loadWhatsAppInbox = async function () {
     // Start realtime first so a slow legacy status/messages request cannot
     // delay updates to the shared conversation list.
     ensureWhatsAppRealtime();
-    // These panels are independent. Running them sequentially meant a slow or
-    // failed status/messages request left the conversation list stuck on
-    // "Loading conversations…" forever.
+    // The conversation list is the screen the user opened. Give it a short head
+    // start before the secondary status/history/template panels compete for the
+    // same database pool, but do not serialize them behind a slow list request.
+    const listPromise = loadWhatsAppConversations();
+    await Promise.race([listPromise, new Promise((resolve) => setTimeout(resolve, 1500))]);
     await Promise.allSettled([
+        listPromise,
         originalLoadWhatsAppInbox(),
         loadWhatsAppTemplates(),
-        loadWhatsAppConversations(),
         loadWhatsAppNumbers(),
     ]);
 };

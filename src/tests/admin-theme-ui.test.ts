@@ -63,6 +63,9 @@ describe('admin appearance', () => {
     expect(js).toContain('whatsAppDeliveryMeta');
     expect(js).toContain('if (selectedWhatsAppConversation) enableWhatsAppComposer();');
     expect(js).toContain('const msgData = await api(`/api/whatsapp/conversations/${id}/messages`)');
+    expect(js).toContain('selectStoredOrFirstWhatsAppConversation');
+    expect(js).toContain("const WA_SELECTED_CONVERSATION_KEY = 'waSelectedConversation'");
+    expect(js).toContain('markRead: false');
     expect(css).toContain('.wa-bubble.outbound');
     expect(css).toContain('.wa-conversation.is-selected');
     expect(css).toContain('--wa-bubble-out');
