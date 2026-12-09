@@ -187,6 +187,20 @@ whatsappRouter.get('/diagnostics/meta/webhook', requireAdmin, async (req, res) =
   }
 });
 
+whatsappRouter.post('/diagnostics/meta/subscribe-crm', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can change WhatsApp app subscription' });
+  const numbers = await employeeWhatsAppNumbers.listAll();
+  const wabaId = numbers.find((n) => n.wabaId)?.wabaId || String(process.env.WA_WABA_ID || '').trim() || null;
+  if (!wabaId) return res.status(400).json({ error: 'No WABA ID is configured' });
+  try {
+    const result = await whatsapp.subscribeMetaAppToWaba(wabaId);
+    res.json({ ok: true, wabaId, result });
+  } catch (err) {
+    res.status(502).json({ ok: false, wabaId, error: (err as Error).message || 'Meta subscribe failed' });
+  }
+});
+
 whatsappRouter.get('/webhook-events/ambiguous', requireAdmin, async (req, res) => {
   if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Only the owner can review webhook events' });
   const events = await whatsappWebhookEvents.listAmbiguous(50);
