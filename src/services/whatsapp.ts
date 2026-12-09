@@ -177,31 +177,6 @@ async function metaGetJson(path: string, authorization: string): Promise<any> {
   }
 }
 
-export async function subscribeMetaAppToWaba(wabaId: string): Promise<any> {
-  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
-  const normalized = wabaId.trim();
-  if (!normalized) throw new Error('WABA ID is required');
-  const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${normalized}/subscribed_apps`);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
-  try {
-    const response = await fetch(url.toString(), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, Accept: 'application/json' },
-      signal: controller.signal
-    });
-    let data: any;
-    try { data = await response.json(); } catch { throw new Error(`Meta returned unreadable JSON (HTTP ${response.status})`); }
-    if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta returned HTTP ${response.status}`);
-    return data;
-  } catch (err) {
-    if (controller.signal.aborted) throw new Error('Meta request timed out');
-    throw err;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 /**
  * Read-only diagnostic for the app-level webhook configuration.
  *
