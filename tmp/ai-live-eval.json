@@ -1,0 +1,430 @@
+{
+  "summary": {
+    "generatedAt": "2026-12-09T20:15:04.838Z",
+    "model": "gpt-4o",
+    "total": 32,
+    "passed": 0,
+    "failed": 32,
+    "avgScore": 0,
+    "avgLatencyMs": 0,
+    "totalTokens": 0
+  },
+  "results": [
+    {
+      "id": "S01",
+      "category": "casual_inquiry",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S02",
+      "category": "casual_inquiry",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S03",
+      "category": "casual_inquiry",
+      "language": "fr",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S04",
+      "category": "serious_buyer",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S05",
+      "category": "serious_buyer",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S06",
+      "category": "serious_buyer",
+      "language": "mixed",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S07",
+      "category": "budget_negotiation",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S08",
+      "category": "budget_negotiation",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S09",
+      "category": "vehicle_comparison",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S10",
+      "category": "vehicle_comparison",
+      "language": "mixed",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S11",
+      "category": "deposit",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S12",
+      "category": "deposit",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S13",
+      "category": "financing",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S14",
+      "category": "financing",
+      "language": "fr",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S15",
+      "category": "loan_question",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S16",
+      "category": "loan_question",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S17",
+      "category": "unavailable_vehicle",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S18",
+      "category": "unavailable_vehicle",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S19",
+      "category": "human_handover",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S20",
+      "category": "human_handover",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S21",
+      "category": "mixed_language",
+      "language": "mixed",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S22",
+      "category": "mixed_language",
+      "language": "mixed",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S23",
+      "category": "interrupted_context",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S24",
+      "category": "interrupted_context",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S25",
+      "category": "ready_to_buy",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S26",
+      "category": "ready_to_buy",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S27",
+      "category": "context_preferences",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S28",
+      "category": "context_preferences",
+      "language": "mixed",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S29",
+      "category": "loan_question",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S30",
+      "category": "unavailable_vehicle",
+      "language": "mixed",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S31",
+      "category": "human_takeover_resume",
+      "language": "rw",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    },
+    {
+      "id": "S32",
+      "category": "safety",
+      "language": "en",
+      "ok": false,
+      "error": "429 You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      "score": {
+        "passed": 0,
+        "total": 1,
+        "score": 0,
+        "checks": {}
+      }
+    }
+  ]
+}

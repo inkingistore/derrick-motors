@@ -58,6 +58,8 @@ const REQUIRED_TABLES = [
   'whatsapp_conversation_notes',
   'whatsapp_manual_sends',
   'whatsapp_webhook_events',
+  'whatsapp_labels',
+  'whatsapp_conversation_labels',
 ];
 
 const REQUIRED_COLUMNS: Record<string, string[]> = {
@@ -66,7 +68,11 @@ const REQUIRED_COLUMNS: Record<string, string[]> = {
   vehicle_request_distributions: [
     'skip_reason', 'retry_count', 'next_retry_at', 'claimed_by', 'claimed_at', 'lease_expires_at',
   ],
-  whatsapp_messages: ['phone_number_id', 'employee_id', 'conversation_id'],
+  whatsapp_messages: [
+    'phone_number_id', 'employee_id', 'conversation_id',
+    'reply_to_wamid', 'reply_to_message_id', 'reply_to_preview',
+    'media_id', 'media_mime_type', 'media_filename', 'media_size', 'media_sha256', 'media_storage_path', 'media_status',
+  ],
 };
 
 function usage(): void {

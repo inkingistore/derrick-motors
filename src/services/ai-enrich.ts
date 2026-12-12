@@ -1,10 +1,9 @@
 // AI enrichment for car listings.
-// Generates a sales description, keywords/categories, and fuel/transmission defaults from basic car info.
-// Provider follows .env: gemini (default) or openai.
+// OpenAI-only by product decision.
 
-import { GoogleGenerativeAI } from '@google/generative-ai';
-import { OpenAI } from 'openai';
+import OpenAI from 'openai';
 import type { Car } from '../types';
+import { config } from '../config';
 
 const OUTPUT_KEYS = ['description', 'notes', 'keywords', 'categoryGuess', 'fuelGuess', 'transmissionGuess'];
 
@@ -30,7 +29,10 @@ interface EnrichOpts {
   model?: string;
 }
 
-export async function enrichCar(car: Car, { provider, model }: EnrichOpts = {}): Promise<Record<string, unknown> | null> {
+export async function enrichCar(car: Car, { model }: EnrichOpts = {}): Promise<Record<string, unknown> | null> {
+  const apiKey = (process.env.OPENAI_API_KEY || '').trim();
+  if (!apiKey) throw new Error('OPENAI_API_KEY is not configured');
+
   const systemPrompt =
     'You enrich battery-electric vehicle (BEV) listings only for a Rwanda dealership. This dealership sells electric vehicles only. ' +
     'Respond with ONLY valid JSON, no markdown, no code fences, with these keys: ' +
@@ -43,37 +45,21 @@ export async function enrichCar(car: Car, { provider, model }: EnrichOpts = {}):
     'transmissionGuess: auto or manual.';
 
   const userPrompt = `Car data: ${JSON.stringify(car)}`;
+  const client = new OpenAI({ apiKey });
+  const selectedModel = (model || config.aiModel || 'gpt-4o').trim() || 'gpt-4o';
 
-  if ((provider || 'gemini') === 'openai') {
-    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const resp = await client.chat.completions.create({
-          model: model || 'gpt-4o-mini',
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          response_format: { type: 'json_object' },
-          temperature: 0.5,
-        });
-        return cleanJson(resp.choices[0].message.content || '');
-      } catch (err) {
-        if (attempt === 1) throw err;
-        await new Promise((r) => setTimeout(r, 2000));
-      }
-    }
-  }
-
-    const gemini = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
-  const gen = gemini.getGenerativeModel({
-    model: model || 'gemini-2.5-flash',
-    generationConfig: { temperature: 0.5, responseMimeType: 'application/json' },
-  });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const result = await gen.generateContent([{ text: systemPrompt }, { text: userPrompt }]);
-      return cleanJson(result.response.text());
+      const resp = await client.chat.completions.create({
+        model: selectedModel,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0.4,
+      });
+      return cleanJson(resp.choices[0].message.content || '');
     } catch (err) {
       if (attempt === 1) throw err;
       await new Promise((r) => setTimeout(r, 2000));

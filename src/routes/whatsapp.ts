@@ -7,7 +7,7 @@ import { whatsappWebhookEvents } from '../db/whatsapp-webhook-events';
 import { whatsappManualSends } from '../db/whatsapp-manual-sends';
 import { requireAdmin } from '../middleware/require-admin';
 import { whatsappInbox } from '../db/whatsapp-inbox';
-import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
+import { employeeWhatsAppNumbers, isNumberReadyForCloudApi, numberRegistrationState } from '../db/employee-whatsapp-numbers';
 import { employees } from '../db/employees';
 import { whatsappConversations, whatsappConversationNotes } from '../db/whatsapp-conversations';
 import { activity } from '../db/activity';
@@ -101,33 +101,35 @@ async function resolveWhatsAppSender(conversation: NonNullable<Awaited<ReturnTyp
   { ok: false; status: number; error: string; code: string; details?: Record<string, unknown> }
 > {
   const registered = await employeeWhatsAppNumbers.listAll();
-  const verified = registered.find((candidate) => candidate.connectionStatus === 'connected' && candidate.verificationStatus === 'verified');
+  // A number can only send through the WhatsApp Cloud API once it is verified
+  // with Meta, registered for the Cloud API and connected.
+  const ready = registered.find((candidate) => isNumberReadyForCloudApi(candidate));
 
   if (conversation.phoneNumberId) {
     const assigned = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
     if (assigned) {
-      if (assigned.connectionStatus !== 'connected' || assigned.verificationStatus !== 'verified') {
+      if (!isNumberReadyForCloudApi(assigned)) {
         return {
           ok: false,
           status: 409,
           code: 'whatsapp_number_unavailable',
-          error: `The WhatsApp number assigned to this conversation (${assigned.displayNumber}) is ${assigned.connectionStatus} and ${assigned.verificationStatus}. Reconnect and verify it in Meta before replying.`,
-          details: { phoneNumberId: assigned.phoneNumberId, connectionStatus: assigned.connectionStatus, verificationStatus: assigned.verificationStatus },
+          error: `The WhatsApp number assigned to this conversation (${assigned.displayNumber}) is ${assigned.connectionStatus} and ${assigned.verificationStatus}${assigned.cloudApiRegistered ? ' and not registered for the WhatsApp Cloud API' : ''}. Verify it with Meta and register it for Cloud API, then connect it, before replying.`,
+          details: { phoneNumberId: assigned.phoneNumberId, connectionStatus: assigned.connectionStatus, verificationStatus: assigned.verificationStatus, cloudApiRegistered: assigned.cloudApiRegistered },
         };
       }
       return { ok: true, number: assigned, repaired: false };
     }
   }
 
-  if (!verified) {
+  if (!ready) {
     return {
       ok: false,
       status: 409,
       code: 'whatsapp_number_missing',
-      error: 'No verified and connected WhatsApp number is registered in the CRM. Register the business number and verify it with Meta before replying.',
+      error: 'No verified, Cloud API registered and connected WhatsApp number is available in the CRM. Register the business number, register it for the Cloud API and connect it before replying.',
     };
   }
-  return { ok: true, number: verified, repaired: true };
+  return { ok: true, number: ready, repaired: true };
 }
 
 // Webhook verification — called once by Meta when you set the webhook URL.
@@ -489,8 +491,14 @@ whatsappRouter.get('/messages', requireAdmin, async (req, res, next) => {
 });// Owner-only employee WhatsApp number registry (Phase 17B foundation).
 whatsappRouter.get('/numbers', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
-  if (session.isAdmin) return res.json({ numbers: await employeeWhatsAppNumbers.listAll() });
-  if (session.employeeId) return res.json({ numbers: await employeeWhatsAppNumbers.listForEmployee(session.employeeId) });
+  if (session.isAdmin) {
+    const numbers = await employeeWhatsAppNumbers.listAll();
+    return res.json({ numbers: numbers.map((n) => ({ ...n, registrationState: numberRegistrationState(n) })) });
+  }
+  if (session.employeeId) {
+    const numbers = await employeeWhatsAppNumbers.listForEmployee(session.employeeId);
+    return res.json({ numbers: numbers.map((n) => ({ ...n, registrationState: numberRegistrationState(n) })) });
+  }
   return res.status(403).json({ error: 'Forbidden' });
 });
 
@@ -539,6 +547,49 @@ whatsappRouter.post('/numbers/:id/verify', requireAdmin, async (req, res) => {
   }
 });
 
+whatsappRouter.post('/numbers/:id/register', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can register a number for the Cloud API' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const number = await employeeWhatsAppNumbers.get(id);
+  if (!number) return res.status(404).json({ error: 'WhatsApp number not found' });
+  // A number can only be registered for the Cloud API after Meta verification.
+  if (numberRegistrationState(number) !== 'verified') return res.status(409).json({ error: 'Verify the number with Meta before registering it for the Cloud API' });
+  // Prevent reusing a phoneNumberId that belongs to another row.
+  const existing = await employeeWhatsAppNumbers.getByPhoneNumberId(number.phoneNumberId);
+  if (existing && existing.id !== id) return res.status(409).json({ error: 'This Meta Phone Number ID is already registered' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const pin = String(body.pin || '').trim();
+  if (!/^\d{6}$/.test(pin)) return res.status(400).json({ error: 'A 6-digit registration PIN is required' });
+  try {
+    await whatsapp.registerWhatsAppNumber({ phoneNumberId: number.phoneNumberId, pin });
+  } catch (err) {
+    // State stays 'verified'; the number is not registered for the Cloud API.
+    return res.status(400).json({ error: (err as Error).message || 'Meta number registration failed' });
+  }
+  const updated = await employeeWhatsAppNumbers.markCloudApiRegistered(id);
+  await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_cloud_api_registered', detail: { phoneNumberId: number.phoneNumberId } }).catch((logError) => console.error('[WhatsApp] number Cloud API registration audit log failed:', (logError as Error).message));
+  const stateNumber = updated ? { ...updated, registrationState: numberRegistrationState(updated) } : updated;
+  return res.json({ ok: true, number: stateNumber });
+});
+
+whatsappRouter.post('/numbers/:id/connect', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can connect a WhatsApp number' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const number = await employeeWhatsAppNumbers.get(id);
+  if (!number) return res.status(404).json({ error: 'WhatsApp number not found' });
+  // Connect is the transition from 'registered' to 'ready'; a number must
+  // first be verified with Meta and registered for the Cloud API.
+  if (numberRegistrationState(number) !== 'registered') return res.status(409).json({ error: 'Register the number for the Cloud API before connecting it' });
+  const updated = await employeeWhatsAppNumbers.markConnected(id);
+  await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_connected', detail: { phoneNumberId: number.phoneNumberId } }).catch((logError) => console.error('[WhatsApp] number connect audit log failed:', (logError as Error).message));
+  const stateNumber = updated ? { ...updated, registrationState: numberRegistrationState(updated) } : updated;
+  return res.json({ ok: true, number: stateNumber });
+});
+
 whatsappRouter.patch('/numbers/:id', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can manage WhatsApp numbers' });
@@ -558,7 +609,7 @@ whatsappRouter.patch('/numbers/:id', requireAdmin, async (req, res) => {
     await employeeWhatsAppNumbers.markDisconnected(id);
     return res.json({ number: await employeeWhatsAppNumbers.get(id) });
   }
-  return res.status(400).json({ error: "Only 'disconnected' or a WABA ID update is allowed. Use Verify with Meta to mark a number connected." });
+  return res.status(400).json({ error: "Only 'disconnected' or a WABA ID update is allowed. To make a number usable for Cloud API sends: verify it with Meta, register it for the Cloud API and connect it." });
 });
 
 whatsappRouter.post('/numbers/:id/sync-waba', requireAdmin, async (req, res) => {

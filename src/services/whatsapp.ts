@@ -139,6 +139,39 @@ export async function fetchMetaWabaId(phoneNumberId: string): Promise<string> {
   }
 }
 
+/**
+ * Register a phone number for the WhatsApp Cloud API.
+ *
+ * Meta's manual registration endpoint takes the 6-digit PIN the number owner
+ * received during code verification. This is the step that makes a verified
+ * number usable for Cloud API sends; the local registry records it via
+ * `employeeWhatsAppNumbers.markCloudApiRegistered`.
+ */
+export async function registerWhatsAppNumber(input: { phoneNumberId: string; pin: string }): Promise<void> {
+  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!/^\d{5,30}$/.test(String(input.phoneNumberId || ''))) throw new Error('Invalid Meta Phone Number ID');
+  if (!/^\d{6}$/.test(String(input.pin || ''))) throw new Error('A 6-digit registration PIN is required');
+  const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${input.phoneNumberId}/register`);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+  try {
+    const response = await fetch(url.toString(), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', pin: input.pin }),
+      signal: controller.signal,
+    });
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Meta number registration returned unreadable JSON (HTTP ${response.status})`); }
+    if (!response.ok || data?.error) throw new WhatsAppApiError(data?.error?.message || `Meta number registration failed (HTTP ${response.status})`, response.status, response.status === 429);
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('WhatsApp number registration timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /** Read-only check of apps subscribed to a WABA. */
 export async function fetchMetaSubscribedApps(wabaId: string): Promise<any> {
   if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');

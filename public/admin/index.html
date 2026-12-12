@@ -236,22 +236,32 @@
 
                 <!-- ===== Official WhatsApp Business Inbox ===== -->
                 <section class="view wa-view" id="view-whatsapp" hidden>
-                    <div class="view-head wa-view-head">
-                        <div>
-                            <h2>WhatsApp Inbox</h2>
-                            <p class="muted">Shared team inbox for Derrick Motors sales and operations.</p>
-                        </div>
-                        <div class="view-actions wa-view-actions">
-                            <div class="wa-connection-pill" role="status" aria-live="polite">
-                                <span class="wa-connection-dot" id="waConnectionDot"></span>
-                                <span id="waConnectionStatus" class="status-pill">Checking...</span>
+                    <div class="wa-shell">
+                        <aside class="wa-rail" aria-label="WhatsApp navigation">
+                            <a class="wa-rail-brand" href="#/dashboard" title="Back to Admin dashboard">
+                                <img src="/images/logo-mark.png" width="40" height="40" alt="Derrick Motors">
+                            </a>
+                            <div class="wa-rail-nav">
+                                <button type="button" class="wa-rail-btn is-active" title="Chats" aria-label="Chats"><i class="fab fa-whatsapp"></i><span>Chats</span></button>
+                                <a class="wa-rail-btn" href="#/dashboard" title="Dashboard" aria-label="Dashboard"><i class="fas fa-gauge-high"></i><span>Dashboard</span></a>
+                                <a class="wa-rail-btn" href="#/customers" title="Customers" aria-label="Customers"><i class="fas fa-user-group"></i><span>Customers</span></a>
+                                <a class="wa-rail-btn" href="#/settings" title="Settings" aria-label="Settings"><i class="fas fa-gear"></i><span>Settings</span></a>
                             </div>
-                            <button type="button" class="btn-ghost btn-sm wa-diagnostics-toggle" id="waDiagnosticsToggle" aria-expanded="false" aria-controls="waDiagnostics"><span>Diagnostics</span> <i class="fas fa-chevron-down" aria-hidden="true"></i></button>
-                            <button class="btn-ghost" id="waRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button>
+                            <div class="wa-rail-foot">
+                                <button type="button" class="wa-rail-btn" id="waRailLogoutBtn" title="Sign out" aria-label="Sign out"><i class="fas fa-right-from-bracket"></i><span>Logout</span></button>
+                            </div>
+                        </aside>
+                        <div class="wa-main">
+                    <div class="wa-compact-status" id="waCompactStatus">
+                        <div class="wa-connection-pill wa-connection-pill-compact" role="status" aria-live="polite" title="WhatsApp connection status">
+                            <span class="wa-connection-dot" id="waConnectionDot"></span>
+                            <span id="waConnectionStatus" class="status-pill">Checking...</span>
                         </div>
+                        <button type="button" class="btn-ghost btn-sm wa-diagnostics-toggle" id="waDiagnosticsToggle" aria-expanded="false" aria-controls="waDiagnostics" title="Diagnostics & setup"><i class="fas fa-sliders" aria-hidden="true"></i></button>
+                        <button class="btn-ghost btn-sm" id="waRefreshBtn" title="Refresh"><i class="fas fa-rotate"></i></button>
                     </div>
                     <details class="wa-diagnostics" id="waDiagnostics">
-                        <summary class="wa-diagnostics-summary">WhatsApp diagnostics</summary>
+                        <summary class="wa-diagnostics-summary">Diagnostics &amp; setup</summary>
                         <div id="waConnectionDetails" class="wa-diagnostics-body muted small">Loading integration status...</div>
                     </details>
 
@@ -278,8 +288,8 @@
                                     <button type="button" class="wa-filter-chip is-active" data-wa-filter="all">All</button>
                                     <button type="button" class="wa-filter-chip" data-wa-filter="unread">Unread</button>
                                     <button type="button" class="wa-filter-chip" data-wa-filter="assigned">Assigned to me</button>
-                                    <button type="button" class="wa-filter-chip" data-wa-filter="ai">AI handling</button>
-                                    <button type="button" class="wa-filter-chip" data-wa-filter="human">Human handling</button>
+                                    <button type="button" class="wa-filter-chip" data-wa-filter="ai">AI</button>
+                                    <button type="button" class="wa-filter-chip" data-wa-filter="human">Human</button>
                                 </div>
                                 <div class="wa-label-filter-row">
                                     <select id="waLabelFilter" aria-label="Filter by label" class="wa-label-filter">
@@ -323,9 +333,10 @@
                                 <div id="waReplyContextBar" class="wa-reply-context" hidden></div>
                                 <div id="waAttachmentPreview" class="wa-attachment-preview" hidden></div>
                                 <div class="wa-composer-row">
+                                    <button type="button" class="btn-ghost wa-composer-icon" id="waEmojiBtn" title="Emoji" aria-label="Emoji"><i class="far fa-face-smile"></i></button>
                                     <button type="button" class="btn-ghost wa-composer-icon" id="waAttachBtn" title="Attach image, document, or audio" aria-label="Attach file"><i class="fas fa-paperclip"></i></button>
-                                    <textarea id="waReplyInput" rows="2" placeholder="Select a conversation to reply" aria-label="Reply message" disabled></textarea>
-                                    <button type="button" class="btn-primary wa-send-btn" id="waReplyBtn" disabled><i class="fas fa-paper-plane"></i> Send</button>
+                                    <textarea id="waReplyInput" rows="1" placeholder="Type a message" aria-label="Reply message" disabled></textarea>
+                                    <button type="button" class="btn-primary wa-send-btn" id="waReplyBtn" disabled aria-label="Send message"><i class="fas fa-paper-plane"></i><span class="wa-send-text">Send</span></button>
                                 </div>
                                 <div class="wa-template-row">
                                     <select id="waReplyTemplate" aria-label="Approved WhatsApp template"><option value="">Choose approved template</option></select>
@@ -341,7 +352,7 @@
                             <div class="wa-pane-head wa-details-head">
                                 <div>
                                     <p class="wa-eyebrow">Contact info</p>
-                                    <h3 class="wa-pane-title">Customer</h3>
+                                    <h3 class="wa-pane-title">Details</h3>
                                 </div>
                                 <button type="button" class="btn-ghost btn-sm" id="waCloseDetailsBtn" aria-label="Close details"><i class="fas fa-xmark"></i></button>
                             </div>
@@ -424,6 +435,8 @@
                         <div class="panel owner-only" style="margin-top:12px"><div class="panel-head"><div><h3>Webhook events requiring review</h3></div><button type="button" class="btn-ghost btn-sm" id="waWebhookReviewRefresh">Refresh</button></div><div id="waWebhookReviewEvents" class="list-stack"></div><div class="divider"></div><h4>Manual replies with uncertain delivery</h4><div id="waManualSendReviewEvents" class="list-stack"></div></div>
                         <div class="panel" style="margin-top:12px"><div class="panel-head"><div><h3>Recent messages</h3></div><input id="waPhoneFilter" type="search" placeholder="Filter by phone number" aria-label="Filter WhatsApp by phone" style="max-width:240px"></div><div class="table-wrap"><table class="cars-table"><thead><tr><th>Time</th><th>Customer / Phone</th><th>Direction</th><th>Message</th><th>Status</th></tr></thead><tbody id="waMessageRows"><tr><td colspan="5">Loading...</td></tr></tbody></table></div></div>
                     </details>
+                        </div>
+                    </div>
                 </section>
 
                 <!-- ===== Vehicle Inventory ===== -->

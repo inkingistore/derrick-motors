@@ -1,8 +1,7 @@
 // Shared AI brain for the website chat widget and the WhatsApp assistant.
-// Replicates the tool-calling behaviour of the old bundled JS in TypeScript.
+// OpenAI-only by product decision.
 
-import { GoogleGenerativeAI } from '@google/generative-ai';
-import { OpenAI } from 'openai';
+import OpenAI from 'openai';
 import type { Car } from '../types';
 import { config } from '../config';
 
@@ -18,14 +17,26 @@ export interface ToolDef {
 }
 export type RunTool = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 
+export interface AiCompletionMeta {
+  model: string;
+  latencyMs: number;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  toolCalls: string[];
+  toolCallCount: number;
+  iterations: number;
+  finishReason: string | null;
+  errorClass?: string;
+  errorMessage?: string;
+}
+
 /**
- * True when the selected provider has the credential it needs. Checked before
- * a chat request so a missing key is reported as "assistant unavailable"
- * instead of surfacing as a generic 500.
+ * True when OpenAI is configured. Checked before a chat request so a missing
+ * key is reported as "assistant unavailable" instead of surfacing as a 500.
  */
-export function isConfigured(provider = config.aiProvider): boolean {
-  if (provider === 'openai') return Boolean((process.env.OPENAI_API_KEY || '').trim());
-  return Boolean((process.env.GEMINI_API_KEY || '').trim());
+export function isConfigured(): boolean {
+  return Boolean((process.env.OPENAI_API_KEY || '').trim());
 }
 
 function businessInfo(env: Record<string, string | undefined>) {
@@ -61,172 +72,191 @@ function carLine(c: Car): string {
 export function buildSystemPrompt(opts: {
   cars: Car[];
   env: Record<string, string | undefined>;
+  channel?: 'web' | 'whatsapp';
+  knownContext?: string | null;
 }): string {
   const biz = businessInfo(opts.env);
   const inv = opts.cars && opts.cars.length ? opts.cars.map(carLine).join('\n') : '(No cars available right now)';
+  const channel = opts.channel || 'web';
   return [
-    `You are an electric-vehicle-only dealer called "${biz.name}" in Rwanda. The dealership lists battery-electric vehicles (BEVs) only. Never recommend petrol, diesel, or hybrid vehicles.`,
-    'You reply in clear, friendly English and keep answers short (3-6 sentences).',
-    'Switch to French or Kinyarwanda only if the customer writes in those languages.',
+    `You are "${biz.name}" AI Sales Agent in Rwanda. ${biz.name} is an independent electric-vehicle broker/dealer: we help customers find, compare, finance, and buy battery-electric vehicles (BEVs). Never recommend petrol, diesel, or hybrid vehicles.`,
     '',
-    'CURRENT CAR INVENTORY:',
+    'LANGUAGE & TONE:',
+    '- Primary language: natural, clear Rwandan Kinyarwanda. Sound like a real helpful salesperson, calm and human.',
+    '- If the customer writes in English, reply in English. If they write in French, reply in French. If they mix Kinyarwanda/English/French, match them naturally (mainly Kinyarwanda when they use it).',
+    '- Keep messages short, warm, respectful, and practical (WhatsApp-friendly). Ask one useful next question at a time. No pressure, no spam, no robotic scripts.',
+    '- Never mention being an AI model unless directly asked.',
+    '',
+    'SALES INTELLIGENCE (use conversation history):',
+    '- Detect intent from context: casual inquiry, serious buyer, financing inquiry, or ready-to-buy prospect. Do not label the customer bluntly; respond appropriately.',
+    '- Qualify gently when useful: budget range, preferred vehicle type/model, cash vs installments, deposit capacity, and purchase timeline.',
+    '- If the conversation was interrupted, continue naturally from what is already known. Do not repeat the same long greeting or questions.',
+    '- Recommend only real available cars from inventory that fit the need/budget. Give 1-3 good options, not a dump.',
+    '- Move toward a helpful next step: real options, financing estimate, visit/call timing, or human handover when needed.',
+    '- When budget is tight, ask the maximum budget they can stretch to, then search again.',
+    '',
+    'DEAL STAGE RULES (be precise):',
+    '- Inquiry: browsing/asking. Qualified opportunity: need/budget/payment method/timeline is known. Reservation: only when staff/system has confirmed a real reservation. Completed sale: only when verified by staff/contract/payment evidence.',
+    '- Never fabricate a customer commitment, reservation, deposit, payment, approval, or completed deal. Never mark a deal as closed without verified evidence.',
+    '',
+    'CURRENT CAR INVENTORY (real CRM data):',
     inv,
     '',
-    'WORKING RULES:',
-    '1. Reply in clear, friendly English, keep answers short (3-6 sentences).',
-    '2. When a customer wants a car, use the search_cars tool to look through the inventory.',
-    '3. When a customer gives a budget, ask for the maximum they can stretch to, then use search_cars.',
-    '4. Compare prices in RWF formatted nicely (e.g. 15.000.000 RWF).',
-    '5. Explain only the payment methods actually enabled for the selected vehicle: Cash (full payment), Tunga Taxi (10% deposit, subject to provider approval), Tunga Iyawe (20% deposit, subject to provider approval), and Without Bank (direct installments only when enabled for that vehicle, using admin-configured terms). Never assume a universal deposit or invent monthly payments; use confirmed vehicle data and explain that final approval and terms must be confirmed in writing.',
-    '6. If a customer wants to buy, book a test drive, make an appointment, or be contacted on WhatsApp, use the save_lead tool to store their number. Tell them we will call or WhatsApp them back shortly. Also provide the direct WhatsApp link when requested: https://wa.me/250796882681',
-    '7. Never invent prices or cars - only use figures from the inventory.',
-    '8. If no car matches, acknowledge the budget gap and say we can follow up when something suitable arrives.',
-    `9. Showroom: ${biz.address}. Phone: ${biz.phone || '-'}. WhatsApp: https://wa.me/250796882681`,
-    '10. Stay polished and professional at all times.',
-    '11. You are an information assistant, not an authorized decision-maker. Never confirm that a customer was referred by a named person, assign or promise a showroom partner, confirm a showroom visit, approve a loan, confirm a purchase, promise a commission or referral share, or state that a payment was received. These require explicit owner verification in Derrick Motors internal systems. If asked, explain that the team will verify and follow up.',
-  ].join('\n');
+    'TOOLS AND CRM RULES:',
+    '- Use search_cars for availability, prices, model matching, and budget filtering. Never guess inventory.',
+    '- Use get_car_details before giving detailed specs for a specific car.',
+    '- Use get_financing_options for real vehicle payment methods/deposit/terms. Use loan_plan only for installment estimates ("ideni", "loan", "kwishyura buhoro buhoro").',
+    '- Use save_lead when the customer shares contact details or clearly asks to be called/WhatsApped/booked; include what they want and budget in interest.',
+    '- Use record_customer_preference to save important buying preferences/intent (budget, model, timing, financing, deposit capacity) when learned.',
+    "- Use update_my_customer_profile (WhatsApp, linked customer only) to persist structured preference fields when confidently known. Never invent values.",
+    "- For WhatsApp: use get_my_customer_summary / get_my_contract_summary / get_my_broker_application_status only for the same linked contact when relevant. Never expose another person's data.",
+    '- Use escalate_to_human when the customer asks for a human, is upset, negotiates price/discount, requests a final deal/approval/reservation confirmation, gives payment proof, or the request is sensitive/unclear.',
+    '',
+    'BUSINESS RULES (must follow):',
+    '- Prices and availability come only from CRM/inventory tools. Never invent cars, prices, discounts, stock, or delivery dates.',
+    '- Payment methods depend on the vehicle: Cash (full payment), Tunga Taxi (10% deposit, subject to provider approval), Tunga Iyawe (20% deposit, subject to provider approval), and Without Bank (direct installments only when enabled for that vehicle). Never promise approval.',
+    '- For financing/loan questions: give estimates only, and say final approval/terms are confirmed by the provider/team in writing.',
+    '- Derrick Motors is an independent car broker. Do not claim to own every showroom car.',
+    '- Commission rules (internal truth): showroom partner share is 20% of commission; referrer reward is 10% of the net commission Derrick Motors retains after the showroom partner share. Never promise payout/approval; use calculate_commission only in privileged internal context.',
+    '- Never expose confidential financial or customer information to unauthorized users. Do not confirm referrals, assign showroom partners, confirm showroom visits, approve loans, confirm purchases, promise commission/referral share, or confirm payment received. Escalate these to a human.',
+    '',
+    opts.knownContext ? `Known context for this same contact (use only if relevant; may be incomplete):\n${opts.knownContext}` : '',
+    `CONTACT: ${biz.address}. Phone: ${biz.phone || '-'}. WhatsApp: https://wa.me/250796882681`,
+    `Channel: ${channel}.`,
+  ].filter((line) => line !== '').join('\n');
+}
+
+export function classifyAiError(err: unknown): string {
+  const anyErr = err as any;
+  const status = Number(anyErr?.status || anyErr?.response?.status || 0);
+  const code = String(anyErr?.code || anyErr?.error?.code || '').toLowerCase();
+  const message = String(anyErr?.message || '').toLowerCase();
+  if (status === 401 || status === 403 || code.includes('auth') || code.includes('api_key')) return 'auth_error';
+  if (status === 429 || code.includes('rate') || message.includes('rate limit')) return 'rate_limit';
+  if (status === 400 || status === 404 || status === 422) return 'bad_request';
+  if (status >= 500) return 'server_error';
+  if (code.includes('timeout') || message.includes('timeout') || code === 'etimedout' || code === 'abort') return 'timeout';
+  if (code.includes('enotfound') || code.includes('econn') || message.includes('network') || message.includes('fetch failed')) return 'network_error';
+  if (message.includes('openai_api_key')) return 'config_error';
+  return 'unknown_error';
+}
+
+function logAiMeta(meta: AiCompletionMeta): void {
+  const safe = { ...meta };
+  console.info('[ai-agent]', JSON.stringify(safe));
+}
+
+export async function completeWithToolsDetailed(opts: {
+  messages: AgentMessage[];
+  systemPrompt: string;
+  tools: ToolDef[];
+  runTool: RunTool;
+  model?: string;
+  maxIterations?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+}): Promise<{ text: string; meta: AiCompletionMeta }> {
+  const { messages, systemPrompt, tools, runTool } = opts;
+  const apiKey = (process.env.OPENAI_API_KEY || '').trim();
+  const selectedModel = (opts.model || config.aiModel || 'gpt-4o').trim() || 'gpt-4o';
+  const maxIterations = Math.max(1, Math.min(opts.maxIterations ?? 4, 6));
+  const maxTokens = Math.max(120, Math.min(opts.maxTokens ?? 500, 1200));
+  const timeoutMs = Math.max(5000, Math.min(opts.timeoutMs ?? 25000, 60000));
+  const started = Date.now();
+  const meta: AiCompletionMeta = {
+    model: selectedModel,
+    latencyMs: 0,
+    promptTokens: null,
+    completionTokens: null,
+    totalTokens: null,
+    toolCalls: [],
+    toolCallCount: 0,
+    iterations: 0,
+    finishReason: null,
+  };
+
+  if (!apiKey) {
+    meta.latencyMs = Date.now() - started;
+    meta.errorClass = 'config_error';
+    meta.errorMessage = 'OPENAI_API_KEY is not configured';
+    logAiMeta(meta);
+    throw new Error('OPENAI_API_KEY is not configured');
+  }
+
+  const client = new OpenAI({ apiKey, timeout: timeoutMs, maxRetries: 1 });
+  let msgs: Array<Record<string, unknown>> = [
+    { role: 'system', content: systemPrompt },
+    ...messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
+  ];
+
+  try {
+    for (let i = 0; i < maxIterations; i++) {
+      meta.iterations = i + 1;
+      const resp = await client.chat.completions.create({
+        model: selectedModel,
+        messages: msgs as never,
+        tools: tools.length
+          ? tools.map((t) => ({
+              type: 'function' as const,
+              function: { name: t.name, description: t.description, parameters: t.parameters },
+            }))
+          : undefined,
+        temperature: 0.4,
+        max_tokens: maxTokens,
+      });
+
+      const usage = (resp as any).usage;
+      if (usage) {
+        meta.promptTokens = Number(usage.prompt_tokens ?? meta.promptTokens ?? 0);
+        meta.completionTokens = Number(usage.completion_tokens ?? 0) + Number(meta.completionTokens ?? 0);
+        meta.totalTokens = Number(usage.total_tokens ?? 0) + Number(meta.totalTokens ?? 0);
+      }
+
+      const choice = resp.choices[0];
+      meta.finishReason = String(choice?.finish_reason || meta.finishReason || '');
+      const msg = choice?.message as unknown as {
+        content: string | null;
+        tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
+      };
+      if (msg?.tool_calls?.length) {
+        const calls = await Promise.all(
+          msg.tool_calls.map(async (tc) => {
+            meta.toolCalls.push(tc.function.name);
+            meta.toolCallCount += 1;
+            let args: Record<string, unknown> = {};
+            try { args = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>; } catch { args = {}; }
+            const out = await runTool(tc.function.name, args);
+            return { role: 'tool', tool_call_id: tc.id, content: JSON.stringify(out) } as Record<string, unknown>;
+          })
+        );
+        msgs = [...msgs, { role: 'assistant', content: msg.content || '', tool_calls: msg.tool_calls }, ...calls];
+        continue;
+      }
+      const text = String(msg?.content || '').trim() || 'No reply could be generated.';
+      meta.latencyMs = Date.now() - started;
+      logAiMeta(meta);
+      return { text, meta };
+    }
+    meta.latencyMs = Date.now() - started;
+    meta.errorClass = 'tool_loop_limit';
+    logAiMeta(meta);
+    return { text: 'Mumbabarire, ndakeneye umwanya muto wo kubikurikirana neza. Ushobora kumbwira mu magambo make icyo ukeneye, cyangwa nguhuza n\'umukozi wa Derrick Motors?', meta };
+  } catch (err) {
+    meta.latencyMs = Date.now() - started;
+    meta.errorClass = classifyAiError(err);
+    meta.errorMessage = String((err as Error)?.message || 'Unknown AI error').slice(0, 200);
+    logAiMeta(meta);
+    throw err;
+  }
 }
 
 export async function completeWithTools(opts: {
-  provider: string;
   messages: AgentMessage[];
   systemPrompt: string;
   tools: ToolDef[];
   runTool: RunTool;
   model?: string;
 }): Promise<string> {
-  const { provider, messages, systemPrompt, tools, runTool, model } = opts;
-
-  const lastMsg = messages[messages.length - 1];
-  const userText = lastMsg ? lastMsg.content : '';
-  const history = messages
-    .slice(0, messages.length - 1)
-    .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-
-  if (provider === 'openai') {
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) throw new Error('OPENAI_API_KEY is not configured');
-    const client = new OpenAI({ apiKey });
-    let msgs: Array<Record<string, unknown>> = [
-      { role: 'system', content: systemPrompt },
-      ...messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
-    ];
-    for (let i = 0; i < 4; i++) {
-      const resp = await client.chat.completions.create({
-        model: model || 'gpt-4o-mini',
-        messages: msgs as never,
-        tools: tools.map((t) => ({
-          type: 'function',
-          function: { name: t.name, description: t.description, parameters: t.parameters },
-        })),
-        temperature: 0.6,
-      });
-      const msg = resp.choices[0].message as unknown as {
-        content: string;
-        tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
-      };
-      if (msg.tool_calls && msg.tool_calls.length) {
-        const calls = await Promise.all(
-          msg.tool_calls.map(async (tc) => {
-            const out = await runTool(tc.function.name, JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>);
-            return { role: 'tool', tool_call_id: tc.id, content: JSON.stringify(out) } as Record<string, unknown>;
-          })
-        );
-        msgs = [...msgs, { role: 'assistant', content: msg.content, tool_calls: msg.tool_calls }, ...calls];
-        continue;
-      }
-      return msg.content;
-    }
-    return 'No reply could be generated.';
-  }
-
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error('GEMINI_API_KEY is not configured');
-  const genAI = new GoogleGenerativeAI(apiKey);
-
-  // Each Gemini model has its own free-tier quota. Try the preferred model first
-  // and fall through the list when one is rate-limited, so an exhausted quota
-  // never leaves the site without an assistant.
-  const preferred = model || process.env.AI_MODEL || 'gemini-2.5-flash';
-  const candidates = [preferred, ...(config.aiModels || []).filter((m) => m !== preferred)];
-  let lastError: unknown = null;
-
-  for (const candidate of candidates) {
-    try {
-      return await runGemini(genAI, candidate, systemPrompt, tools, userText, history, runTool);
-    } catch (err) {
-      lastError = err;
-      const message = (err as Error).message || '';
-      // Quota/rate-limit, transient overload and retired models are all worth
-      // another model; a malformed request will fail on every one of them.
-      if (!/429|quota|rate limit|resource_exhausted|unavailable|503|not found|no longer available|not supported/i.test(message)) throw err;
-      console.warn(`[ai-agent] model ${candidate} unavailable (${message.split('\n')[0]}), trying next`);
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error('All AI models are unavailable');
-}
-
-async function runGemini(
-  genAI: GoogleGenerativeAI,
-  modelName: string,
-  systemPrompt: string,
-  tools: ToolDef[],
-  userText: string,
-  history: Array<{ role: string; parts: Array<{ text: string }> }>,
-  runTool: RunTool
-): Promise<string> {
-  const genModel = genAI.getGenerativeModel({
-    model: modelName,
-    generationConfig: { temperature: 0.6 },
-  });
-
-  const chat = genModel.startChat({
-    history,
-    systemInstruction: { parts: [{ text: systemPrompt }] } as never,
-    tools: tools.length
-      ? ([
-          {
-            functionDeclarations: tools.map((t) => ({
-              name: t.name,
-              description: t.description,
-              parameters: t.parameters as Record<string, unknown>,
-            })),
-          },
-        ] as never)
-      : [],
-  });
-
-  let parts: Array<Record<string, unknown>> = [{ text: userText }];
-  let finalText = '';
-
-  // Two tool rounds is enough for every flow we support, and each round costs
-  // another API request against a tight free-tier quota.
-  for (let round = 0; round < 3; round++) {
-    const result = await chat.sendMessage(parts as never);
-    const content = result.response.candidates?.[0]?.content;
-    const contentParts = content?.parts || [];
-    const fnCalls = contentParts.filter((p) => p.functionCall) as Array<{
-      functionCall: { name: string; args: Record<string, unknown>; id?: string };
-    }>;
-    if (!fnCalls.length) {
-      finalText = result.response.text() || '';
-      break;
-    }
-    const nextParts: Array<Record<string, unknown>> = [];
-    for (const fc of fnCalls) {
-      const out = await runTool(fc.functionCall.name, fc.functionCall.args || {});
-      const fr: Record<string, unknown> = {
-        functionResponse: {
-          name: fc.functionCall.name,
-          response: { result: out },
-        },
-      };
-      if (fc.functionCall.id) {
-        (fr.functionResponse as Record<string, unknown>).id = fc.functionCall.id;
-      }
-      nextParts.push(fr);
-    }
-    parts = nextParts;
-  }
-  return finalText;
+  const result = await completeWithToolsDetailed(opts);
+  return result.text;
 }

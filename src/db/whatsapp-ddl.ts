@@ -67,6 +67,7 @@ export const WHATSAPP_DDL = `
     display_number TEXT NOT NULL,
     connection_status TEXT NOT NULL DEFAULT 'pending',
     verification_status TEXT NOT NULL DEFAULT 'unverified',
+    cloud_api_registered INTEGER NOT NULL DEFAULT 0,
     connected_at TEXT,
     disconnected_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),

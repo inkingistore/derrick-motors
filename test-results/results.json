@@ -1,0 +1,722 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Users\\USER\\AppData\\Local\\Programs\\nodejs\\node.exe",
+      "C:\\Users\\USER\\Desktop\\derrick-motors\\node_modules\\@playwright\\test\\cli.js",
+      "test"
+    ],
+    "configFile": "C:\\Users\\USER\\Desktop\\derrick-motors\\playwright.config.ts",
+    "rootDir": "C:/Users/USER/Desktop/derrick-motors/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\global-setup.ts",
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "C:/Users/USER/Desktop/derrick-motors/test-results/artifacts",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/USER/Desktop/derrick-motors/tests/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 60000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "C:\\Users\\USER\\Desktop\\derrick-motors\\test-results\\artifacts",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "chromium",
+        "testDir": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e",
+        "snapshotDir": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e",
+        "testIgnore": [],
+        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+        "timeout": 60000,
+        "use": {
+          "baseURL": "http://127.0.0.1:4174",
+          "trace": "retain-on-failure",
+          "screenshot": "only-on-failure",
+          "video": "retain-on-failure",
+          "launchOptions": {
+            "args": [
+              "--use-fake-device-for-media-stream"
+            ]
+          },
+          "browserName": "chromium"
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "webServer": [],
+        "__projectId": "chromium"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "html",
+        {
+          "open": "never",
+          "outputFolder": "test-results/html-report"
+        }
+      ],
+      [
+        "json",
+        {
+          "outputFile": "test-results/results.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.66.0",
+    "workers": 1,
+    "webServer": {
+      "command": "npx tsx src/index.ts",
+      "url": "http://127.0.0.1:4174/api/health",
+      "reuseExistingServer": false,
+      "timeout": 120000,
+      "env": {
+        "PORT": "4174",
+        "DB_ENGINE": "sqlite",
+        "SUPABASE_DB_URL": "",
+        "DATABASE_URL": "",
+        "DB_PATH": "C:\\Users\\USER\\Desktop\\derrick-motors\\data\\e2e-test.sqlite",
+        "NODE_ENV": "development",
+        "ADMIN_PASSWORD": "11223344",
+        "SESSION_SECRET": "e2e-playwright-secret",
+        "LOGIN_MAX_ATTEMPTS": "1000",
+        "WA_PHONE_NUMBER_ID": "",
+        "WA_ACCESS_TOKEN": "",
+        "WA_VERIFY_TOKEN": "",
+        "WA_APP_SECRET": "",
+        "OPENAI_API_KEY": "",
+        "AI_MODEL": "gpt-4o",
+        "CHARGING_ENABLED": "false",
+        "DISCOVERY_ENABLED": "false"
+      }
+    }
+  },
+  "suites": [
+    {
+      "title": "whatsapp-inbox.spec.ts",
+      "file": "whatsapp-inbox.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "admin can login and open WhatsApp inbox",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 2825,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:03.001Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-c1db5be53180af3de0d2",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 42,
+          "column": 1
+        },
+        {
+          "title": "WhatsApp inbox renders four main workspace panels",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 2994,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:06.055Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-657f5644599d3133fd29",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 59,
+          "column": 1
+        },
+        {
+          "title": "loads conversations and shows seeded conversation",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 2548,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:09.053Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-2cb89cda3b73a98cc483",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 74,
+          "column": 1
+        },
+        {
+          "title": "selecting a conversation renders messages and customer details",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3018,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:11.606Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-94556d4181b1f56112de",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 83,
+          "column": 1
+        },
+        {
+          "title": "search and conversation filters work",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 4191,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:14.628Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-2634a88572e80ddbb0c4",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 101,
+          "column": 1
+        },
+        {
+          "title": "take over and resume AI update handling mode",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 4594,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:18.824Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-293384785c9507cf44d6",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 127,
+          "column": 1
+        },
+        {
+          "title": "internal note can be added",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3194,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:23.423Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-26cb77a812c807172b29",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 153,
+          "column": 1
+        },
+        {
+          "title": "conversation assignment/transfer works for owner",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3379,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:26.622Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-8f792578e4a7807ce455",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 166,
+          "column": 1
+        },
+        {
+          "title": "attachment control shows honest not-enabled message (no real media upload)",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 2790,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:30.005Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-cbb904dc29d629adedcc",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 192,
+          "column": 1
+        },
+        {
+          "title": "captures required screenshots at 1366x768, 1920x1080, 1024x768, 390x844",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 5299,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:32.801Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-6342ef7650fad6eca642",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 201,
+          "column": 1
+        },
+        {
+          "title": "no console/page errors and no failed app network requests during inbox flow",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3799,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-11T05:54:38.104Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "C:\\Users\\USER\\Desktop\\derrick-motors\\tests\\e2e\\whatsapp-inbox.spec.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "5dd6f05ae3613d478e23-0ba16e6251cb2d765537",
+          "file": "whatsapp-inbox.spec.ts",
+          "line": 233,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-11T05:54:00.640Z",
+    "duration": 41502.305,
+    "expected": 11,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

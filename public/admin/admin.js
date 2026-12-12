@@ -3455,7 +3455,8 @@ async function loadWhatsAppInbox() {
         if (dot) dot.className = 'wa-connection-dot ' + (ready ? 'ok' : 'warn');
         if (details) details.textContent = connection.missing?.length ? 'Missing server settings: ' + connection.missing.join(', ') : 'Meta Cloud API credentials are present. Webhook signature verification is enabled.';
         const diagnostics = $('#waDiagnostics');
-        if (diagnostics && !ready) diagnostics.open = true;
+        // Keep setup warnings inside Diagnostics panel (gear button). Do not auto-open a banner.
+        if (diagnostics && ready) diagnostics.open = false;
         const messages = history.messages || [];
         await loadAmbiguousWebhookEvents();
         if (rows) rows.innerHTML = messages.length ? messages.map(m => '<tr><td>' + escapeHtml(new Date(m.createdAt).toLocaleString()) + '</td><td>' + escapeHtml(m.phone) + '</td><td>' + (m.direction === 'inbound' ? 'Incoming' : 'Outgoing') + '</td><td class="wa-message-cell">' + escapeHtml(m.body) + '</td><td>' + escapeHtml(m.deliveryStatus) + '</td></tr>').join('') : '<tr><td colspan="5">No WhatsApp messages recorded yet.</td></tr>';
@@ -3941,24 +3942,29 @@ function whatsAppThreadMarkup(messages) {
 function renderWhatsAppCustomerDetails(conversation, customer) {
     const box = $('#waCustomerDetails');
     if (!box) return;
-    const name = customer?.name || conversation.customerName || conversation.customerPhone || 'Unknown customer';
     const phone = customer?.primaryPhone || conversation.customerPhone || '';
+    const name = customer?.name || conversation.customerName || phone || 'Unknown contact';
+    const meta = (phone && phone !== name) ? phone : (customer?.email || '');
+    const initials = String(name).trim().split(/\s+/).filter(Boolean).slice(0,2).map(p => p[0]).join('').toUpperCase() || '?';
     const rows = [];
     const add = (k,v) => { if (v === null || v === undefined || v === '') return; rows.push('<div class="wa-kv"><span class="k">' + escapeHtml(k) + '</span><span class="v">' + escapeHtml(String(v)) + '</span></div>'); };
-    add('Phone', phone);
-    add('Status', customer?.status || (conversation.customerId ? 'linked' : 'unlinked'));
-    add('Source', customer?.sourceType || '');
-    add('Source name', customer?.sourceName || '');
-    add('Referrer', customer?.referrerName || customer?.referrerPhone ? [customer?.referrerName, customer?.referrerPhone].filter(Boolean).join(' / ') : '');
+    add('Status', customer?.status || (conversation.customerId ? 'Linked' : 'Unlinked'));
+    add('Lead source', customer?.sourceType || customer?.sourceName || '');
+    add('Referrer', (customer?.referrerName || customer?.referrerPhone) ? [customer?.referrerName, customer?.referrerPhone].filter(Boolean).join(' / ') : '');
     add('Vehicle interest', customer?.vehicleInterest || '');
     if (customer?.budgetMin || customer?.budgetMax) add('Budget', [customer?.budgetMin, customer?.budgetMax].filter(v=>v!=null).map(v=>Number(v).toLocaleString()+' RWF').join(' - '));
-    add('Assigned to', conversation.assignedEmployeeName || (conversation.employeeId ? 'Employee #' + conversation.employeeId : 'Unassigned'));
+    add('Assigned employee', conversation.assignedEmployeeName || (conversation.employeeId ? 'Employee #' + conversation.employeeId : 'Unassigned'));
     add('Handling', conversation.handlingMode === 'human' ? 'Human handling' : 'AI handling');
-    add('Customer ID', conversation.customerId ? String(conversation.customerId) : 'Not linked');
-    const openLink = conversation.customerId ? '<a class="btn-ghost btn-sm" href="#/customers" data-wa-open-customer="' + Number(conversation.customerId) + '"><i class="fas fa-user"></i> Open customer record</a>' : '<span class="muted small">No linked customer record.</span>';
-    box.innerHTML = '<div class="wa-customer-card"><div class="wa-customer-name">' + escapeHtml(name) + '</div><div class="wa-customer-phone">' + escapeHtml(phone) + '</div>' + openLink + '</div><div class="wa-customer-kv">' + (rows.join('') || '<span class="settings-status">No extra details available.</span>') + '</div>';
+    if (customer?.email && customer.email !== meta) add('Email', customer.email);
+    const openLink = conversation.customerId ? '<a class="btn-ghost btn-sm wa-open-customer-link" href="#/customers" data-wa-open-customer="' + Number(conversation.customerId) + '"><i class="fas fa-arrow-up-right-from-square"></i> Open customer record</a>' : '<span class="muted small">No linked customer record.</span>';
+    box.innerHTML = '<div class="wa-customer-card wa-customer-card-profile">'
+        + '<div class="wa-customer-avatar" aria-hidden="true">' + escapeHtml(initials) + '</div>'
+        + '<div class="wa-customer-name">' + escapeHtml(name) + '</div>'
+        + (meta ? '<div class="wa-customer-phone">' + escapeHtml(meta) + '</div>' : '')
+        + '<div class="wa-customer-actions">' + openLink + '</div>'
+        + '</div>'
+        + '<div class="wa-detail-section"><div class="wa-detail-section-title">CRM details</div><div class="wa-customer-kv">' + (rows.join('') || '<span class="settings-status">No extra CRM details available.</span>') + '</div></div>';
     box.querySelector('[data-wa-open-customer]')?.addEventListener('click', (e) => {
-        // customer view exists; just navigate. We keep it simple.
         const id = Number(e.currentTarget.dataset.waOpenCustomer);
         try { sessionStorage.setItem('crmFocusCustomerId', String(id)); } catch (_) {}
     });
@@ -4015,6 +4021,7 @@ async function loadWhatsAppConversation(id, options = {}) {
             if (conv.customerPhone) parts.push('<span><i class="fas fa-phone"></i> ' + escapeHtml(conv.customerPhone) + '</span>');
             parts.push('<span><i class="fas fa-' + (conv.handlingMode === 'human' ? 'user-check' : 'robot') + '"></i> ' + (conv.handlingMode === 'human' ? 'Human handling' : 'AI handling') + '</span>');
             parts.push('<span><i class="fas fa-user-tag"></i> ' + escapeHtml(conv.assignedEmployeeName || 'Unassigned') + '</span>');
+            parts.push('<span><i class="fas fa-clock"></i> 24-hour window</span>');
             parts.push('<span><i class="fas fa-circle"></i> ' + escapeHtml(conv.status || 'open') + '</span>');
             meta.innerHTML = parts.join('');
             meta.style.display = parts.length ? '' : 'none';
@@ -4176,7 +4183,18 @@ async function loadWhatsAppNumbers() {
             employeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.map(e => '<option value="' + Number(e.id) + '">' + escapeHtml(e.name || e.email || ('Employee #' + e.id)) + '</option>').join('');
             if (current) employeeSelect.value = current;
         }
-        list.innerHTML = numbers.length ? numbers.map(n => '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(n.displayNumber || n.phoneNumberId) + '</div><div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? ' - WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? ' - ' + escapeHtml(n.employeeName) : ' - Shared inbox') + '</div></div><div class="row-actions"><span class="status-pill ' + (n.connectionStatus === 'connected' ? 'status-active' : 'status-pending') + '">' + escapeHtml(n.connectionStatus || 'pending') + '</span><button type="button" class="btn-ghost btn-sm" data-wa-number-status="' + Number(n.id) + '" data-next-status="' + (n.connectionStatus === 'connected' ? 'pending' : 'connected') + '">' + (n.connectionStatus === 'connected' ? 'Mark pending' : 'Mark connected') + '</button><button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + Number(n.id) + '">Verify</button><button type="button" class="btn-ghost btn-sm" data-wa-number-edit-waba="' + Number(n.id) + '">Set WABA</button></div></div>').join('') : '<span class="settings-status">No WhatsApp numbers registered yet.</span>';
+        const waStateLabels = { local: 'Locally saved', verified: 'Meta verified', registered: 'Cloud API registered', ready: 'Connected and ready' };
+        list.innerHTML = numbers.length ? numbers.map(n => {
+            const id = Number(n.id);
+            const state = n.registrationState || (n.connectionStatus === 'connected' ? 'ready' : (n.cloudApiRegistered ? 'registered' : (n.verificationStatus === 'verified' ? 'verified' : 'local')));
+            const actions = [];
+            if (state === 'local') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + id + '">Verify</button>');
+            if (state === 'verified') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-register="' + id + '">Register for Cloud API</button>');
+            if (state === 'registered') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-connect="' + id + '">Connect</button>');
+            actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-edit-waba="' + id + '">Set WABA</button>');
+            const pillClass = state === 'ready' ? 'status-active' : 'status-pending';
+            return '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(n.displayNumber || n.phoneNumberId) + '</div><div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? ' - WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? ' - ' + escapeHtml(n.employeeName) : ' - Shared inbox') + '</div></div><div class="row-actions"><span class="status-pill ' + pillClass + '">' + escapeHtml(waStateLabels[state] || state) + '</span>' + actions.join('') + '</div></div>';
+        }).join('') : '<span class="settings-status">No WhatsApp numbers registered yet.</span>';
         list.querySelectorAll('[data-wa-number-status]').forEach(button => button.addEventListener('click', async () => {
             try { await api('/api/whatsapp/numbers/' + Number(button.dataset.waNumberStatus), { method: 'PATCH', body: JSON.stringify({ connectionStatus: button.dataset.nextStatus }) }); await loadWhatsAppNumbers(); await loadWhatsAppInbox(); }
             catch (err) { showToast(err.message || 'Could not update number status', 'error'); }
@@ -4219,14 +4237,16 @@ $('#waRefreshBtn')?.addEventListener('click', loadWhatsAppInbox);
 const waDiagnostics = $('#waDiagnostics');
 const waDiagnosticsToggle = $('#waDiagnosticsToggle');
 if (waDiagnostics && waDiagnosticsToggle) {
+    const syncWaDiagnostics = () => {
+        waDiagnosticsToggle.setAttribute('aria-expanded', String(waDiagnostics.open));
+        waDiagnosticsToggle.classList.toggle('is-active', waDiagnostics.open);
+    };
     waDiagnosticsToggle.addEventListener('click', () => {
         waDiagnostics.open = !waDiagnostics.open;
-        waDiagnosticsToggle.setAttribute('aria-expanded', String(waDiagnostics.open));
-        const icon = waDiagnosticsToggle.querySelector('i');
-        if (icon) icon.className = waDiagnostics.open ? 'fas fa-chevron-up' : 'fas fa-chevron-down';
-        const label = waDiagnosticsToggle.querySelector('span');
-        if (label) label.textContent = waDiagnostics.open ? 'Hide diagnostics' : 'View diagnostics';
+        syncWaDiagnostics();
     });
+    waDiagnostics.addEventListener('toggle', syncWaDiagnostics);
+    syncWaDiagnostics();
 }
 $('#waConversationSearch')?.addEventListener('input', (e) => {
     waConversationSearch = e.target.value;
@@ -4284,6 +4304,8 @@ $('#waMobileBackBtn')?.addEventListener('click', () => {
     if (!ws) return;
     ws.classList.remove('mobile-chat', 'mobile-details');
 });
+$('#waEmojiBtn')?.addEventListener('click', () => { $('#waReplyInput')?.focus(); });
+$('#waRailLogoutBtn')?.addEventListener('click', () => $('#logoutBtn')?.click());
 $('#waAttachBtn')?.addEventListener('click', () => {
     if (!selectedWhatsAppConversation) { showToast('Select a conversation first', 'error'); return; }
     const input = $('#waAttachmentInput');
@@ -4509,12 +4531,17 @@ function switchView(name, options = {}) {
         a.classList.toggle('active', a.dataset.view === name);
     });
     // Tasks & Reminders deep-links into the follow-up tab of the customer workspace.
+    // Tasks & Reminders deep-links into the follow-up tab of the customer workspace.
     if (sectionName === 'customers') setCustomerWorkspace(name === 'tasks' ? 'followups' : 'add');
+
+    const isWhatsAppWorkspace = sectionName === 'whatsapp';
+    document.body.classList.toggle('wa-fullscreen', isWhatsAppWorkspace);
+    $('#dashboard')?.classList.toggle('wa-fullscreen', isWhatsAppWorkspace);
 
     const meta = VIEWS[name];
     if ($('#pageTitle')) $('#pageTitle').textContent = meta.title;
     if ($('#pageSubtitle')) $('#pageSubtitle').textContent = meta.subtitle || '';
-    document.title = `${meta.title} · DERRICK Motors Admin`;
+    document.title = `${meta.title} - DERRICK Motors Admin`;
     closeNav();
     try { meta.load(); } catch (err) { /* a view loader must never blank the shell */ }
 }

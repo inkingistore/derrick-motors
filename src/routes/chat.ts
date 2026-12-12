@@ -47,21 +47,19 @@ chatRouter.post('/', async (req, res) => {
     // A deploy without the AI key is a configuration gap, not a crash: say so
     // clearly so the widget offers WhatsApp instead of a dead end.
     if (!isConfigured()) {
-      console.error('[chat] AI provider is not configured; set GEMINI_API_KEY (or OPENAI_API_KEY).');
+      console.error('[chat] OpenAI is not configured; set OPENAI_API_KEY.');
       return res.status(503).json({
         error: 'Our assistant is not available right now. Please message us on WhatsApp.',
         code: 'assistant_unavailable',
       });
     }
 
-    const reply = await agentReply(messages);
+    const reply = await agentReply(messages, { channel: 'web' });
     res.json({ reply });
   } catch (err) {
     const message = (err as Error).message || '';
     console.error('chat error:', message);
-    // Every configured model is rate-limited. Say so explicitly so the chat
-    // widget can offer WhatsApp instead of a dead end.
-    if (/429|quota|rate limit|resource_exhausted|unavailable|all AI models/i.test(message)) {
+    if (/429|quota|rate limit|resource_exhausted|unavailable|timeout/i.test(message)) {
       return res.status(503).json({
         error: 'Our assistant is busy right now.',
         code: 'assistant_busy',

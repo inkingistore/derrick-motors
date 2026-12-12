@@ -17,15 +17,9 @@ export const config = {
   siteUrl: SITE_URL,
   adminPassword: (process.env.ADMIN_PASSWORD || '').trim(),
   sessionSecret: process.env.SESSION_SECRET || 'derick-motors-dev-secret',
-  aiProvider: (process.env.AI_PROVIDER || 'gemini').toLowerCase(),
-  // Gemini's free tier allows only ~20 requests/day per model, so we walk down a
-  // list of models (each with its own quota) instead of failing when one is spent.
-  // gemini-2.5-flash-lite and gemini-2.0-flash are closed to new API keys.
-  aiModels: (process.env.AI_MODELS ||
-    'gemini-2.5-flash,gemini-flash-lite-latest,gemini-3.5-flash-lite')
-    .split(',')
-    .map((m) => m.trim())
-    .filter(Boolean),
+  // OpenAI-only AI provider. Gemini has been removed from active use.
+  aiProvider: 'openai' as const,
+  aiModel: (process.env.AI_MODEL || process.env.OPENAI_MODEL || 'gpt-4o').trim() || 'gpt-4o',
   sessionTtl: 30 * 24 * 60 * 60 * 1000,
   auth: {
     loginMaxAttempts: Number(process.env.LOGIN_MAX_ATTEMPTS || 10),

@@ -19,7 +19,7 @@ enrichRouter.post('/', requireAdmin, async (req, res) => {
   if (!list.length) return res.status(400).json({ error: 'No cars to enrich' });
 
   try {
-    const results = await aiEnrich.enrichCars(list, { provider: config.aiProvider });
+    const results = await aiEnrich.enrichCars(list, { model: config.aiModel });
     let updated = 0;
     const perCar = await Promise.all(
       results.map(async (r) => {

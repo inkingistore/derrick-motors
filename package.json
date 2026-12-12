@@ -10,6 +10,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:postgres": "vitest run --config vitest.postgres.config.ts",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:report": "playwright show-report test-results/html-report",
     "seed:supabase": "tsx scripts/seed-supabase.ts",
     "migrate": "tsx scripts/migrate.ts",
     "check:env": "tsx scripts/check-env.ts",
@@ -19,7 +22,6 @@
   },
   "license": "ISC",
   "dependencies": {
-    "@google/generative-ai": "^0.21.0",
     "@supabase/supabase-js": "^2.117.3",
     "cheerio": "^1.0.0",
     "compression": "^1.7.4",
@@ -36,6 +38,7 @@
     "sharp": "^0.35.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/compression": "^1.8.1",
     "@types/connect-pg-simple": "^7.0.3",
     "@types/cors": "^2.8.19",

@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Derrick Motors — WhatsApp Workspace (Prototype)</title>
+  <meta name="description" content="Standalone WhatsApp Desktop-like UI prototype for Derrick Motors CRM." />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!--
+    STANDALONE PROTOTYPE ONLY.
+    - Mock data only (no Supabase / Meta / CRM / AI APIs)
+    - No existing production files modified
+    - Safe to delete or replace independently
+  -->
+  <div class="app" id="app">
+    <aside class="rail" aria-label="App rail">
+      <div class="rail-brand" title="Derrick Motors">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M5 12h14M7 8l-2 4 2 4M17 8l2 4-2 4" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="8.5" cy="16" r="1.5"/><circle cx="15.5" cy="16" r="1.5"/>
+          </svg>
+        </div>
+      </div>
+      <nav class="rail-nav" aria-label="Workspace">
+        <button class="rail-btn is-active" data-view="chats" aria-label="Chats" aria-pressed="true" title="Chats">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="rail-badge" id="railUnread">4</span>
+        </button>
+        <button class="rail-btn" data-view="status" aria-label="Status (prototype placeholder)" aria-pressed="false" title="Status">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3" stroke-linecap="round"/></svg>
+        </button>
+        <button class="rail-btn" data-view="channels" aria-label="Channels (prototype placeholder)" aria-pressed="false" title="Channels">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19h16M4 15h16M8 5l-2 6h4l-2 6M16 5l-2 6h4l-2 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </nav>
+      <div class="rail-spacer"></div>
+      <div class="rail-bottom">
+        <button class="rail-btn" id="themeToggle" aria-label="Switch theme" title="Switch theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8 6 18M18 6l1.8-1.8" stroke-linecap="round"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="rail-btn" id="openSettingsMock" aria-label="Settings (prototype)" title="Settings">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2.1-1.6-1.5-2.6-2.5 1a7 7 0 0 0-1.7-1l-.4-2.7h-3l-.4 2.7a7 7 0 0 0-1.7 1l-2.5-1-1.5 2.6L5.1 11a7 7 0 0 0 0 2l-2.1 1.6 1.5 2.6 2.5-1a7 7 0 0 0 1.7 1l.4 2.7h3l.4-2.7a7 7 0 0 0 1.7-1l2.5 1 1.5-2.6L18.9 13a7 7 0 0 0 .1-1Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="rail-avatar" title="Derrick Motors Admin (mock)">
+          <span>DM</span>
+        </div>
+      </div>
+    </aside>
+
+    <main class="workspace" id="workspace">
+      <!-- LEFT: conversations -->
+      <section class="panel panel-list" aria-label="Conversations">
+        <header class="list-header">
+          <div class="list-title-row">
+            <div>
+              <p class="eyebrow">Derrick Motors</p>
+              <h1>WhatsApp</h1>
+            </div>
+            <div class="list-header-actions">
+              <button class="icon-btn" id="mockNewChat" aria-label="New chat (prototype)" title="New chat (prototype)">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+              </button>
+              <button class="icon-btn" id="mockMenu" aria-label="Menu (prototype)" title="Menu">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="search-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
+            <input id="searchInput" class="search-input" type="search" placeholder="Search or start a new chat" aria-label="Search conversations" />
+            <kbd class="search-kbd" id="searchKbd">/</kbd>
+          </div>
+          <div class="filters" aria-label="Conversation filters">
+            <button class="filter-pill is-active" data-filter="all">All</button>
+            <button class="filter-pill" data-filter="unread">Unread</button>
+            <button class="filter-pill" data-filter="assigned">Assigned to me</button>
+            <button class="filter-pill" data-filter="ai">AI handling</button>
+            <button class="filter-pill" data-filter="human">Human handling</button>
+          </div>
+        </header>
+        <div class="conversation-list" id="conversationList" role="listbox" aria-label="Conversation list">
+          <!-- rendered by JS -->
+        </div>
+        <div class="list-footer">
+          <span class="list-footer-dot"></span>
+          <span>Mock prototype · no live messages</span>
+        </div>
+      </section>
+
+      <!-- CENTER: chat -->
+      <section class="panel panel-chat" aria-label="Active conversation">
+        <header class="chat-header">
+          <button class="icon-btn mobile-only" id="mobileBack" aria-label="Back to conversations">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="chat-contact" id="chatContactBtn" aria-label="Open contact details">
+            <div class="avatar" id="chatAvatar"><span id="chatAvatarText">JM</span></div>
+            <div class="chat-contact-meta">
+              <div class="chat-contact-top">
+                <h2 id="chatName">Jean Mugisha</h2>
+                <span class="handling-badge" id="chatHandlingBadge">AI handling</span>
+              </div>
+              <p id="chatSubline">+250 788 123 456 · online preview</p>
+            </div>
+          </button>
+          <div class="chat-header-actions">
+            <div class="header-pill" id="windowPill" title="WhatsApp 24-hour service window (mock)">
+              <span class="pill-dot"></span>
+              <span id="windowPillText">24h window open</span>
+            </div>
+            <button class="icon-btn" id="chatSearchBtn" aria-label="Search in chat (prototype)" title="Search in chat">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
+            </button>
+            <button class="icon-btn desktop-only" id="toggleRightPanel" aria-label="Toggle contact panel" aria-pressed="true" title="Contact info">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h7" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="chat-banner" id="chatBanner">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 4.5l-7.4 12.8A2 2 0 0 0 4.6 20h14.8a2 2 0 0 0 1.7-2.7l-7.4-12.8a2 2 0 0 0-3.4 0Z" stroke-linecap="round"/></svg>
+          <span id="chatBannerText">AI is handling this conversation. Take over when a human response is needed.</span>
+        </div>
+
+        <div class="messages" id="messages" aria-label="Messages" tabindex="0">
+          <!-- rendered by JS -->
+        </div>
+
+        <div class="composer-wrap">
+          <div class="reply-preview" id="replyPreview" hidden>
+            <div class="reply-preview-bar"></div>
+            <div class="reply-preview-body">
+              <strong id="replyPreviewName">Replying</strong>
+              <p id="replyPreviewText"></p>
+            </div>
+            <button class="icon-btn icon-btn-sm" id="cancelReply" aria-label="Cancel reply">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+
+          <div class="composer">
+            <div class="composer-left">
+              <div class="popover-anchor">
+                <button class="icon-btn" id="emojiBtn" aria-label="Emoji" aria-expanded="false" title="Emoji">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2" stroke-linecap="round"/><path d="M9 9h.01M15 9h.01" stroke-linecap="round" stroke-width="2.4"/></svg>
+                </button>
+                <div class="emoji-picker" id="emojiPicker" hidden>
+                  <div class="emoji-picker-head">
+                    <span>Quick reactions</span>
+                    <span class="muted">prototype</span>
+                  </div>
+                  <div class="emoji-grid" id="emojiGrid">
+                    <!-- emojis -->
+                  </div>
+                </div>
+              </div>
+
+              <div class="popover-anchor">
+                <button class="icon-btn" id="attachBtn" aria-label="Attach" aria-expanded="false" title="Attach">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m21.44 11.05-9.19 9.19a6 6 0 1 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 1 1-2.83-2.83l8.49-8.48" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <div class="attach-menu" id="attachMenu" hidden>
+                  <button class="attach-item" data-attach="image">
+                    <span class="attach-icon media"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="8.5" r="1"/><path d="m21 15-4.8-4.8a1 1 0 0 0-1.4 0L5 20" stroke-linecap="round"/></svg></span>
+                    <span>Photo / video</span>
+                  </button>
+                  <button class="attach-item" data-attach="document">
+                    <span class="attach-icon doc"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8" stroke-linecap="round"/></svg></span>
+                    <span>Document</span>
+                  </button>
+                  <button class="attach-item" data-attach="contact">
+                    <span class="attach-icon contact"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+                    <span>Customer card (mock)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="composer-input-wrap">
+              <textarea id="messageInput" class="composer-input" rows="1" placeholder="Type a message" aria-label="Type a message"></textarea>
+            </div>
+
+            <div class="composer-right">
+              <button class="icon-btn" id="voiceBtn" aria-label="Voice note (mock recording)" title="Voice note (mock)">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3" stroke-linecap="round"/></svg>
+              </button>
+              <button class="send-btn" id="sendBtn" aria-label="Send message" title="Send">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="composer-hint" id="composerHint">
+            <span><strong>Prototype:</strong> messages are local mock data. No WhatsApp/CRM API is called.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT: contact / CRM -->
+      <aside class="panel panel-details" id="detailsPanel" aria-label="Contact details">
+        <header class="details-header">
+          <div class="details-header-left">
+            <button class="icon-btn mobile-only" id="closeDetailsMobile" aria-label="Close details">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18" stroke-linecap="round"/></svg>
+            </button>
+            <h2>Contact info</h2>
+          </div>
+          <button class="icon-btn desktop-only" id="closeDetails" aria-label="Collapse contact panel" title="Collapse panel">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18" stroke-linecap="round"/></svg>
+          </button>
+        </header>
+
+        <div class="details-body" id="detailsBody">
+          <div class="profile-card">
+            <div class="profile-avatar" id="detailAvatar"><span id="detailAvatarText">JM</span></div>
+            <h3 id="detailName">Jean Mugisha</h3>
+            <p class="profile-phone" id="detailPhone">+250 788 123 456</p>
+            <div class="profile-actions">
+              <button class="profile-action" id="openCustomerRecordBtn">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6M10 14 21 3" stroke-linecap="round"/></svg>
+                <span>Open customer record</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="detail-section">
+            <div class="section-label">CRM details</div>
+            <div class="detail-grid">
+              <div class="field">
+                <label for="detailAssigned">Assigned employee</label>
+                <select id="detailAssigned" class="field-input"></select>
+              </div>
+              <div class="field">
+                <label for="detailLeadSource">Lead source</label>
+                <select id="detailLeadSource" class="field-input">
+                  <option value="whatsapp">WhatsApp</option>
+                  <option value="website">Website</option>
+                  <option value="walk_in">Walk-in</option>
+                  <option value="referral">Referral</option>
+                  <option value="facebook">Facebook</option>
+                  <option value="unknown">Unknown</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="detailStatus">Customer status</label>
+                <select id="detailStatus" class="field-input">
+                  <option value="new">New lead</option>
+                  <option value="qualified">Qualified</option>
+                  <option value="negotiating">Negotiating</option>
+                  <option value="test_drive">Test drive booked</option>
+                  <option value="won">Won</option>
+                  <option value="lost">Lost</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="detailVehicle">Interested vehicle</label>
+                <input id="detailVehicle" class="field-input" type="text" placeholder="e.g. BYD Atto 3" />
+              </div>
+            </div>
+          </div>
+
+          <div class="detail-section">
+            <div class="section-label-row">
+              <div class="section-label">Labels</div>
+              <span class="muted small">editable</span>
+            </div>
+            <div class="labels" id="detailLabels"></div>
+            <div class="label-add-row">
+              <input id="newLabelInput" class="field-input" type="text" placeholder="Add label" maxlength="24" />
+              <button class="btn-secondary" id="addLabelBtn">Add</button>
+            </div>
+          </div>
+
+          <div class="detail-section">
+            <div class="section-label">AI / Human handling</div>
+            <div class="handling-control">
+              <div class="handling-copy">
+                <strong id="handlingTitle">AI handling</strong>
+                <p id="handlingDesc">AI can respond automatically. A staff member can take over at any time.</p>
+              </div>
+              <button class="handling-switch" id="handlingSwitch" role="switch" aria-checked="true" aria-label="Toggle AI handling">
+                <span class="handling-knob"></span>
+              </button>
+            </div>
+            <div class="handling-actions">
+              <button class="btn-secondary" id="takeoverBtn">Take over</button>
+              <button class="btn-primary" id="resumeAiBtn">Resume AI</button>
+            </div>
+            <p class="muted small" id="handlingMeta">Last changed by system · mock</p>
+          </div>
+
+          <div class="detail-section">
+            <div class="section-label-row">
+              <div class="section-label">Internal notes</div>
+              <span class="muted small" id="notesCount">0 notes</span>
+            </div>
+            <div class="notes-list" id="notesList"></div>
+            <div class="note-compose">
+              <textarea id="noteInput" class="field-input note-input" rows="3" placeholder="Add an internal note (not sent to customer)"></textarea>
+              <div class="note-compose-actions">
+                <span class="muted small">Only visible to staff (mock)</span>
+                <button class="btn-primary" id="saveNoteBtn">Save note</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

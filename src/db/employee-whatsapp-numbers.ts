@@ -8,15 +8,32 @@ export interface EmployeeWhatsAppNumber {
   displayNumber: string;
   connectionStatus: 'pending' | 'connected' | 'disconnected' | 'suspended';
   verificationStatus: 'unverified' | 'verified' | 'failed';
+  cloudApiRegistered: boolean;
   connectedAt: string | null;
   disconnectedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+/** Registration stages a number can be in (drives the admin UI states). */
+export type WhatsAppNumberRegistrationState = 'local' | 'verified' | 'registered' | 'ready';
+
+/** UI-facing stage label for a number row. */
+export function numberRegistrationState(number: EmployeeWhatsAppNumber): WhatsAppNumberRegistrationState {
+  if (number.connectionStatus === 'connected') return 'ready';
+  if (number.cloudApiRegistered) return 'registered';
+  if (number.verificationStatus === 'verified') return 'verified';
+  return 'local';
+}
+
+/** A number can only send through the WhatsApp Cloud API once verified and registered. */
+export function isNumberReadyForCloudApi(number: EmployeeWhatsAppNumber): boolean {
+  return number.connectionStatus === 'connected' && number.verificationStatus === 'verified' && number.cloudApiRegistered;
+}
+
 type Row = {
   id: number; employee_id: number | null; phone_number_id: string; waba_id: string | null; display_number: string;
-  connection_status: string; verification_status: string; connected_at: string | null; disconnected_at: string | null;
+  connection_status: string; verification_status: string; cloud_api_registered: number | null; connected_at: string | null; disconnected_at: string | null;
   created_at: string; updated_at: string;
 };
 
@@ -29,6 +46,7 @@ function shape(r: Row): EmployeeWhatsAppNumber {
     displayNumber: r.display_number,
     connectionStatus: r.connection_status as EmployeeWhatsAppNumber['connectionStatus'],
     verificationStatus: r.verification_status as EmployeeWhatsAppNumber['verificationStatus'],
+    cloudApiRegistered: r.cloud_api_registered === 1,
     connectedAt: r.connected_at,
     disconnectedAt: r.disconnected_at,
     createdAt: r.created_at,
@@ -61,7 +79,22 @@ export const employeeWhatsAppNumbers = {
     return shape(row);
   },
   async markVerified(id: number) {
-    await sql.run(`UPDATE employee_whatsapp_numbers SET connection_status='connected', verification_status='verified', connected_at=${sql.nowExpr}, updated_at=${sql.nowExpr} WHERE id=?`, [id]);
+    // Meta verification only. The number stays 'pending' until it is
+    // registered for the Cloud API and then connected, per the stages:
+    // local -> verified -> registered -> ready.
+    await sql.run(`UPDATE employee_whatsapp_numbers SET verification_status='verified', updated_at=${sql.nowExpr} WHERE id=?`, [id]);
+    return this.get(id);
+  },
+  async markCloudApiRegistered(id: number) {
+    await sql.run(`UPDATE employee_whatsapp_numbers SET cloud_api_registered=1, updated_at=${sql.nowExpr} WHERE id=?`, [id]);
+    return this.get(id);
+  },
+  async markConnected(id: number) {
+    await sql.run(`UPDATE employee_whatsapp_numbers SET connection_status='connected', connected_at=${sql.nowExpr}, updated_at=${sql.nowExpr} WHERE id=?`, [id]);
+    return this.get(id);
+  },
+  async markReady(id: number) {
+    await sql.run(`UPDATE employee_whatsapp_numbers SET connection_status='connected', verification_status='verified', cloud_api_registered=1, connected_at=${sql.nowExpr}, updated_at=${sql.nowExpr} WHERE id=?`, [id]);
     return this.get(id);
   },
   async markVerificationFailed(id: number) {
