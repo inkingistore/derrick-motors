@@ -370,20 +370,6 @@ export function handleVerification(query: Record<string, unknown>): string | nul
   return null;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function sendText(to: string, text: string, phoneNumberId?: string): Promise<any> {
-  const senderId = (phoneNumberId || NUMBER_ID || '').trim();
-  const recipient = normalizeWhatsAppPhone(to);
-  if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
-  if (!recipient) throw new Error('A valid WhatsApp recipient number is required');
-  return postWhatsAppMessage(senderId, {
-    messaging_product: 'whatsapp',
-    to: recipient,
-    type: 'text',
-    text: { body: text, preview_url: false },
-  });
-}
-
 /**
  * Sends an approved WhatsApp template message.
  *
@@ -399,6 +385,7 @@ export async function sendTemplate(
   language: string,
   parameters: string[] = [],
   phoneNumberId?: string,
+  replyToWamid?: string | null,
 ): Promise<any> {
   const senderId = (phoneNumberId || NUMBER_ID || '').trim();
   const recipient = normalizeWhatsAppPhone(to);
@@ -412,12 +399,14 @@ export async function sendTemplate(
     : undefined;
   const template: Record<string, unknown> = { name, language: { code: lang } };
   if (components) template.components = components;
-  return postWhatsAppMessage(senderId, {
+  const payload: Record<string, unknown> = {
     messaging_product: 'whatsapp',
     to: recipient,
     type: 'template',
     template,
-  });
+  };
+  if (replyToWamid) payload.context = { message_id: String(replyToWamid) };
+  return postWhatsAppMessage(senderId, payload);
 }
 export interface WhatsAppResult {
   from: string;
@@ -428,6 +417,150 @@ export interface WhatsAppResult {
   replyMessageId?: string;
   phoneNumberId?: string | null;
   employeeId?: number | null;
+}
+
+export type WhatsAppOutboundMediaType = 'image' | 'document' | 'audio';
+
+export interface WhatsAppMediaMeta {
+  id: string;
+  url: string;
+  mimeType?: string;
+  sha256?: string;
+  fileSize?: number;
+}
+
+function assertConfiguredSender(senderId: string) {
+  if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
+}
+
+export async function getMediaMetadata(mediaId: string): Promise<WhatsAppMediaMeta> {
+  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  const id = String(mediaId || '').trim();
+  if (!/^[A-Za-z0-9._-]{5,200}$/.test(id)) throw new Error('Invalid media id');
+  const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${id}`);
+  url.searchParams.set('fields', 'id,url,mime_type,sha256,file_size');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+  try {
+    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Meta media lookup returned unreadable JSON (HTTP ${response.status})`); }
+    if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta media lookup failed (HTTP ${response.status})`);
+    if (!data?.url) throw new Error('Meta media lookup did not return a download URL');
+    return {
+      id: String(data.id || id),
+      url: String(data.url),
+      mimeType: data.mime_type ? String(data.mime_type) : undefined,
+      sha256: data.sha256 ? String(data.sha256) : undefined,
+      fileSize: data.file_size !== undefined && data.file_size !== null ? Number(data.file_size) : undefined,
+    };
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('Meta media lookup timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function downloadMedia(mediaUrl: string): Promise<Buffer> {
+  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  const parsed = new URL(String(mediaUrl || ''));
+  const base = new URL(metaGraphBaseUrl());
+  const allowedHost = parsed.protocol === base.protocol && (parsed.hostname === base.hostname || parsed.hostname.endsWith('.whatsapp.net') || parsed.hostname.endsWith('.facebook.com'));
+  if (!allowedHost) throw new Error('Media URL host is not allowed');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), Math.max(apiTimeoutMs(), 30000));
+  try {
+    const response = await fetch(parsed.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    if (!response.ok) throw new Error(`Media download failed (HTTP ${response.status})`);
+    const arrayBuffer = await response.arrayBuffer();
+    return Buffer.from(arrayBuffer);
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('Media download timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function uploadMedia(input: { phoneNumberId?: string; buffer: Buffer; mimeType: string; filename: string }): Promise<{ id: string }> {
+  const senderId = (input.phoneNumberId || NUMBER_ID || '').trim();
+  assertConfiguredSender(senderId);
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', input.mimeType);
+  const bytes = Uint8Array.from(input.buffer);
+  const blob = new Blob([bytes], { type: input.mimeType });
+  form.append('file', blob, input.filename || 'upload');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), Math.max(apiTimeoutMs(), 30000));
+  try {
+    const response = await fetch(`${metaGraphBaseUrl()}/${WA_VERSION}/${senderId}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ACCESS_TOKEN}` },
+      body: form,
+      signal: controller.signal,
+    });
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Meta media upload returned unreadable JSON (HTTP ${response.status})`); }
+    if (!response.ok || data?.error || !data?.id) {
+      throw new WhatsAppApiError(data?.error?.message || `Meta media upload failed (HTTP ${response.status})`, response.status, response.status === 429);
+    }
+    return { id: String(data.id) };
+  } catch (err) {
+    if (controller.signal.aborted) throw new WhatsAppDeliveryOutcomeUnknownError('Meta media upload timed out');
+    if (err instanceof WhatsAppApiError) throw err;
+    if (err instanceof WhatsAppDeliveryOutcomeUnknownError) throw err;
+    throw new WhatsAppDeliveryOutcomeUnknownError(`Meta media upload failed: ${(err as Error).message}`);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function sendMedia(input: {
+  to: string;
+  phoneNumberId?: string;
+  mediaType: WhatsAppOutboundMediaType;
+  mediaId: string;
+  caption?: string;
+  filename?: string;
+  replyToWamid?: string | null;
+}): Promise<any> {
+  const senderId = (input.phoneNumberId || NUMBER_ID || '').trim();
+  const recipient = normalizeWhatsAppPhone(input.to);
+  if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
+  if (!recipient) throw new Error('A valid WhatsApp recipient number is required');
+  const mediaId = String(input.mediaId || '').trim();
+  if (!mediaId) throw new Error('A WhatsApp media id is required');
+  const payload: Record<string, unknown> = {
+    messaging_product: 'whatsapp',
+    to: recipient,
+    type: input.mediaType,
+  };
+  if (input.replyToWamid) payload.context = { message_id: String(input.replyToWamid) };
+  if (input.mediaType === 'image') {
+    payload.image = { id: mediaId, ...(input.caption ? { caption: String(input.caption) } : {}) };
+  } else if (input.mediaType === 'audio') {
+    payload.audio = { id: mediaId };
+  } else {
+    payload.document = { id: mediaId, ...(input.caption ? { caption: String(input.caption) } : {}), ...(input.filename ? { filename: String(input.filename) } : {}) };
+  }
+  return postWhatsAppMessage(senderId, payload);
+}
+
+export async function sendText(to: string, text: string, phoneNumberId?: string, replyToWamid?: string | null): Promise<any> {
+  const senderId = (phoneNumberId || NUMBER_ID || '').trim();
+  const recipient = normalizeWhatsAppPhone(to);
+  if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
+  if (!recipient) throw new Error('A valid WhatsApp recipient number is required');
+  const payload: Record<string, unknown> = {
+    messaging_product: 'whatsapp',
+    to: recipient,
+    type: 'text',
+    text: { body: text, preview_url: false },
+  };
+  if (replyToWamid) payload.context = { message_id: String(replyToWamid) };
+  return postWhatsAppMessage(senderId, payload);
 }
 
 export async function handleStatusUpdates(body: unknown): Promise<void> {

@@ -122,8 +122,14 @@ adminAuthRouter.put('/preferences', requireAdmin, async (req, res) => {
 adminAuthRouter.post('/employee-login', async (req, res) => {
   try {
     const ip = clientIp(req);
-    const limit = await consumeRateLimit(`employee-login:${ip}`, config.auth.loginMaxAttempts, config.auth.loginWindowMs);
-    if (!limit.allowed) return res.status(429).json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
+    // Rate limiting is best-effort: if the counter store is unavailable we must
+    // still let a legitimate employee in rather than turning every login into a 500.
+    try {
+      const limit = await consumeRateLimit(`employee-login:${ip}`, config.auth.loginMaxAttempts, config.auth.loginWindowMs);
+      if (!limit.allowed) return res.status(429).json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
+    } catch (limitErr) {
+      console.error('[admin.employee-login] rate limit unavailable:', (limitErr as Error).message);
+    }
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
     if (!email || !password || email.length > 200 || password.length > 200) return res.status(400).json({ error: 'Email and password are required' });

@@ -235,92 +235,168 @@
                 </section>
 
                 <!-- ===== Official WhatsApp Business Inbox ===== -->
-                <section class="view" id="view-whatsapp" hidden>
-                    <div class="view-head"><div><h2>WhatsApp Inbox</h2><p class="muted">Shared team inbox for authorized sales and operations employees.</p></div><div class="view-actions"><button class="btn-ghost" id="waRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button></div></div>
-                    <div class="wa-connection-bar" role="status" aria-live="polite">
-                        <div class="wa-connection-main">
-                            <span class="wa-connection-icon" aria-hidden="true"><i class="fab fa-whatsapp"></i></span>
-                            <div class="wa-connection-copy">
-                                <strong>WhatsApp Connection</strong>
+                <section class="view wa-view" id="view-whatsapp" hidden>
+                    <div class="view-head wa-view-head">
+                        <div>
+                            <h2>WhatsApp Inbox</h2>
+                            <p class="muted">Shared team inbox for Derrick Motors sales and operations.</p>
+                        </div>
+                        <div class="view-actions wa-view-actions">
+                            <div class="wa-connection-pill" role="status" aria-live="polite">
+                                <span class="wa-connection-dot" id="waConnectionDot"></span>
                                 <span id="waConnectionStatus" class="status-pill">Checking...</span>
                             </div>
+                            <button type="button" class="btn-ghost btn-sm wa-diagnostics-toggle" id="waDiagnosticsToggle" aria-expanded="false" aria-controls="waDiagnostics"><span>Diagnostics</span> <i class="fas fa-chevron-down" aria-hidden="true"></i></button>
+                            <button class="btn-ghost" id="waRefreshBtn"><i class="fas fa-rotate"></i> Refresh</button>
                         </div>
-                        <button type="button" class="btn-ghost btn-sm wa-diagnostics-toggle" id="waDiagnosticsToggle" aria-expanded="false" aria-controls="waDiagnostics"><span>View diagnostics</span> <i class="fas fa-chevron-down" aria-hidden="true"></i></button>
                     </div>
                     <details class="wa-diagnostics" id="waDiagnostics">
                         <summary class="wa-diagnostics-summary">WhatsApp diagnostics</summary>
                         <div id="waConnectionDetails" class="wa-diagnostics-body muted small">Loading integration status...</div>
                     </details>
-                    <div class="wa-inbox-layout">
-                        <!-- LEFT PANEL: Conversations -->
-                        <div class="wa-panel wa-panel-left">
-                            <div class="wa-panel-head"><h3>Conversations</h3><span id="waConversationCount" class="muted small"></span></div>
-                            <div class="wa-search-bar">
-                                <input type="search" id="waConversationSearch" placeholder="Search by name or phone" aria-label="Search conversations" style="flex:1">
+
+                    <div class="wa-workspace" id="waWorkspace">
+                        <!-- LEFT: conversations -->
+                        <aside class="wa-pane wa-pane-list" aria-label="Conversations">
+                            <div class="wa-pane-head">
+                                <div class="wa-pane-head-top">
+                                    <div>
+                                        <p class="wa-eyebrow">Derrick Motors</p>
+                                        <h3 class="wa-pane-title">WhatsApp</h3>
+                                    </div>
+                                    <div class="wa-pane-head-actions">
+                                        <span id="waConversationCount" class="muted small"></span>
+                                    </div>
+                                </div>
+                                <div class="wa-search-bar">
+                                    <label class="wa-search-input-wrap" aria-label="Search conversations">
+                                        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+                                        <input type="search" id="waConversationSearch" placeholder="Search name or phone" aria-label="Search by name or phone">
+                                    </label>
+                                </div>
+                                <div class="wa-filter-bar" role="tablist" aria-label="Conversation filters">
+                                    <button type="button" class="wa-filter-chip is-active" data-wa-filter="all">All</button>
+                                    <button type="button" class="wa-filter-chip" data-wa-filter="unread">Unread</button>
+                                    <button type="button" class="wa-filter-chip" data-wa-filter="assigned">Assigned to me</button>
+                                    <button type="button" class="wa-filter-chip" data-wa-filter="ai">AI handling</button>
+                                    <button type="button" class="wa-filter-chip" data-wa-filter="human">Human handling</button>
+                                </div>
+                                <div class="wa-label-filter-row">
+                                    <select id="waLabelFilter" aria-label="Filter by label" class="wa-label-filter">
+                                        <option value="">All labels</option>
+                                    </select>
+                                </div>
                             </div>
-                            <div class="wa-filter-bar">
-                                <button type="button" class="btn-ghost btn-sm wa-filter-btn is-active" data-wa-filter="all">All</button>
-                                <button type="button" class="btn-ghost btn-sm wa-filter-btn" data-wa-filter="unread">Unread</button>
-                                <button type="button" class="btn-ghost btn-sm wa-filter-btn" data-wa-filter="assigned">Assigned to me</button>
-                                <button type="button" class="btn-ghost btn-sm wa-filter-btn" data-wa-filter="unassigned">Unassigned</button>
-                            </div>
-                            <div id="waConversationList" class="list-stack wa-conversation-list"></div>
+                            <div id="waConversationList" class="wa-conversation-list" role="listbox" aria-label="Conversation list"></div>
                             <div class="wa-pagination">
                                 <button type="button" class="btn-ghost btn-sm" id="waConvPrevBtn" disabled>Prev</button>
                                 <span id="waConvPageInfo" class="muted small"></span>
                                 <button type="button" class="btn-ghost btn-sm" id="waConvNextBtn" disabled>Next</button>
                             </div>
-                        </div>
-                        <!-- CENTER PANEL: Chat -->
-                        <div class="wa-panel wa-panel-center">
-                            <div class="wa-panel-head">
+                        </aside>
+
+                        <!-- CENTER: chat -->
+                        <main class="wa-pane wa-pane-chat" aria-label="Active conversation">
+                            <div class="wa-chat-head">
+                                <button type="button" class="btn-ghost wa-mobile-back" id="waMobileBackBtn" aria-label="Back to conversations"><i class="fas fa-arrow-left"></i></button>
                                 <div class="wa-thread-heading">
                                     <span class="wa-avatar" id="waThreadAvatar" aria-hidden="true"><i class="fas fa-user"></i></span>
-                                    <div><h3 id="waThreadTitle">Select a conversation</h3><span id="waThreadSubtitle" class="muted small">Choose a customer to view messages</span></div>
+                                    <div class="wa-thread-heading-copy">
+                                        <div class="wa-thread-title-row">
+                                            <h3 id="waThreadTitle">Select a conversation</h3>
+                                            <span id="waHandlingStatus" class="status-pill wa-handling-pill is-ai">AI handling</span>
+                                        </div>
+                                        <span id="waThreadSubtitle" class="muted small">Choose a customer to view messages</span>
+                                    </div>
                                 </div>
-                                <span id="waHandlingStatus" class="status-pill wa-handling-pill is-ai">AI handling</span>
+                                <div class="wa-chat-head-actions">
+                                    <button type="button" class="btn-ghost btn-sm" id="waOpenContactBtn" aria-label="Contact details"><i class="fas fa-circle-info"></i><span class="hide-sm">Details</span></button>
+                                </div>
                             </div>
                             <div id="waThreadMeta" class="wa-thread-meta"></div>
+                            <div id="waReplyContext" class="wa-reply-context" hidden></div>
                             <div id="waThread" class="wa-thread">
                                 <div class="wa-thread-empty"><i class="fab fa-whatsapp" aria-hidden="true"></i><strong>No conversation selected</strong><span>Choose a customer on the left to read the thread and reply.</span></div>
                             </div>
                             <div class="wa-composer">
-                                <div class="disc-inline-form">
+                                <div id="waComposerNotice" class="wa-composer-note">Free-form replies are available only within 24 hours of the customer's last message. Outside that window, use an approved template.</div>
+                                <div id="waReplyContextBar" class="wa-reply-context" hidden></div>
+                                <div id="waAttachmentPreview" class="wa-attachment-preview" hidden></div>
+                                <div class="wa-composer-row">
+                                    <button type="button" class="btn-ghost wa-composer-icon" id="waAttachBtn" title="Attach image, document, or audio" aria-label="Attach file"><i class="fas fa-paperclip"></i></button>
                                     <textarea id="waReplyInput" rows="2" placeholder="Select a conversation to reply" aria-label="Reply message" disabled></textarea>
-                                    <button type="button" class="btn-primary" id="waReplyBtn" disabled><i class="fas fa-paper-plane"></i> Send</button>
+                                    <button type="button" class="btn-primary wa-send-btn" id="waReplyBtn" disabled><i class="fas fa-paper-plane"></i> Send</button>
                                 </div>
-                                <div class="disc-inline-form">
+                                <div class="wa-template-row">
                                     <select id="waReplyTemplate" aria-label="Approved WhatsApp template"><option value="">Choose approved template</option></select>
                                     <input type="text" id="waReplyTemplateParams" placeholder="Body parameters, separated by |" aria-label="Template body parameters" disabled>
                                     <button type="button" class="btn-ghost" id="waSendTemplateBtn" disabled><i class="fas fa-file-lines"></i> Send template</button>
                                 </div>
-                                <p class="wa-composer-note">Free-form replies are available only within 24 hours of the customer's last message. Outside that window, use a Meta-approved template.</p>
-                                <div class="wa-composer-secondary">
-                                    <button type="button" class="btn-ghost btn-sm" id="waTakeoverBtn" disabled><i class="fas fa-user-check"></i> Take over (human)</button>
-                                    <button type="button" class="btn-ghost btn-sm" id="waResumeAiBtn" disabled><i class="fas fa-robot"></i> Resume AI</button>
-                                </div>
+                                <input type="file" id="waAttachmentInput" hidden accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,audio/ogg,audio/mpeg,audio/mp4,audio/aac,audio/amr,audio/opus,audio/webm,.pdf,.doc,.docx,.xls,.xlsx,.txt,.jpg,.jpeg,.png,.webp,.ogg,.mp3,.m4a,.aac,.amr,.opus,.webm">
                             </div>
-                        </div>
-                        <!-- RIGHT PANEL: Customer details -->
-                        <div class="wa-panel wa-panel-right">
-                            <details class="wa-section" open>
-                                <summary class="wa-section-summary">Customer details</summary>
-                                <div id="waCustomerDetails" class="list-stack"><span class="settings-status">Select a conversation to view details.</span></div>
-                            </details>
-                            <details class="wa-section" open>
-                                <summary class="wa-section-summary">Internal notes</summary>
-                                <div id="waConversationNotes" class="list-stack"></div>
-                                <div class="wa-note-form">
-                                    <textarea id="waNoteInput" rows="2" placeholder="Add an internal note" aria-label="Internal note"></textarea>
-                                    <button type="button" class="btn-primary btn-sm" id="waNoteSaveBtn"><i class="fas fa-note-sticky"></i> Add note</button>
+                        </main>
+
+                        <!-- RIGHT: contact/CRM details -->
+                        <aside class="wa-pane wa-pane-details" aria-label="Contact details">
+                            <div class="wa-pane-head wa-details-head">
+                                <div>
+                                    <p class="wa-eyebrow">Contact info</p>
+                                    <h3 class="wa-pane-title">Customer</h3>
                                 </div>
-                            </details>
-                            <details class="wa-section">
-                                <summary class="wa-section-summary">Transfer history</summary>
-                                <div id="waTransferHistory" class="list-stack"></div>
-                            </details>
-                        </div>
+                                <button type="button" class="btn-ghost btn-sm" id="waCloseDetailsBtn" aria-label="Close details"><i class="fas fa-xmark"></i></button>
+                            </div>
+                            <div class="wa-details-body">
+                                <div id="waCustomerDetails" class="list-stack"><span class="settings-status">Select a conversation to view details.</span></div>
+
+                                <details class="wa-section" open>
+                                    <summary class="wa-section-summary">Internal notes</summary>
+                                    <div id="waConversationNotes" class="list-stack"></div>
+                                    <div class="wa-note-form">
+                                        <textarea id="waNoteInput" rows="2" placeholder="Add an internal note (staff only)" aria-label="Internal note"></textarea>
+                                        <button type="button" class="btn-primary btn-sm" id="waNoteSaveBtn"><i class="fas fa-note-sticky"></i> Add note</button>
+                                    </div>
+                                </details>
+
+                                <details class="wa-section">
+                                    <summary class="wa-section-summary">AI / Human handling</summary>
+                                    <div class="wa-handover-card">
+                                        <p class="muted small" id="waHandoverText">AI handling status will appear here.</p>
+                                        <div class="wa-composer-secondary">
+                                            <button type="button" class="btn-ghost btn-sm" id="waTakeoverBtn" disabled><i class="fas fa-user-check"></i> Take over</button>
+                                            <button type="button" class="btn-primary btn-sm" id="waResumeAiBtn" disabled><i class="fas fa-robot"></i> Resume AI</button>
+                                        </div>
+                                    </div>
+                                </details>
+
+                                <details class="wa-section">
+                                    <summary class="wa-section-summary">Transfer / assignment</summary>
+                                    <div class="wa-transfer-form">
+                                        <select id="waTransferEmployee" aria-label="Assign employee"><option value="">Select employee</option></select>
+                                        <input type="text" id="waTransferReason" placeholder="Reason (optional)" aria-label="Transfer reason">
+                                        <button type="button" class="btn-ghost btn-sm" id="waTransferBtn"><i class="fas fa-right-left"></i> Assign / transfer</button>
+                                    </div>
+                                    <div id="waTransferHistory" class="list-stack" style="margin-top:10px"></div>
+                                </details>
+
+                                <details class="wa-section" open>
+                                    <summary class="wa-section-summary">Labels</summary>
+                                    <div id="waLabelsArea" class="wa-labels-area">
+                                        <div id="waConversationLabels" class="wa-label-chips"></div>
+                                        <div class="wa-label-assign-row">
+                                            <select id="waLabelAssignSelect" aria-label="Assign label"><option value="">Assign label...</option></select>
+                                            <button type="button" class="btn-ghost btn-sm" id="waLabelAssignBtn">Add</button>
+                                        </div>
+                                        <div class="wa-label-create-row">
+                                            <input type="text" id="waNewLabelName" placeholder="New label name" aria-label="New label name" maxlength="40">
+                                            <button type="button" class="btn-ghost btn-sm" id="waCreateLabelBtn">Create</button>
+                                        </div>
+                                        <div id="waLabelManager" class="wa-label-manager"></div>
+                                    </div>
+                                </details>
+                            </div>
+                        </aside>
                     </div>
+
                     <!-- Secondary panels (collapsed by default) -->
                     <details class="wa-secondary" style="margin-top:16px">
                         <summary class="btn-ghost" style="cursor:pointer"><i class="fas fa-gear"></i> WhatsApp settings &amp; diagnostics</summary>
@@ -350,7 +426,7 @@
                     </details>
                 </section>
 
-<!-- ===== Vehicle Inventory ===== -->
+                <!-- ===== Vehicle Inventory ===== -->
                 <section class="view" id="view-inventory" hidden>
                     <div class="view-head">
                         <div>

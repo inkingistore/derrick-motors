@@ -77,7 +77,7 @@ describe('WhatsApp routing security completion', () => {
     await whatsappInbox.record({ wamid: 'wamid.shared-window', phone: conv.customerPhone, direction: 'inbound', body: 'Hello', phoneNumberId: numberB.phoneNumberId, employeeId: empB.id });
     vi.mocked(whatsappService.sendText).mockResolvedValueOnce({ messages: [{ id: 'wamid.shared-reply' }] } as any);
     await agentA.post(`/api/whatsapp/conversations/${conv.id}/reply`).set('Idempotency-Key', 'shared-reply-test-key-0001').send({ body: 'Shared team reply' }).expect(201);
-    expect(whatsappService.sendText).toHaveBeenCalledWith(conv.customerPhone, 'Shared team reply', numberB.phoneNumberId);
+    expect(whatsappService.sendText).toHaveBeenCalledWith(conv.customerPhone, 'Shared team reply', numberB.phoneNumberId, null);
     expect(whatsappService.sendText).toHaveBeenCalledTimes(1);
     await agentA.post(`/api/whatsapp/conversations/${conv.id}/reply`).set('Idempotency-Key', 'shared-reply-test-key-0001').send({ body: 'Shared team reply' }).expect(200);
     expect(whatsappService.sendText).toHaveBeenCalledTimes(1);
@@ -242,7 +242,7 @@ describe('WhatsApp routing security completion', () => {
     const owner = await ownerAgent();
 
     const response = await owner.post(`/api/whatsapp/conversations/${conversation.id}/template`).set('Idempotency-Key', 'template-reply-test-key-0001').send({ name: 'approved_reply', language: 'en', parameters: ['Hello'] }).expect(201);
-    expect(vi.mocked(whatsappService.sendTemplate)).toHaveBeenCalledWith('+250700000013', 'approved_reply', 'en', ['Hello'], number.phoneNumberId);
+    expect(vi.mocked(whatsappService.sendTemplate)).toHaveBeenCalledWith('+250700000013', 'approved_reply', 'en', ['Hello'], number.phoneNumberId, null);
     expect(response.body.message.messageType).toBe('template');
   });
 
@@ -269,7 +269,7 @@ describe('WhatsApp routing security completion', () => {
       .send({ body: 'Repaired reply' })
       .expect(201);
 
-    expect(whatsappService.sendText).toHaveBeenCalledWith(conversation.customerPhone, 'Repaired reply', number.phoneNumberId);
+    expect(whatsappService.sendText).toHaveBeenCalledWith(conversation.customerPhone, 'Repaired reply', number.phoneNumberId, null);
     expect((await whatsappConversations.get(conversation.id))?.phoneNumberId).toBe(number.phoneNumberId);
 
     const thread = await owner.get(`/api/whatsapp/conversations/${conversation.id}/messages`).expect(200);

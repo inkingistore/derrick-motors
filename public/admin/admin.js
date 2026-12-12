@@ -193,7 +193,7 @@ async function api(url, options = {}) {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-            if (res.status === 401 && !url.includes('/api/admin/login') && !url.includes('/api/admin/me')) {
+            if (res.status === 401 && !url.includes('/api/admin/login') && !url.includes('/api/admin/employee-login') && !url.includes('/api/admin/me')) {
                 $('#loginScreen').style.display = 'flex';
                 $('#dashboard').style.display = 'none';
                 throw new Error('Session expired — please sign in again');
@@ -3443,37 +3443,27 @@ function initLoans() {
 async function loadWhatsAppInbox() {
     const rows = $('#waMessageRows');
     const status = $('#waConnectionStatus');
+    const dot = $('#waConnectionDot');
     const details = $('#waConnectionDetails');
-    if (!rows) return;
     try {
         const [connection, history] = await Promise.all([
             api('/api/whatsapp/status'),
-            api(`/api/whatsapp/messages?limit=200${$('#waPhoneFilter')?.value.trim() ? `&phone=${encodeURIComponent($('#waPhoneFilter').value.trim())}` : ''}`)
+            api('/api/whatsapp/messages?limit=200' + ($('#waPhoneFilter')?.value.trim() ? '&phone=' + encodeURIComponent($('#waPhoneFilter').value.trim()) : ''))
         ]);
         const ready = Boolean(connection.configured && connection.signatureConfigured);
-        if (status) { status.textContent = ready ? 'Connected & signed' : 'Needs configuration'; status.className = `status-pill ${ready ? 'status-active' : 'status-pending'}`; }
-        if (details) details.textContent = connection.missing?.length ? `Missing server settings: ${connection.missing.join(', ')}` : 'Meta Cloud API credentials are present. Webhook signature verification is enabled.';
+        if (status) { status.textContent = ready ? 'Connected' : 'Needs setup'; status.className = 'status-pill ' + (ready ? 'status-active' : 'status-pending'); }
+        if (dot) dot.className = 'wa-connection-dot ' + (ready ? 'ok' : 'warn');
+        if (details) details.textContent = connection.missing?.length ? 'Missing server settings: ' + connection.missing.join(', ') : 'Meta Cloud API credentials are present. Webhook signature verification is enabled.';
         const diagnostics = $('#waDiagnostics');
-        if (diagnostics && !ready) {
-            diagnostics.open = true;
-            const toggle = $('#waDiagnosticsToggle');
-            if (toggle) {
-                toggle.setAttribute('aria-expanded', 'true');
-                const icon = toggle.querySelector('i');
-                if (icon) icon.className = 'fas fa-chevron-up';
-                const label = toggle.querySelector('span');
-                if (label) label.textContent = 'Hide diagnostics';
-            }
-        }
+        if (diagnostics && !ready) diagnostics.open = true;
         const messages = history.messages || [];
         await loadAmbiguousWebhookEvents();
-        rows.innerHTML = messages.length ? messages.map(m => `<tr><td>${escapeHtml(new Date(m.createdAt).toLocaleString())}</td><td>${escapeHtml(m.phone)}</td><td>${m.direction === 'inbound' ? 'Incoming' : 'Outgoing'}</td><td class="wa-message-cell">${escapeHtml(m.body)}</td><td>${escapeHtml(m.deliveryStatus)}</td></tr>`).join('') : '<tr><td colspan="5">No WhatsApp messages recorded yet.</td></tr>';
+        if (rows) rows.innerHTML = messages.length ? messages.map(m => '<tr><td>' + escapeHtml(new Date(m.createdAt).toLocaleString()) + '</td><td>' + escapeHtml(m.phone) + '</td><td>' + (m.direction === 'inbound' ? 'Incoming' : 'Outgoing') + '</td><td class="wa-message-cell">' + escapeHtml(m.body) + '</td><td>' + escapeHtml(m.deliveryStatus) + '</td></tr>').join('') : '<tr><td colspan="5">No WhatsApp messages recorded yet.</td></tr>';
     } catch (err) {
-        rows.innerHTML = `<tr><td colspan="5">${escapeHtml(err.message || 'Could not load WhatsApp inbox')}</td></tr>`;
+        if (rows) rows.innerHTML = '<tr><td colspan="5">' + escapeHtml(err.message || 'Could not load WhatsApp inbox') + '</td></tr>';
         if (status) status.textContent = 'Unavailable';
+        if (dot) dot.className = 'wa-connection-dot warn';
     }
-    // Refreshing the inbox must not lock the composer for an already selected
-    // conversation. Only the no-selection state disables writing.
     if (selectedWhatsAppConversation) enableWhatsAppComposer();
     else disableWhatsAppComposer();
     ensureWhatsAppRealtime();
@@ -3483,34 +3473,40 @@ function disableWhatsAppComposer() {
     const input = $('#waReplyInput');
     const btn = $('#waReplyBtn');
     const templateBtn = $('#waSendTemplateBtn');
+    const tpl = $('#waReplyTemplate');
+    const params = $('#waReplyTemplateParams');
     const takeover = $('#waTakeoverBtn');
     const resume = $('#waResumeAiBtn');
-    const thread = $('#waThread');
-    const title = $('#waThreadTitle');
-    if (input) { input.disabled = true; input.placeholder = 'Select a conversation to reply'; }
+    if (input) { input.disabled = true; input.placeholder = 'Select a conversation to reply'; input.value = ''; }
     if (btn) btn.disabled = true;
     if (templateBtn) templateBtn.disabled = true;
+    if (tpl) tpl.disabled = true;
+    if (params) { params.disabled = true; params.value = ''; }
     if (takeover) takeover.disabled = true;
     if (resume) resume.disabled = true;
-    if (title) title.textContent = 'Select a conversation';
-    const subtitle = $('#waThreadSubtitle');
-    if (subtitle) subtitle.textContent = 'Choose a customer to view messages';
-    const meta = $('#waThreadMeta');
-    if (meta) meta.innerHTML = '';
+    const title = $('#waThreadTitle'); if (title) title.textContent = 'Select a conversation';
+    const subtitle = $('#waThreadSubtitle'); if (subtitle) subtitle.textContent = 'Choose a customer to view messages';
+    const meta = $('#waThreadMeta'); if (meta) { meta.innerHTML = ''; meta.style.display = 'none'; }
+    const avatar = $('#waThreadAvatar'); if (avatar) avatar.textContent = '?';
+    const handling = $('#waHandlingStatus'); if (handling) { handling.textContent = 'AI handling'; handling.className = 'status-pill wa-handling-pill is-ai'; }
+    const thread = $('#waThread');
     if (thread) thread.innerHTML = '<div class="wa-thread-empty"><i class="fab fa-whatsapp" aria-hidden="true"></i><strong>No conversation selected</strong><span>Choose a customer on the left to read the thread and reply.</span></div>';
+    const details = $('#waCustomerDetails'); if (details) details.innerHTML = '<span class="settings-status">Select a conversation to view details.</span>';
+    const notes = $('#waConversationNotes'); if (notes) notes.innerHTML = '';
+    const history = $('#waTransferHistory'); if (history) history.innerHTML = '';
 }
 
 function enableWhatsAppComposer() {
     const input = $('#waReplyInput');
     const btn = $('#waReplyBtn');
     const templateBtn = $('#waSendTemplateBtn');
-    const takeover = $('#waTakeoverBtn');
-    const resume = $('#waResumeAiBtn');
+    const tpl = $('#waReplyTemplate');
+    const params = $('#waReplyTemplateParams');
     if (input) { input.disabled = false; input.placeholder = 'Reply to customer'; }
     if (btn) btn.disabled = false;
     if (templateBtn) templateBtn.disabled = false;
-    if (takeover) takeover.disabled = true;
-    if (resume) resume.disabled = true;
+    if (tpl) tpl.disabled = false;
+    if (params) params.disabled = false;
 }
 
 function syncWhatsAppHandlingButtons(mode) {
@@ -3518,6 +3514,14 @@ function syncWhatsAppHandlingButtons(mode) {
     const resume = $('#waResumeAiBtn');
     if (takeover) takeover.disabled = mode === 'human';
     if (resume) resume.disabled = mode !== 'human';
+    const handling = $('#waHandlingStatus');
+    if (handling) {
+        const human = mode === 'human';
+        handling.textContent = human ? 'Human handling' : 'AI handling';
+        handling.className = 'status-pill wa-handling-pill ' + (human ? 'is-human' : 'is-ai');
+    }
+    const handover = $('#waHandoverText');
+    if (handover) handover.textContent = mode === 'human' ? 'A staff member is handling this conversation. AI replies are paused until someone resumes AI.' : 'AI is handling this conversation. Take over when a human needs to reply manually.';
 }
 
 async function loadAmbiguousWebhookEvents() {
@@ -3526,43 +3530,42 @@ async function loadAmbiguousWebhookEvents() {
     try {
         const data = await api('/api/whatsapp/webhook-events/ambiguous');
         const events = data.events || [];
-        box.innerHTML = events.length ? events.map((event) => `<div class="list-row"><div class="row-main"><div class="row-title">Webhook event #${Number(event.id)} · ${escapeHtml(event.status)}</div><div class="row-meta">Received ${escapeHtml(event.receivedAt || '')} · Attempts ${Number(event.attempts || 0)}</div><div class="muted small">${escapeHtml(event.errorMessage || 'Processing outcome unknown')}</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-event-review="${Number(event.id)}">Mark reviewed</button></div></div>`).join('') : '<span class="settings-status">No webhook events require review.</span>';
+        box.innerHTML = events.length ? events.map((event) => '<div class="list-row"><div class="row-main"><div class="row-title">Webhook event #' + Number(event.id) + ' - ' + escapeHtml(event.status) + '</div><div class="row-meta">Received ' + escapeHtml(event.receivedAt || '') + ' - Attempts ' + Number(event.attempts || 0) + '</div><div class="muted small">' + escapeHtml(event.errorMessage || 'Processing outcome unknown') + '</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-event-review="' + Number(event.id) + '">Mark reviewed</button></div></div>').join('') : '<span class="settings-status">No webhook events require review.</span>';
         box.querySelectorAll('[data-wa-event-review]').forEach((button) => button.addEventListener('click', async () => {
             const note = prompt('Record how you reviewed this event. Do not choose resend unless you have independently confirmed the previous reply was not sent.', 'Checked WhatsApp inbox and Meta delivery status; handled manually');
             if (!note?.trim()) return;
             try {
-                await api(`/api/whatsapp/webhook-events/${Number(button.dataset.waEventReview)}/review`, { method: 'POST', body: JSON.stringify({ note }) });
+                await api('/api/whatsapp/webhook-events/' + Number(button.dataset.waEventReview) + '/review', { method: 'POST', body: JSON.stringify({ note }) });
                 showToast('Webhook event marked reviewed. No message was resent.');
                 await loadAmbiguousWebhookEvents();
             } catch (err) { showToast(err.message || 'Could not review webhook event', 'error'); }
         }));
     } catch (err) {
-        box.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load webhook review events')}</span>`;
+        box.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load webhook review events') + '</span>';
     }
     const manualBox = $('#waManualSendReviewEvents');
     if (!manualBox || !currentSession.isAdmin) return;
     try {
         const data = await api('/api/whatsapp/manual-sends/ambiguous');
         const events = data.events || [];
-        manualBox.innerHTML = events.length ? events.map((event) => `<div class="list-row"><div class="row-main"><div class="row-title">Manual ${escapeHtml(event.messageType)} send #${Number(event.id)} · ${escapeHtml(event.status)}</div><div class="row-meta">Conversation #${Number(event.conversationId)} · ${escapeHtml(event.recipientPhone)} · ${escapeHtml(event.createdAt || '')}</div><div class="muted small">${escapeHtml(event.errorMessage || 'Delivery outcome unknown')}${event.wamid ? ` · Meta ID ${escapeHtml(event.wamid)}` : ''}</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-manual-review="${Number(event.id)}">Mark reviewed</button></div></div>`).join('') : '<span class="settings-status">No manual sends require review.</span>';
+        manualBox.innerHTML = events.length ? events.map((event) => '<div class="list-row"><div class="row-main"><div class="row-title">Manual ' + escapeHtml(event.messageType) + ' send #' + Number(event.id) + ' - ' + escapeHtml(event.status) + '</div><div class="row-meta">Conversation #' + Number(event.conversationId) + ' - ' + escapeHtml(event.recipientPhone) + ' - ' + escapeHtml(event.createdAt || '') + '</div><div class="muted small">' + escapeHtml(event.errorMessage || 'Delivery outcome unknown') + (event.wamid ? ' - Meta ID ' + escapeHtml(event.wamid) : '') + '</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-manual-review="' + Number(event.id) + '">Mark reviewed</button></div></div>').join('') : '<span class="settings-status">No manual sends require review.</span>';
         manualBox.querySelectorAll('[data-wa-manual-review]').forEach((button) => button.addEventListener('click', async () => {
             const note = prompt('Record how you verified this manual send. Marking reviewed does not resend it.', 'Checked WhatsApp conversation and Meta delivery status');
             if (!note?.trim()) return;
             try {
-                await api(`/api/whatsapp/manual-sends/${Number(button.dataset.waManualReview)}/review`, { method: 'POST', body: JSON.stringify({ note }) });
+                await api('/api/whatsapp/manual-sends/' + Number(button.dataset.waManualReview) + '/review', { method: 'POST', body: JSON.stringify({ note }) });
                 showToast('Manual send marked reviewed. No message was resent.');
                 await loadAmbiguousWebhookEvents();
             } catch (err) { showToast(err.message || 'Could not review manual send', 'error'); }
         }));
     } catch (err) {
-        manualBox.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load manual send review events')}</span>`;
+        manualBox.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load manual send review events') + '</span>';
     }
 }
 
 let selectedWhatsAppConversation = null;
 let waConversationListToken = 0;
 let waSelectedConversationToken = 0;
-
 let waConversationFilter = 'all';
 let waConversationSearch = '';
 let waConversationOffset = 0;
@@ -3570,42 +3573,27 @@ const waConversationPageSize = 50;
 let waConversationsCache = [];
 let waLastConversationsSignature = '';
 let waLastThreadSignature = '';
-let waThreadScrollTop = 0;
 let waThreadRefreshToken = 0;
-
+let waReplyToMessage = null; // {id, wamid, preview, direction, messageType}
+let waPendingAttachment = null; // {file, url, kind}
+let waLabelsCache = [];
+let waLabelFilterId = '';
 const WA_SELECTED_CONVERSATION_KEY = 'waSelectedConversation';
 
 function readStoredWhatsAppConversation() {
-    try {
-        const id = Number(sessionStorage.getItem(WA_SELECTED_CONVERSATION_KEY));
-        return Number.isSafeInteger(id) && id > 0 ? id : null;
-    } catch (_) {
-        return null;
-    }
+    try { const id = Number(sessionStorage.getItem(WA_SELECTED_CONVERSATION_KEY)); return Number.isSafeInteger(id) && id > 0 ? id : null; } catch (_) { return null; }
 }
-
 function storeWhatsAppConversation(id) {
-    try {
-        if (id) sessionStorage.setItem(WA_SELECTED_CONVERSATION_KEY, String(id));
-        else sessionStorage.removeItem(WA_SELECTED_CONVERSATION_KEY);
-    } catch (_) { /* storage can be unavailable in private mode; selection still works for this page */ }
+    try { if (id) sessionStorage.setItem(WA_SELECTED_CONVERSATION_KEY, String(id)); else sessionStorage.removeItem(WA_SELECTED_CONVERSATION_KEY); } catch (_) {}
 }
 
-// The Inbox should never look like an empty chat after it finishes loading. On
-// first open (or a reload) restore the conversation this tab last viewed, or
-// fall back to the most recent one. Auto-opening must not clear an unread badge.
 function selectStoredOrFirstWhatsAppConversation() {
     if (selectedWhatsAppConversation) return;
     const view = document.getElementById('view-whatsapp');
     if (!view || view.hidden) return;
     const stored = readStoredWhatsAppConversation();
-    const storedConversation = stored
-        ? waConversationsCache.find((conversation) => Number(conversation.id) === stored)
-        : null;
-    if (storedConversation) {
-        loadWhatsAppConversation(stored, { markRead: true, persist: true });
-        return;
-    }
+    const storedConversation = stored ? waConversationsCache.find((c) => Number(c.id) === stored) : null;
+    if (storedConversation) { loadWhatsAppConversation(stored, { markRead: true, persist: true }); return; }
     const first = waConversationsCache[0];
     if (first) loadWhatsAppConversation(Number(first.id), { markRead: false, persist: false });
 }
@@ -3614,38 +3602,31 @@ function whatsAppShortTime(value) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '';
     const now = new Date();
-    if (date.toDateString() === now.toDateString()) {
-        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    }
-    const yesterday = new Date(now);
-    yesterday.setDate(now.getDate() - 1);
+    if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
     if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
     return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
-
 function whatsAppDayLabel(value) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '';
     const now = new Date();
     if (date.toDateString() === now.toDateString()) return 'Today';
-    const yesterday = new Date(now);
-    yesterday.setDate(now.getDate() - 1);
+    const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
     if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
     const options = { weekday: 'short', month: 'short', day: 'numeric' };
     if (date.getFullYear() !== now.getFullYear()) options.year = 'numeric';
     return date.toLocaleDateString([], options);
 }
-
 function whatsAppDeliveryMeta(status) {
     const value = String(status || '').toLowerCase();
     if (['failed', 'error', 'undelivered'].includes(value)) return { icon: 'fa-circle-exclamation', label: 'Failed', failed: true };
-    if (value === 'read') return { icon: 'fa-check-double', label: 'Read' };
+    if (value === 'read') return { icon: 'fa-check-double', label: 'Read', read: true };
     if (value === 'delivered') return { icon: 'fa-check-double', label: 'Delivered' };
     if (['sent', 'accepted', 'received'].includes(value)) return { icon: 'fa-check', label: value === 'received' ? 'Received' : 'Sent' };
     if (['pending', 'queued', 'sending'].includes(value)) return { icon: 'fa-clock', label: 'Pending' };
     return { icon: 'fa-check', label: value ? value.replace(/_/g, ' ') : 'Sent' };
 }
-
 function setWhatsAppConversationSelection(id) {
     const target = Number(id);
     document.querySelectorAll('[data-wa-conversation]').forEach((row) => {
@@ -3654,47 +3635,152 @@ function setWhatsAppConversationSelection(id) {
         row.setAttribute('aria-pressed', selected ? 'true' : 'false');
     });
 }
-
 function markWhatsAppConversationRead(id) {
-    const cached = waConversationsCache.find((conversation) => Number(conversation.id) === Number(id));
-    if (cached && Number(cached.unreadCount || 0) !== 0) {
-        cached.unreadCount = 0;
-        renderWhatsAppConversationView();
-        return;
-    }
-    const row = document.querySelector(`[data-wa-conversation="${Number(id)}"]`);
+    const cached = waConversationsCache.find((c) => Number(c.id) === Number(id));
+    if (cached && Number(cached.unreadCount || 0) !== 0) { cached.unreadCount = 0; renderWhatsAppConversationView(); return; }
+    const row = document.querySelector('[data-wa-conversation="' + Number(id) + '"]');
     if (!row) return;
     row.classList.remove('is-unread');
     row.querySelector('.wa-unread-badge')?.remove();
 }
-
 function whatsAppEmptyState(icon, title, text) {
-    return `<div class="wa-empty"><i class="fas ${escapeHtml(icon)}" aria-hidden="true"></i><strong>${escapeHtml(title)}</strong><span>${escapeHtml(text)}</span></div>`;
+    return '<div class="wa-thread-empty"><i class="fas ' + escapeHtml(icon) + '" aria-hidden="true"></i><strong>' + escapeHtml(title) + '</strong><span>' + escapeHtml(text) + '</span></div>';
 }
-
 function whatsAppConversationsSignature(conversations) {
-    return JSON.stringify(conversations.map((c) => [c.id, c.updatedAt, c.unreadCount, c.handlingMode, c.status, c.lastMessagePreview, c.customerName, c.assignedEmployeeName]));
+    return JSON.stringify(conversations.map((c) => [c.id, c.updatedAt, c.unreadCount, c.handlingMode, c.status, c.lastMessagePreview, c.customerName, c.assignedEmployeeName, c.employeeId, (c.labels||[]).map((l)=>l.id).join(',')]));
 }
-
 function waFilteredConversations() {
     let conversations = waConversationsCache.slice();
-    // Client-side search filter
     if (waConversationSearch.trim()) {
         const q = waConversationSearch.trim().toLowerCase();
-        conversations = conversations.filter((c) =>
-            String(c.customerPhone || '').toLowerCase().includes(q) ||
-            String(c.customerName || '').toLowerCase().includes(q)
-        );
+        conversations = conversations.filter((c) => String(c.customerPhone || '').toLowerCase().includes(q) || String(c.customerName || '').toLowerCase().includes(q));
     }
-    // Client-side status filter
-    if (waConversationFilter === 'unread') {
-        conversations = conversations.filter((c) => Number(c.unreadCount || 0) > 0);
-    } else if (waConversationFilter === 'assigned') {
-        conversations = conversations.filter((c) => c.employeeId && Number(c.employeeId) === (currentSession?.employee?.id || 0));
-    } else if (waConversationFilter === 'unassigned') {
-        conversations = conversations.filter((c) => !c.employeeId);
+    if (waConversationFilter === 'unread') conversations = conversations.filter((c) => Number(c.unreadCount || 0) > 0);
+    else if (waConversationFilter === 'assigned') conversations = conversations.filter((c) => c.employeeId && Number(c.employeeId) === Number(currentSession?.employee?.id || 0));
+    else if (waConversationFilter === 'ai') conversations = conversations.filter((c) => (c.handlingMode || 'ai') !== 'human');
+    else if (waConversationFilter === 'human') conversations = conversations.filter((c) => c.handlingMode === 'human');
+    if (waLabelFilterId) {
+        const lid = Number(waLabelFilterId);
+        conversations = conversations.filter((c) => Array.isArray(c.labels) && c.labels.some((l) => Number(l.id) === lid));
     }
     return conversations;
+}
+function clearWhatsAppReplyTarget() {
+    waReplyToMessage = null;
+    const ctx = $('#waReplyContext');
+    if (ctx) { ctx.innerHTML = ''; ctx.hidden = true; }
+    const bar = $('#waReplyContextBar');
+    if (bar) { bar.innerHTML = ''; bar.hidden = true; }
+}
+function setWhatsAppReplyTarget(message) {
+    const preview = message.body || (message.mediaFilename ? message.mediaFilename : '[Original message unavailable]');
+    waReplyToMessage = {
+        id: Number(message.id),
+        wamid: message.wamid || message.replyToWamid || null,
+        preview: String(preview),
+        direction: message.direction || '',
+        messageType: message.messageType || 'text'
+    };
+    const html = '<span class="wa-reply-context-text"><i class="fas fa-reply" aria-hidden="true"></i> <span class="wa-reply-context-preview">' + escapeHtml(String(preview).slice(0, 120)) + '</span></span>'
+        + '<button type="button" class="wa-reply-cancel" data-wa-clear-reply aria-label="Cancel reply">&times;</button>';
+    const ctx = $('#waReplyContext');
+    if (ctx) { ctx.innerHTML = html; ctx.hidden = false; }
+    const bar = $('#waReplyContextBar');
+    if (bar) { bar.innerHTML = html; bar.hidden = false; }
+}
+function waDetectMediaKind(file) {
+    const type = String((file && file.type) || '').toLowerCase();
+    if (type.startsWith('image/')) return 'image';
+    if (type.startsWith('audio/')) return 'audio';
+    const name = String((file && file.name) || '').toLowerCase();
+    const dot = name.lastIndexOf('.');
+    const ext = dot >= 0 ? name.slice(dot) : '';
+    const imageExt = ['.jpg', '.jpeg', '.png', '.webp'];
+    const audioExt = ['.ogg', '.mp3', '.m4a', '.aac', '.amr', '.opus', '.webm'];
+    const docExt = ['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.txt'];
+    if (imageExt.includes(ext)) return 'image';
+    if (audioExt.includes(ext)) return 'audio';
+    if (docExt.includes(ext) || type === 'application/pdf' || type === 'text/plain' || type.indexOf('document') !== -1 || type.indexOf('sheet') !== -1) return 'document';
+    return '';
+}
+function clearWhatsAppPendingAttachment() {
+    if (waPendingAttachment && waPendingAttachment.url) {
+        try { URL.revokeObjectURL(waPendingAttachment.url); } catch (_) {}
+    }
+    waPendingAttachment = null;
+    const box = $('#waAttachmentPreview');
+    if (box) { box.innerHTML = ''; box.hidden = true; }
+    const input = $('#waAttachmentInput');
+    if (input) input.value = '';
+}
+function renderWhatsAppAttachmentPreview(attachment) {
+    const box = $('#waAttachmentPreview');
+    if (!box || !attachment) return;
+    const name = attachment.file && attachment.file.name ? attachment.file.name : 'Attachment';
+    const size = attachment.file && attachment.file.size ? Math.max(1, Math.round(attachment.file.size / 1024)) + ' KB' : '';
+    const kind = attachment.kind || 'file';
+    const icon = kind === 'image' ? 'fa-image' : (kind === 'audio' ? 'fa-music' : 'fa-file-lines');
+    box.innerHTML = '<div class="wa-attachment-card">'
+        + ((kind === 'image' && attachment.url) ? '<img class="wa-attachment-thumb" src="' + escapeHtml(attachment.url) + '" alt="">' : '<span class="wa-attachment-icon"><i class="fas ' + icon + '" aria-hidden="true"></i></span>')
+        + '<span class="wa-attachment-meta"><strong>' + escapeHtml(name) + '</strong><span>' + escapeHtml(kind) + (size ? ' - ' + escapeHtml(size) : '') + '</span></span>'
+        + '<button type="button" class="wa-attachment-remove" data-wa-clear-attachment aria-label="Remove attachment">&times;</button>'
+        + '</div>';
+    box.hidden = false;
+}
+function bindWhatsAppThreadActions(messages) {
+    const thread = $('#waThread');
+    if (!thread) return;
+    thread.querySelectorAll('[data-wa-reply-to]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const id = Number(btn.dataset.waReplyTo);
+            const message = (messages || []).find((m) => Number(m.id) === id);
+            if (message) setWhatsAppReplyTarget(message);
+        });
+    });
+}
+function renderWhatsAppConversationLabels(conversationLabels) {
+    const box = $('#waConversationLabels');
+    if (!box) return;
+    const labels = Array.isArray(conversationLabels) ? conversationLabels : [];
+    box.innerHTML = labels.length
+        ? labels.map((l) => waLabelChip(l, { removable: true })).join('')
+        : '<span class="settings-status">No labels on this conversation.</span>';
+}
+async function loadWhatsAppLabels(options = {}) {
+    const silent = options.silent === true;
+    try {
+        const data = await api('/api/whatsapp/labels');
+        waLabelsCache = (data && data.labels) || [];
+        const filter = $('#waLabelFilter');
+        if (filter) {
+            const current = waLabelFilterId || filter.value || '';
+            filter.innerHTML = '<option value="">All labels</option>' + waLabelsCache.map((l) => '<option value="' + Number(l.id) + '">' + escapeHtml(l.name) + '</option>').join('');
+            if (current) filter.value = String(current);
+        }
+        const assign = $('#waLabelAssignSelect');
+        if (assign) {
+            const currentAssign = assign.value || '';
+            assign.innerHTML = '<option value="">Assign label...</option>' + waLabelsCache.map((l) => '<option value="' + Number(l.id) + '">' + escapeHtml(l.name) + '</option>').join('');
+            if (currentAssign) assign.value = currentAssign;
+        }
+        const manager = $('#waLabelManager');
+        if (manager) {
+            manager.innerHTML = waLabelsCache.length
+                ? waLabelsCache.map((l) => '<div class="wa-label-manager-row">' + waLabelChip(l) + '<button type="button" class="btn-ghost btn-sm wa-label-delete" data-wa-delete-label="' + Number(l.id) + '" aria-label="Delete label">Delete</button></div>').join('')
+                : '<span class="settings-status">No labels created yet.</span>';
+        }
+    } catch (err) {
+        if (!silent && err && err.status !== 403 && err.status !== 401) showToast(err.message || 'Could not load labels', 'error');
+    }
+}
+function waLabelChip(label, opts = {}) {
+    const removable = opts.removable === true;
+    const color = label.color ? String(label.color) : '';
+    const style = color ? ' style="--wa-label-color:' + escapeHtml(color) + '"' : '';
+    return '<span class="wa-label-chip"' + style + ' data-wa-label-id="' + Number(label.id) + '">'
+        + '<span class="wa-label-dot"></span><span class="wa-label-name">' + escapeHtml(label.name) + '</span>'
+        + (removable ? '<button type="button" class="wa-label-remove" data-wa-remove-label="' + Number(label.id) + '" aria-label="Remove label">&times;</button>' : '')
+        + '</span>';
 }
 
 function whatsAppConversationRowInner(c) {
@@ -3702,30 +3788,29 @@ function whatsAppConversationRowInner(c) {
     const human = c.handlingMode === 'human';
     const name = c.customerName || c.customerPhone || 'Unknown customer';
     const preview = String(c.lastMessagePreview || '').trim() || (human ? 'Human handling' : 'AI handling');
-    const assignment = c.assignedEmployeeName || (c.employeeId ? `Employee #${Number(c.employeeId)}` : 'Unassigned');
-    return `<span class="wa-avatar" aria-hidden="true">${escapeHtml((name || '?').trim().charAt(0).toUpperCase())}</span>
-        <span class="wa-conversation-main">
-            <span class="wa-conversation-top"><span class="wa-name">${escapeHtml(name)}</span><span class="wa-time">${escapeHtml(whatsAppShortTime(c.updatedAt))}</span></span>
-            <span class="wa-preview">${escapeHtml(preview)}</span>
-            <span class="wa-assignment">${escapeHtml(assignment)}${c.status && c.status !== 'open' ? ` · ${escapeHtml(c.status)}` : ''}</span>
-        </span>
-        <span class="wa-conversation-side">
-            ${unread > 0 ? `<span class="wa-unread-badge" aria-label="${unread} unread">${unread > 99 ? '99+' : unread}</span>` : '<i class="fas fa-check wa-read-mark" aria-hidden="true"></i>'}
-            <i class="fas ${human ? 'fa-user-check human' : 'fa-robot'} wa-mode-icon" aria-hidden="true" title="${human ? 'Human handling' : 'AI handling'}"></i>
-        </span>`;
+    const assignment = c.assignedEmployeeName || (c.employeeId ? 'Employee #' + Number(c.employeeId) : 'Unassigned');
+    const initials = (name || '?').trim().split(/\s+/).slice(0,2).map(p=>p[0]).join('').toUpperCase() || '?';
+    const labels = Array.isArray(c.labels) ? c.labels.slice(0, 2) : [];
+    const labelsHtml = labels.length ? '<span class="wa-row-labels">' + labels.map(l => waLabelChip(l)).join('') + '</span>' : '';
+    return '<span class="wa-avatar" aria-hidden="true">' + escapeHtml(initials) + '</span>'
+        + '<span class="wa-conversation-main">'
+        + '<span class="wa-conversation-top"><span class="wa-name">' + escapeHtml(name) + '</span><span class="wa-time">' + escapeHtml(whatsAppShortTime(c.updatedAt)) + '</span></span>'
+        + '<span class="wa-preview">' + escapeHtml(preview) + '</span>'
+        + labelsHtml
+        + '<span class="wa-assignment">' + escapeHtml(assignment) + (c.status && c.status !== 'open' ? ' - ' + escapeHtml(c.status) : '') + '</span>'
+        + '</span>'
+        + '<span class="wa-conversation-side">'
+        + (unread > 0 ? '<span class="wa-unread-badge" aria-label="' + unread + ' unread">' + (unread > 99 ? '99+' : unread) + '</span>' : '<span style="width:20px;height:20px"></span>')
+        + '<i class="fas ' + (human ? 'fa-user-check human' : 'fa-robot') + ' wa-mode-icon" aria-hidden="true" title="' + (human ? 'Human handling' : 'AI handling') + '"></i>'
+        + '</span>';
 }
-
-// Updates existing rows in place and only creates/removes what changed. A new
-// message must not replace the whole list (that steals focus and causes a
-// visible flicker on every realtime event).
 function renderWhatsAppConversations(conversations) {
     const list = $('#waConversationList');
     if (!list) return;
     const seen = new Set();
     for (const c of conversations) {
-        const id = Number(c.id);
-        seen.add(id);
-        let row = list.querySelector(`[data-wa-conversation="${id}"]`);
+        const id = Number(c.id); seen.add(id);
+        let row = list.querySelector('[data-wa-conversation="' + id + '"]');
         if (!row) {
             row = document.createElement('button');
             row.type = 'button';
@@ -3736,9 +3821,9 @@ function renderWhatsAppConversations(conversations) {
         const selected = Number(selectedWhatsAppConversation) === id;
         const unread = Number(c.unreadCount || 0);
         const name = c.customerName || c.customerPhone || 'Unknown customer';
-        row.className = `wa-conversation${selected ? ' is-selected' : ''}${unread > 0 ? ' is-unread' : ''}`;
+        row.className = 'wa-conversation' + (selected ? ' is-selected' : '') + (unread > 0 ? ' is-unread' : '');
         row.setAttribute('aria-pressed', selected ? 'true' : 'false');
-        row.setAttribute('aria-label', `${name}${unread > 0 ? `, ${unread} unread` : ''}`);
+        row.setAttribute('aria-label', name + (unread > 0 ? ', ' + unread + ' unread' : ''));
         row.innerHTML = whatsAppConversationRowInner(c);
         list.appendChild(row);
     }
@@ -3750,13 +3835,12 @@ function renderWhatsAppConversations(conversations) {
     }
     list.dataset.waRendered = '1';
 }
-
 function renderWhatsAppConversationView() {
     const list = $('#waConversationList');
     if (!list) return false;
     const conversations = waFilteredConversations();
     const count = $('#waConversationCount');
-    if (count) count.textContent = `${conversations.length} ${conversations.length === 1 ? 'conversation' : 'conversations'}`;
+    if (count) count.textContent = conversations.length + ' ' + (conversations.length === 1 ? 'conversation' : 'conversations');
     const signature = whatsAppConversationsSignature(conversations);
     const hasRendered = list.dataset.waRendered === '1';
     if (signature === waLastConversationsSignature && hasRendered) return false;
@@ -3766,48 +3850,69 @@ function renderWhatsAppConversationView() {
     list.scrollTop = previousScroll;
     return true;
 }
-
 async function loadWhatsAppConversations(options = {}) {
     const list = $('#waConversationList');
     if (!list) return;
     const silent = options.silent === true;
     const loadToken = ++waConversationListToken;
     const hasRendered = list.dataset.waRendered === '1';
-    // Never replace a usable list with a loading placeholder. Only the very
-    // first load (or a retry after an error) shows a spinner, so a background
-    // refresh cannot make the Inbox look empty or reset scroll/focus.
-    if (!hasRendered) list.innerHTML = '<span class="settings-status">Loading conversations…</span>';
+    if (!hasRendered) list.innerHTML = '<span class="settings-status">Loading conversations...</span>';
     try {
         const params = new URLSearchParams();
         params.set('limit', String(waConversationPageSize));
         params.set('offset', String(waConversationOffset));
-        const data = await api(`/api/whatsapp/conversations?${params.toString()}`);
-        // If a newer refresh already painted, leave its rows alone. But a first
-        // load superseded by a background refresh must still paint, otherwise
-        // the Inbox can sit on "Loading conversations…" forever when that
-        // newer request is slow or fails.
+        const data = await api('/api/whatsapp/conversations?' + params.toString());
         if (loadToken !== waConversationListToken && list.dataset.waRendered === '1') return;
         waConversationsCache = data.conversations || [];
         renderWhatsAppConversationView();
         selectStoredOrFirstWhatsAppConversation();
-        // Pagination controls
         const prevBtn = $('#waConvPrevBtn');
         const nextBtn = $('#waConvNextBtn');
         const pageInfo = $('#waConvPageInfo');
         if (prevBtn) prevBtn.disabled = waConversationOffset === 0;
         if (nextBtn) nextBtn.disabled = waConversationsCache.length < waConversationPageSize;
-        if (pageInfo) pageInfo.textContent = `Page ${Math.floor(waConversationOffset / waConversationPageSize) + 1}`;
+        if (pageInfo) pageInfo.textContent = 'Page ' + (Math.floor(waConversationOffset / waConversationPageSize) + 1);
     } catch (err) {
         if (loadToken !== waConversationListToken) return;
-        if (hasRendered) {
-            // Keep usable rows on a transient failure; the next SSE event,
-            // polling tick or explicit Refresh will retry.
-            if (!silent) showToast(err.message || 'Could not refresh conversations', 'error');
-            return;
-        }
-        list.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load conversations')}</span> <button type="button" class="btn-ghost btn-sm" data-wa-conv-retry>Retry</button>`;
+        if (hasRendered) { if (!silent) showToast(err.message || 'Could not refresh conversations', 'error'); return; }
+        list.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load conversations') + '</span> <button type="button" class="btn-ghost btn-sm" data-wa-conv-retry>Retry</button>';
         list.querySelector('[data-wa-conv-retry]')?.addEventListener('click', () => loadWhatsAppConversations());
     }
+}
+
+function waBubbleStatusIcon(meta) {
+    if (!meta) return '';
+    const cls = meta.read ? ' read' : (meta.failed ? ' failed' : '');
+    return '<span class="wa-msg-status' + cls + '" title="' + escapeHtml(meta.label) + '"><i class="fas ' + meta.icon + '" aria-hidden="true"></i></span>';
+}
+
+function waMessageMediaHtml(message) {
+    const type = String(message.messageType || 'text').toLowerCase();
+    const status = String(message.mediaStatus || '');
+    const hasMedia = message.mediaId || message.mediaStoragePath;
+    if (!['image', 'document', 'audio', 'voice'].includes(type) || !hasMedia) return '';
+    const mediaUrl = '/api/whatsapp/media/' + encodeURIComponent(String(message.id));
+    if (status !== 'downloaded' && !message.mediaStoragePath) {
+        return '<div class="wa-media-state"><i class="fas fa-triangle-exclamation"></i> Media unavailable</div>';
+    }
+    if (type === 'image') {
+        return '<div class="wa-media wa-media-image"><img src="' + mediaUrl + '" alt="' + escapeHtml(message.mediaFilename || 'Image') + '" loading="lazy"></div>';
+    }
+    if (type === 'audio' || type === 'voice') {
+        return '<div class="wa-media wa-media-audio"><audio controls preload="none" src="' + mediaUrl + '"></audio></div>';
+    }
+    const name = message.mediaFilename || 'Document';
+    const size = message.mediaSize ? ' (' + Math.max(1, Math.round(Number(message.mediaSize) / 1024)) + ' KB)' : '';
+    return '<a class="wa-media wa-media-doc" href="' + mediaUrl + '" target="_blank" rel="noopener">'
+        + '<i class="fas fa-file-lines" aria-hidden="true"></i>'
+        + '<span class="wa-media-doc-meta"><strong>' + escapeHtml(name) + '</strong><span>' + escapeHtml(String(message.mediaMimeType || 'document')) + escapeHtml(size) + '</span></span>'
+        + '<span class="wa-media-doc-action">Open</span></a>';
+}
+
+function waReplyPreviewHtml(message) {
+    if (!message.replyToWamid && !message.replyToMessageId) return '';
+    const preview = message.replyToPreview || '[Original message unavailable]';
+    return '<div class="wa-quoted"><span class="wa-quoted-label">Reply</span><span class="wa-quoted-body">' + escapeHtml(preview) + '</span></div>';
 }
 
 function whatsAppThreadMarkup(messages) {
@@ -3815,390 +3920,269 @@ function whatsAppThreadMarkup(messages) {
     let previousDay = '';
     return messages.map((message) => {
         const day = whatsAppDayLabel(message.createdAt);
-        const divider = day !== previousDay ? `<div class="wa-day-divider"><span>${escapeHtml(day)}</span></div>` : '';
+        const divider = day !== previousDay ? '<div class="wa-day-sep"><span>' + escapeHtml(day) + '</span></div>' : '';
         previousDay = day;
         const outbound = message.direction === 'outbound';
         const delivery = outbound ? whatsAppDeliveryMeta(message.deliveryStatus) : null;
-        const body = message.body || `[${String(message.messageType || 'message').replace(/_/g, ' ')}]`;
-        return `${divider}<div class="wa-bubble ${outbound ? 'outbound' : 'inbound'}">
-            <div class="wa-bubble-body">${escapeHtml(body)}</div>
-            <div class="wa-bubble-meta"><span>${escapeHtml(whatsAppShortTime(message.createdAt))}</span>${delivery ? `<span class="wa-bubble-status${delivery.failed ? ' is-failed' : ''}"><i class="fas ${delivery.icon}" aria-hidden="true"></i>${escapeHtml(delivery.label)}</span>` : ''}</div>
-        </div>`;
+        const body = message.body || '[' + String(message.messageType || 'message').replace(/_/g, ' ') + ']';
+        const media = waMessageMediaHtml(message);
+        const showBody = !(media && /^\[(Image|Audio|Voice note|Document|Video)\]/i.test(body));
+        const replyAction = message.wamid ? '<button type="button" class="wa-msg-action" data-wa-reply-to="' + Number(message.id) + '" title="Reply"><i class="fas fa-reply"></i></button>' : '';
+        return divider + '<div class="wa-msg-row ' + (outbound ? 'out' : 'in') + '" data-wa-msg-id="' + Number(message.id) + '">'
+            + '<div class="wa-bubble ' + (outbound ? 'out' : 'in') + '">'
+            + waReplyPreviewHtml(message)
+            + media
+            + (showBody ? '<div class="wa-bubble-text">' + escapeHtml(body) + '</div>' : '')
+            + '<div class="wa-bubble-meta"><span>' + escapeHtml(whatsAppShortTime(message.createdAt)) + '</span>' + waBubbleStatusIcon(delivery) + replyAction + '</div>'
+            + '</div></div>';
     }).join('');
+}
+
+function renderWhatsAppCustomerDetails(conversation, customer) {
+    const box = $('#waCustomerDetails');
+    if (!box) return;
+    const name = customer?.name || conversation.customerName || conversation.customerPhone || 'Unknown customer';
+    const phone = customer?.primaryPhone || conversation.customerPhone || '';
+    const rows = [];
+    const add = (k,v) => { if (v === null || v === undefined || v === '') return; rows.push('<div class="wa-kv"><span class="k">' + escapeHtml(k) + '</span><span class="v">' + escapeHtml(String(v)) + '</span></div>'); };
+    add('Phone', phone);
+    add('Status', customer?.status || (conversation.customerId ? 'linked' : 'unlinked'));
+    add('Source', customer?.sourceType || '');
+    add('Source name', customer?.sourceName || '');
+    add('Referrer', customer?.referrerName || customer?.referrerPhone ? [customer?.referrerName, customer?.referrerPhone].filter(Boolean).join(' / ') : '');
+    add('Vehicle interest', customer?.vehicleInterest || '');
+    if (customer?.budgetMin || customer?.budgetMax) add('Budget', [customer?.budgetMin, customer?.budgetMax].filter(v=>v!=null).map(v=>Number(v).toLocaleString()+' RWF').join(' - '));
+    add('Assigned to', conversation.assignedEmployeeName || (conversation.employeeId ? 'Employee #' + conversation.employeeId : 'Unassigned'));
+    add('Handling', conversation.handlingMode === 'human' ? 'Human handling' : 'AI handling');
+    add('Customer ID', conversation.customerId ? String(conversation.customerId) : 'Not linked');
+    const openLink = conversation.customerId ? '<a class="btn-ghost btn-sm" href="#/customers" data-wa-open-customer="' + Number(conversation.customerId) + '"><i class="fas fa-user"></i> Open customer record</a>' : '<span class="muted small">No linked customer record.</span>';
+    box.innerHTML = '<div class="wa-customer-card"><div class="wa-customer-name">' + escapeHtml(name) + '</div><div class="wa-customer-phone">' + escapeHtml(phone) + '</div>' + openLink + '</div><div class="wa-customer-kv">' + (rows.join('') || '<span class="settings-status">No extra details available.</span>') + '</div>';
+    box.querySelector('[data-wa-open-customer]')?.addEventListener('click', (e) => {
+        // customer view exists; just navigate. We keep it simple.
+        const id = Number(e.currentTarget.dataset.waOpenCustomer);
+        try { sessionStorage.setItem('crmFocusCustomerId', String(id)); } catch (_) {}
+    });
 }
 
 async function loadWhatsAppConversation(id, options = {}) {
     const silent = options.silent === true;
     const loadToken = ++waSelectedConversationToken;
-    // Claim the thread render. An older background refresh must not paint over
-    // the conversation the user just selected.
     const threadToken = ++waThreadRefreshToken;
-    selectedWhatsAppConversation = Number(id);
+    const nextId = Number(id);
+    if (nextId !== Number(selectedWhatsAppConversation)) {
+        clearWhatsAppReplyTarget();
+        clearWhatsAppPendingAttachment();
+    }
+    selectedWhatsAppConversation = nextId;
     if (options.persist !== false) storeWhatsAppConversation(selectedWhatsAppConversation);
     setWhatsAppConversationSelection(id);
     enableWhatsAppComposer();
-    // Mark as read (best-effort); clearing the list badge keeps the UI immediate.
-    // Auto-opening the newest conversation on first load must not clear its
-    // unread badge, so that path passes markRead: false.
+    // mobile: show chat pane
+    $('#waWorkspace')?.classList.add('mobile-chat');
+    $('#waWorkspace')?.classList.remove('mobile-details');
     if (options.markRead !== false) {
-        api(`/api/whatsapp/conversations/${id}/read`, { method: 'POST' })
+        api('/api/whatsapp/conversations/' + id + '/read', { method: 'POST' })
             .then(() => markWhatsAppConversationRead(id))
             .catch(() => {});
     }
-
     const details = $('#waCustomerDetails');
     const thread = $('#waThread');
-    const handling = $('#waHandlingStatus');
     const title = $('#waThreadTitle');
+    const subtitle = $('#waThreadSubtitle');
     const notesBox = $('#waConversationNotes');
     const historyBox = $('#waTransferHistory');
     if (!silent) {
-        if (thread) thread.innerHTML = '<span class="settings-status">Loading messages…</span>';
-        if (title) title.textContent = 'Loading conversation…';
-        if (details) details.innerHTML = '<span class="settings-status">Loading customer details…</span>';
+        if (details) details.innerHTML = '<span class="settings-status">Loading...</span>';
+        if (thread) thread.innerHTML = '<span class="settings-status">Loading messages...</span>';
+        if (notesBox) notesBox.innerHTML = '<span class="settings-status">Loading notes...</span>';
+        if (historyBox) historyBox.innerHTML = '<span class="settings-status">Loading transfer history...</span>';
     }
-
     try {
-        const data = await api(`/api/whatsapp/conversations/${id}`);
-        if (loadToken !== waSelectedConversationToken) return;
-        const conv = data.conversation || {};
-        const notes = data.notes || [];
-        const activity = data.activity || [];
-        const phone = conv.customerPhone || 'Unknown customer';
-        const human = conv.handlingMode === 'human';
-        let linkedCustomer = null;
-        if (conv.customerId) {
-            try {
-                const customerData = await api(`/api/customers/${Number(conv.customerId)}`);
-                linkedCustomer = customerData?.customer || null;
-            } catch (_) {}
-        }
-        if (loadToken !== waSelectedConversationToken) return;
-        const customerName = linkedCustomer?.name || conv.customerName || phone;
-
-        if (title) title.textContent = customerName;
-        if (handling) {
-            handling.textContent = human ? 'Human handling' : 'AI handling';
-            handling.className = `status-pill wa-handling-pill ${human ? 'is-human' : 'is-ai'}`;
-        }
-        syncWhatsAppHandlingButtons(conv.handlingMode);
-        const subtitle = $('#waThreadSubtitle');
+        const [convData, msgData] = await Promise.all([
+            api('/api/whatsapp/conversations/' + id),
+            api('/api/whatsapp/conversations/' + id + '/messages')
+        ]);
+        if (id !== selectedWhatsAppConversation || loadToken !== waSelectedConversationToken) return;
+        const conv = convData.conversation;
+        const customer = convData.customer || null;
+        const name = customer?.name || conv.customerName || conv.customerPhone || 'Unknown customer';
+        if (title) title.textContent = name;
+        if (subtitle) subtitle.textContent = conv.customerPhone ? String(conv.customerPhone) : (conv.assignedEmployeeName ? 'Assigned to ' + conv.assignedEmployeeName : 'Conversation');
+        const avatar = $('#waThreadAvatar'); if (avatar) avatar.textContent = (name || '?').trim().split(/\s+/).slice(0,2).map(p=>p[0]).join('').toUpperCase() || '?';
         const meta = $('#waThreadMeta');
-        if (subtitle) subtitle.textContent = phone;
         if (meta) {
-            meta.innerHTML = `<span><i class="fas fa-user-check" aria-hidden="true"></i> ${escapeHtml(conv.assignedEmployeeName || (conv.employeeId ? `Employee #${Number(conv.employeeId)}` : 'Unassigned'))}</span><span><i class="fas fa-circle-info" aria-hidden="true"></i> ${escapeHtml(conv.status || 'open')}</span>`;
+            const parts = [];
+            if (conv.customerPhone) parts.push('<span><i class="fas fa-phone"></i> ' + escapeHtml(conv.customerPhone) + '</span>');
+            parts.push('<span><i class="fas fa-' + (conv.handlingMode === 'human' ? 'user-check' : 'robot') + '"></i> ' + (conv.handlingMode === 'human' ? 'Human handling' : 'AI handling') + '</span>');
+            parts.push('<span><i class="fas fa-user-tag"></i> ' + escapeHtml(conv.assignedEmployeeName || 'Unassigned') + '</span>');
+            parts.push('<span><i class="fas fa-circle"></i> ' + escapeHtml(conv.status || 'open') + '</span>');
+            meta.innerHTML = parts.join('');
+            meta.style.display = parts.length ? '' : 'none';
         }
-
-        if (details) {
-            details.innerHTML = `
-                <div class="wa-detail-card">
-                    <div class="wa-detail-identity">
-                        <span class="wa-avatar" aria-hidden="true"><i class="fas fa-user"></i></span>
-                        <div><strong>${escapeHtml(customerName)}</strong><span>${escapeHtml(phone)}</span></div>
-                    </div>
-                    <div class="wa-detail-grid">
-                        <div><span>Assigned</span><strong>${conv.employeeId ? (conv.assignedEmployeeName || `Employee #${Number(conv.employeeId)}`) : 'Unassigned'}</strong></div>
-                        <div><span>Status</span><strong>${escapeHtml(conv.status || 'open')}</strong></div>
-                        <div><span>Handling</span><strong>${human ? 'Human' : 'AI'}</strong></div>
-                        <div><span>Number</span><strong>${escapeHtml(conv.phoneNumberId || 'Default')}</strong></div>
-                        <div><span>Customer record</span><strong>${conv.customerId ? `#${Number(conv.customerId)}` : 'Not linked'}</strong></div>
-                        <div><span>Lead source</span><strong>${escapeHtml(linkedCustomer?.sourceType || linkedCustomer?.sourceName || '—')}</strong></div>
-                        <div><span>Lead status</span><strong>${escapeHtml(linkedCustomer?.status || '—')}</strong></div>
-                        <div><span>Interested vehicle</span><strong>${escapeHtml(linkedCustomer?.vehicleInterest || '—')}</strong></div>
-                        <div><span>Last activity</span><strong>${escapeHtml(whatsAppShortTime(conv.updatedAt || conv.createdAt))}</strong></div>
-                    </div>
-                </div>`;
-        }
-
-        if (notesBox) {
-            notesBox.innerHTML = notes.length
-                ? notes.map((n) => `<div class="wa-note">
-                    <div class="wa-note-head"><strong>${escapeHtml(n.author_label || n.authorLabel || 'Staff')}</strong><time>${escapeHtml(whatsAppShortTime(n.created_at || n.createdAt))}</time></div>
-                    <p>${escapeHtml(n.body || '')}</p>
-                </div>`).join('')
-                : whatsAppEmptyState('fa-note-sticky', 'No internal notes', 'Notes added here are visible to the team, not the customer.');
-        }
-
-        if (historyBox) {
-            const transfers = activity.filter((event) => String(event.action || '').includes('transfer'));
-            historyBox.innerHTML = transfers.length
-                ? transfers.map((event) => `<div class="wa-transfer"><strong>${escapeHtml(event.from_state || event.fromState || '—')} → ${escapeHtml(event.to_state || event.toState || '—')}</strong><span>${escapeHtml(event.actor || 'System')} · ${escapeHtml(whatsAppShortTime(event.createdAt))}</span></div>`).join('')
-                : whatsAppEmptyState('fa-arrow-right-arrow-left', 'No transfers yet', 'Handling transfers will appear here.');
-        }
-
-        const msgData = await api(`/api/whatsapp/conversations/${id}/messages`);
-        if (loadToken !== waSelectedConversationToken || threadToken !== waThreadRefreshToken) return;
+        syncWhatsAppHandlingButtons(conv.handlingMode || 'ai');
+        renderWhatsAppCustomerDetails(conv, customer);
+        renderWhatsAppConversationLabels(conv.labels || convData.labels || []);
         const messages = (msgData.messages || []).slice().sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-        if (thread) {
-            // Include the conversation id so switching between two empty (or
-            // otherwise identical-signature) conversations still repaints the
-            // thread instead of leaving the previous/loading state visible.
-            const signature = JSON.stringify([Number(id), messages.map((m) => [m.id, m.direction, m.body, m.deliveryStatus, m.createdAt])]);
-            if (signature !== waLastThreadSignature) {
-                thread.innerHTML = whatsAppThreadMarkup(messages);
-                waLastThreadSignature = signature;
-                requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
-            }
+        waLastThreadSignature = JSON.stringify([Number(id), messages.map((m) => [m.id, m.direction, m.body, m.deliveryStatus, m.createdAt, m.replyToMessageId, m.replyToWamid, m.mediaStatus, m.mediaStoragePath, m.messageType])]);
+        if (thread && threadToken === waThreadRefreshToken) {
+            thread.innerHTML = whatsAppThreadMarkup(messages);
+            bindWhatsAppThreadActions(messages);
+            requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
         }
+        // notes
+        const notes = convData.notes || [];
+        if (notesBox) notesBox.innerHTML = notes.length ? notes.map((n) => '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(n.authorName || 'Staff') + '</div><div class="row-meta">' + escapeHtml(new Date(n.createdAt).toLocaleString()) + '</div><div class="muted small">' + escapeHtml(n.body || '') + '</div></div></div>').join('') : '<span class="settings-status">No internal notes yet.</span>';
+        // transfer history from activity
+        const acts = (convData.activity || []).filter((a) => a.action === 'whatsapp.conversation.transferred' || a.action === 'whatsapp.conversation.handover');
+        if (historyBox) historyBox.innerHTML = acts.length ? acts.slice(0,10).map((a) => '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(a.action.replace('whatsapp.conversation.','').replace('.', ' ')) + '</div><div class="row-meta">' + escapeHtml(new Date(a.createdAt).toLocaleString()) + (a.actorName ? ' - ' + escapeHtml(a.actorName) : '') + '</div><div class="muted small">' + escapeHtml((a.details && (a.details.reason || a.details.to || a.details.mode)) ? JSON.stringify(a.details) : '') + '</div></div></div>').join('') : '<span class="settings-status">No transfer/handling history yet.</span>';
+        // preload transfer select
+        await ensureWhatsAppTransferEmployees();
+        const transferSel = $('#waTransferEmployee');
+        if (transferSel && conv.employeeId) transferSel.value = String(conv.employeeId);
     } catch (err) {
-        if (loadToken !== waSelectedConversationToken) return;
-        if (title) title.textContent = 'Conversation unavailable';
-        if (details) details.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load details')}</span>`;
-        if (thread) {
-            thread.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load thread')}</span> <button type="button" class="btn-ghost btn-sm" data-wa-retry="${Number(id)}">Retry</button>`;
-            const retry = thread.querySelector('[data-wa-retry]');
-            if (retry) retry.addEventListener('click', () => loadWhatsAppConversation(Number(id)));
+        if (id !== selectedWhatsAppConversation || loadToken !== waSelectedConversationToken) return;
+        if (details) details.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message) + '</span>';
+        if (thread) thread.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message) + '</span>';
+    }
+}
+
+async function ensureWhatsAppTransferEmployees() {
+    const sel = $('#waTransferEmployee');
+    if (!sel || sel.dataset.loaded === '1') return;
+    try {
+        const data = await api('/api/admin/employees');
+        const emps = (data.employees || data || []).filter(e => e && e.id);
+        sel.innerHTML = '<option value="">Select employee</option>' + emps.map(e => '<option value="' + Number(e.id) + '">' + escapeHtml(e.name || e.email || ('Employee #' + e.id)) + '</option>').join('');
+        sel.dataset.loaded = '1';
+    } catch (_) { /* non-admins may not load; keep empty */ }
+}
+
+async function refreshWhatsAppSilently() {
+    const active = selectedWhatsAppConversation;
+    await loadWhatsAppConversations({ silent: true });
+    if (active) {
+        try { await loadWhatsAppConversation(active, { silent: true, persist: false }); } catch (_) {}
+    }
+}
+window.refreshWhatsAppInbox = refreshWhatsAppSilently;
+
+async function sendWhatsAppReply() {
+    const input = $('#waReplyInput');
+    const btn = $('#waReplyBtn');
+    if (!selectedWhatsAppConversation) { showToast('Select a conversation first', 'error'); return; }
+    const message = input ? input.value.trim() : '';
+    if (!message && !waPendingAttachment) return;
+    if (btn) btn.disabled = true;
+    try {
+        const idempotencyKey = (crypto.randomUUID ? crypto.randomUUID() : ('wa-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
+        let res;
+        if (waPendingAttachment && waPendingAttachment.file) {
+            const formData = new FormData();
+            formData.append('file', waPendingAttachment.file);
+            if (message) formData.append('caption', message);
+            if (waReplyToMessage && waReplyToMessage.id) formData.append('replyToMessageId', String(waReplyToMessage.id));
+            res = await api('/api/whatsapp/conversations/' + selectedWhatsAppConversation + '/media', { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: formData });
+            clearWhatsAppPendingAttachment();
+        } else {
+            const payload = { body: message };
+            if (waReplyToMessage && waReplyToMessage.id) payload.replyToMessageId = waReplyToMessage.id;
+            res = await api('/api/whatsapp/conversations/' + selectedWhatsAppConversation + '/reply', { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(payload) });
         }
-        if (notesBox) notesBox.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load notes')}</span>`;
-    }
-}
-
-async function loadWhatsAppApprovedReplyTemplates() {
-    const select = $('#waReplyTemplate');
-    if (!select) return;
-    try {
-        const data = await api('/api/whatsapp/templates/approved');
-        const templates = data.templates || [];
-        select.innerHTML = '<option value="">Choose approved template</option>' + templates.map((t) => {
-            const value = `${t.name}::${t.language}`;
-            return `<option value="${escapeHtml(value)}" data-count="${Number(t.parameter_count || 0)}">${escapeHtml(t.name)} (${escapeHtml(t.language)}) — ${Number(t.parameter_count || 0)} parameter(s)</option>`;
-        }).join('');
+        if (input) input.value = '';
+        clearWhatsAppReplyTarget();
+        if (res && res.warning) showToast(res.warning, 'error');
+        await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true, persist: false });
+        await loadWhatsAppConversations({ silent: true });
+        loadWhatsAppInbox().catch(()=>{});
     } catch (err) {
-        select.innerHTML = '<option value="">Could not load approved templates</option>';
+        showToast(err.message || 'Could not send WhatsApp reply', 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+        input?.focus();
     }
-}
-
-async function loadWhatsAppNumbers() {
-    if (!currentSession.isAdmin) return;
-    const list = $('#waNumberList');
-    if (!list) return;
-    try {
-        const [numberData, employeeData] = await Promise.all([api('/api/whatsapp/numbers'), api('/api/admin/employees')]);
-        const employees = employeeData.employees || [];
-        const employeeSelect = $('#waNumberEmployeeId');
-        if (employeeSelect) employeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.filter((e) => e.status === 'active').map((e) => `<option value="${Number(e.id)}">${escapeHtml(e.fullName)} · ${escapeHtml(e.role)}</option>`).join('');
-        const numbers = numberData.numbers || [];
-        const employeeNames = new Map(employees.map((employee) => [Number(employee.id), employee.fullName]));
-        list.innerHTML = numbers.length ? numbers.map((number) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(number.displayNumber || number.phoneNumberId)} <span class="status-pill">${escapeHtml(number.connectionStatus)}</span> <span class="muted small">Meta: ${escapeHtml(number.verificationStatus || 'unverified')}</span></div><div class="row-meta">Phone Number ID: ${escapeHtml(number.phoneNumberId)} · WABA: ${escapeHtml(number.wabaId || 'not set')} · Assigned: ${number.employeeId ? escapeHtml(employeeNames.get(Number(number.employeeId)) || `Employee #${Number(number.employeeId)}`) : 'Company / shared inbox'}</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-number-edit-waba="${Number(number.id)}">Edit WABA</button>${number.connectionStatus === 'connected' && number.verificationStatus === 'verified' ? `<button type="button" class="btn-ghost btn-sm" data-wa-number-status="${Number(number.id)}" data-status="disconnected">Disconnect</button>` : `<button type="button" class="btn-primary btn-sm" data-wa-number-verify="${Number(number.id)}">Verify with Meta</button>`}</div></div>`).join('') : '<span class="settings-status">No WhatsApp numbers registered.</span>';
-        list.querySelectorAll('[data-wa-number-verify]').forEach((button) => button.addEventListener('click', async () => {
-            button.disabled = true;
-            try {
-                const result = await api(`/api/whatsapp/numbers/${Number(button.dataset.waNumberVerify)}/verify`, { method: 'POST', body: JSON.stringify({}) });
-                showToast(`Meta verified ${result.meta?.display_phone_number || result.number?.displayNumber || 'WhatsApp number'}.`);
-                await loadWhatsAppNumbers();
-                await loadWhatsAppInbox();
-            } catch (err) { showToast(err.message || 'Meta phone verification failed', 'error'); button.disabled = false; }
-        }));
-        list.querySelectorAll('[data-wa-number-status]').forEach((button) => button.addEventListener('click', async () => {
-            const nextStatus = button.dataset.status;
-            try { await api(`/api/whatsapp/numbers/${Number(button.dataset.waNumberStatus)}`, { method: 'PATCH', body: JSON.stringify({ connectionStatus: nextStatus }) }); await loadWhatsAppNumbers(); await loadWhatsAppInbox(); }
-            catch (err) { showToast(err.message || 'Could not update WhatsApp number', 'error'); }
-        }));
-    } catch (err) { list.innerHTML = `<span class="settings-status error">${escapeHtml(err.message || 'Could not load WhatsApp numbers')}</span>`; }
-}
-
-async function loadWhatsAppTemplates() {
-    if (!currentSession.isAdmin) return;
-    const box = $('#waTemplateList');
-    if (!box) return;
-    try {
-        const data = await api('/api/whatsapp/templates');
-        const templates = data.templates || [];
-        await loadWhatsAppApprovedReplyTemplates();
-        box.innerHTML = templates.length
-            ? templates.map((t) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(t.name)} (${escapeHtml(t.language)})</div><div class="row-meta">Meta sync status: ${escapeHtml(t.status)} · Updated ${escapeHtml(t.updated_at || 'not synced')}</div></div></div>`).join('')
-            : '<span class="settings-status">No templates configured.</span>';
-    } catch (err) {
-        box.innerHTML = `<span class="settings-status error">${escapeHtml(err.message)}</span>`;
-    }
-}
-
-async function loadAmbiguousDeliveries() {
-    const box = $('#vrAmbiguous');
-    if (!box) return;
-    try {
-        const data = await api('/api/vehicle-requests/ambiguous');
-        const rows = data.distributions || [];
-        box.innerHTML = rows.length
-            ? rows.map((d) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(d.request_public_id || '')} — ${escapeHtml(d.make || '')} ${escapeHtml(d.model || '')} · ${escapeHtml(d.broker_name || `Broker ${d.brokerCustomerId}`)}</div><div class="row-meta">Queued ${escapeHtml(d.createdAt || '')} · Broker: ${escapeHtml(d.broker_whatsapp || d.broker_phone || 'no phone')} · ${escapeHtml(d.errorMessage || d.skipReason || 'Send outcome unknown')}</div></div><div class="row-actions"><button type="button" class="btn-ghost" data-ambiguous-sent="${d.id}"><i class="fas fa-check"></i> Confirm sent</button><button type="button" class="btn-ghost" data-ambiguous-failed="${d.id}"><i class="fas fa-xmark"></i> Mark undelivered</button></div></div>`).join('')
-            : '<span class="settings-status">No ambiguous deliveries.</span>';
-        box.querySelectorAll('[data-ambiguous-sent]').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                if (!confirm('Confirm this message WAS delivered? It will be marked SENT and never sent again.')) return;
-                try {
-                    await api(`/api/vehicle-requests/ambiguous/${btn.dataset.ambiguousSent}/resolve`, { method: 'POST', body: JSON.stringify({ outcome: 'sent' }) });
-                    showToast('Marked as sent');
-                    await loadAmbiguousDeliveries();
-                } catch (err) { showToast(err.message, 'error'); }
-            });
-        });
-        box.querySelectorAll('[data-ambiguous-failed]').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                if (!confirm('Mark this message as NOT delivered? It will be marked FAILED and can be retried explicitly.')) return;
-                try {
-                    await api(`/api/vehicle-requests/ambiguous/${btn.dataset.ambiguousFailed}/resolve`, { method: 'POST', body: JSON.stringify({ outcome: 'failed' }) });
-                    showToast('Marked as undelivered');
-                    await loadAmbiguousDeliveries();
-                } catch (err) { showToast(err.message, 'error'); }
-            });
-        });
-    } catch (err) {
-        box.innerHTML = `<span class="settings-status error">${escapeHtml(err.message)}</span>`;
-    }
-}
-
-$('#waTemplateAddBtn')?.addEventListener('click', async () => {
-    const name = $('#waTemplateName')?.value?.trim();
-    const language = $('#waTemplateLanguage')?.value?.trim() || 'en';
-    if (!name) { showToast('Template name is required', 'error'); return; }
-    try {
-        await api('/api/whatsapp/templates', { method: 'POST', body: JSON.stringify({ name, language }) });
-        showToast('Template added');
-        if ($('#waTemplateName')) $('#waTemplateName').value = '';
-        await loadWhatsAppTemplates();
-    } catch (err) { showToast(err.message, 'error'); }
-});
-
-$('#vrAmbiguousRefreshBtn')?.addEventListener('click', loadAmbiguousDeliveries);
-
-const waPendingIdempotency = new Map();
-function getWhatsAppIdempotencyKey(conversationId, kind) {
-    const storageKey = `derrick:wa-send:${conversationId}:${kind}`;
-    let key = waPendingIdempotency.get(storageKey) || null;
-    try { key = sessionStorage.getItem(storageKey) || key; } catch (_) {}
-    if (!key) {
-        key = globalThis.crypto?.randomUUID?.() || `wa-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-        waPendingIdempotency.set(storageKey, key);
-        try { sessionStorage.setItem(storageKey, key); } catch (_) {}
-    }
-    return { key, storageKey };
-}
-function clearWhatsAppIdempotencyKey(storageKey) {
-    waPendingIdempotency.delete(storageKey);
-    try { sessionStorage.removeItem(storageKey); } catch (_) {}
-}
-function shouldKeepWhatsAppIdempotencyKey(error) {
-    return !error?.status || error.status === 409 && ['send_outcome_unknown', 'send_in_progress'].includes(error.data?.code);
 }
 
 async function sendWhatsAppTemplateReply() {
-    if (!selectedWhatsAppConversation) {
-        showToast('Select a conversation first', 'error');
-        return;
-    }
-    const conversationId = selectedWhatsAppConversation;
-    const select = $('#waReplyTemplate');
-    const selected = select?.value || '';
-    if (!selected) {
-        showToast('Choose an approved template', 'error');
-        return;
-    }
-    const [name, language] = selected.split('::');
-    const raw = $('#waReplyTemplateParams')?.value?.trim() || '';
-    const parameters = raw ? raw.split('|').map((value) => value.trim()) : [];
-    const button = $('#waSendTemplateBtn');
-    if (button) button.disabled = true;
-    const pending = getWhatsAppIdempotencyKey(conversationId, 'template');
-    try {
-        const result = await api(`/api/whatsapp/conversations/${conversationId}/template`, {
-            method: 'POST',
-            headers: { 'Idempotency-Key': pending.key },
-            body: JSON.stringify({ name, language, parameters }),
-        });
-        if (result.ambiguous) {
-            showToast('WhatsApp delivery outcome is uncertain. Do not resend; review the conversation and Meta status.', 'error');
-            await loadAmbiguousWebhookEvents();
-            return;
-        }
-        clearWhatsAppIdempotencyKey(pending.storageKey);
-        if ($('#waReplyTemplateParams')) $('#waReplyTemplateParams').value = '';
-        showToast(result.historySaved === false ? 'Meta accepted the template, but CRM history could not be saved.' : 'WhatsApp template sent');
-        if (selectedWhatsAppConversation === conversationId) {
-            syncWhatsAppHandlingButtons('human');
-            const handling = $('#waHandlingStatus');
-            if (handling) { handling.textContent = 'Human handling'; handling.className = 'status-pill wa-handling-pill is-human'; }
-        }
-        // Refresh only the changed thread and list; never blank the whole Inbox.
-        await Promise.allSettled([refreshWhatsAppThread(), loadWhatsAppConversations({ silent: true })]);
-    } catch (err) {
-        if (!shouldKeepWhatsAppIdempotencyKey(err)) clearWhatsAppIdempotencyKey(pending.storageKey);
-        if (err.data?.code === 'send_outcome_unknown') await loadAmbiguousWebhookEvents();
-        showToast(err.message || 'Could not send template', 'error');
-    } finally {
-        if (button) button.disabled = false;
-    }
-}
-
-$('#waSendTemplateBtn')?.addEventListener('click', sendWhatsAppTemplateReply);
-
-async function saveWhatsAppNote() {
-    if (!selectedWhatsAppConversation) {
-        showToast('Select a conversation first', 'error');
-        return;
-    }
-    const input = $('#waNoteInput');
-    const body = input?.value?.trim();
-    if (!body) return;
-    try {
-        await api(`/api/whatsapp/conversations/${selectedWhatsAppConversation}/notes`, { method: 'POST', body: JSON.stringify({ body }) });
-        if (input) input.value = '';
-        await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true });
-    } catch (err) {
-        showToast(err.message, 'error');
-    }
-}
-
-async function sendWhatsAppReply() {
-    if (!selectedWhatsAppConversation) {
-        showToast('Select a conversation first', 'error');
-        return;
-    }
-    const conversationId = selectedWhatsAppConversation;
-    const input = $('#waReplyInput');
-    const body = input?.value?.trim();
-    if (!body) return;
-    const btn = $('#waReplyBtn');
+    if (!selectedWhatsAppConversation) { showToast('Select a conversation first', 'error'); return; }
+    const templateName = $('#waReplyTemplate')?.value || '';
+    const languageCode = ($('#waReplyTemplate')?.selectedOptions?.[0]?.dataset?.language) || 'en';
+    const raw = ($('#waReplyTemplateParams')?.value || '').trim();
+    const bodyParameters = raw ? raw.split('|').map(s=>s.trim()).filter(Boolean) : [];
+    if (!templateName) { showToast('Choose an approved template', 'error'); return; }
+    const btn = $('#waSendTemplateBtn');
     if (btn) btn.disabled = true;
-    const pending = getWhatsAppIdempotencyKey(conversationId, 'text');
     try {
-        const result = await api(`/api/whatsapp/conversations/${conversationId}/reply`, { method: 'POST', headers: { 'Idempotency-Key': pending.key }, body: JSON.stringify({ body }) });
-        if (result.ambiguous) {
-            showToast('WhatsApp delivery outcome is uncertain. Do not resend; review the conversation and Meta status.', 'error');
-            await loadAmbiguousWebhookEvents();
-            return;
-        }
-        clearWhatsAppIdempotencyKey(pending.storageKey);
-        if (input) input.value = '';
-        if (result.historySaved === false) showToast('Meta accepted the message, but CRM history could not be saved.', 'error');
-        if (selectedWhatsAppConversation === conversationId) {
-            syncWhatsAppHandlingButtons('human');
-            const handling = $('#waHandlingStatus');
-            if (handling) { handling.textContent = 'Human handling'; handling.className = 'status-pill wa-handling-pill is-human'; }
-        }
-        // The list row and the open thread are the only things that changed.
-        // Reloading the whole Inbox here caused a visible flicker and could
-        // overwrite composer/selection state, so refresh them in place.
-        await Promise.allSettled([refreshWhatsAppThread(), loadWhatsAppConversations({ silent: true })]);
+        const payload = { name: templateName, language: languageCode, parameters: bodyParameters };
+        if (waReplyToMessage && waReplyToMessage.id) payload.replyToMessageId = waReplyToMessage.id;
+        const res = await api('/api/whatsapp/conversations/' + selectedWhatsAppConversation + '/template', { method: 'POST', headers: { 'Idempotency-Key': (crypto.randomUUID ? crypto.randomUUID() : ('wa-' + Date.now() + '-' + Math.random().toString(16).slice(2))) }, body: JSON.stringify(payload) });
+        if (res && res.warning) showToast(res.warning, 'error');
+        clearWhatsAppReplyTarget();
+        showToast('Template sent.');
+        await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true, persist: false });
+        await loadWhatsAppConversations({ silent: true });
     } catch (err) {
-        if (!shouldKeepWhatsAppIdempotencyKey(err)) clearWhatsAppIdempotencyKey(pending.storageKey);
-        if (err.data?.code === 'send_outcome_unknown') await loadAmbiguousWebhookEvents();
-        showToast(err.message, 'error');
+        showToast(err.message || 'Could not send template', 'error');
     } finally {
         if (btn) btn.disabled = false;
     }
 }
 
 async function setWhatsAppHandling(mode) {
-    if (!selectedWhatsAppConversation) {
-        showToast('Select a conversation first', 'error');
-        return;
-    }
+    if (!selectedWhatsAppConversation) return;
     try {
-        await api(`/api/whatsapp/conversations/${selectedWhatsAppConversation}/handling`, { method: 'PATCH', body: JSON.stringify({ mode }) });
-        await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true });
+        await api('/api/whatsapp/conversations/' + selectedWhatsAppConversation + '/handling', { method: 'PATCH', body: JSON.stringify({ mode }) });
+        showToast(mode === 'human' ? 'Conversation handed to human.' : 'AI handling resumed.');
+        await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true, persist: false });
         await loadWhatsAppConversations({ silent: true });
     } catch (err) {
-        showToast(err.message, 'error');
+        showToast(err.message || 'Could not update handling mode', 'error');
+    }
+}
+
+async function loadWhatsAppTemplates() {
+    const sel = $('#waReplyTemplate');
+    const list = $('#waTemplateList');
+    try {
+        const data = await api('/api/whatsapp/templates');
+        const templates = data.templates || [];
+        if (sel) {
+            const current = sel.value;
+            sel.innerHTML = '<option value="">Choose approved template</option>' + templates.filter(t => t.status === 'APPROVED' || t.status === 'approved' || !t.status).map(t => '<option value="' + escapeHtml(t.name) + '" data-language="' + escapeHtml(t.language || 'en') + '">' + escapeHtml(t.name) + ' (' + escapeHtml(t.language || 'en') + ')' + (t.status ? ' - ' + escapeHtml(t.status) : '') + '</option>').join('');
+            if (current) sel.value = current;
+        }
+        if (list) {
+            list.innerHTML = templates.length ? templates.map(t => '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(t.name) + '</div><div class="row-meta">' + escapeHtml(t.language || 'en') + (t.category ? ' - ' + escapeHtml(t.category) : '') + (t.status ? ' - ' + escapeHtml(t.status) : '') + '</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-template-delete="' + escapeHtml(t.name) + '" data-wa-template-lang="' + escapeHtml(t.language || 'en') + '">Remove</button></div></div>').join('') : '<span class="settings-status">No templates saved yet.</span>';
+            list.querySelectorAll('[data-wa-template-delete]').forEach(btn => btn.addEventListener('click', async () => {
+                if (!confirm('Remove template ' + btn.dataset.waTemplateDelete + '?')) return;
+                try { await api('/api/whatsapp/templates/' + encodeURIComponent(btn.dataset.waTemplateDelete) + '?language=' + encodeURIComponent(btn.dataset.waTemplateLang || 'en'), { method: 'DELETE' }); await loadWhatsAppTemplates(); }
+                catch (err) { showToast(err.message || 'Could not remove template', 'error'); }
+            }));
+        }
+    } catch (err) {
+        if (list) list.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load templates') + '</span>';
+    }
+}
+
+async function loadWhatsAppNumbers() {
+    const list = $('#waNumberList');
+    const employeeSelect = $('#waNumberEmployeeId');
+    if (!list || !currentSession?.isAdmin) return;
+    try {
+        const [numberData, employeeData] = await Promise.all([api('/api/whatsapp/numbers'), api('/api/admin/employees')]);
+        const employees = employeeData.employees || employeeData || [];
+        const numbers = numberData.numbers || [];
+        if (employeeSelect) {
+            const current = employeeSelect.value;
+            employeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.map(e => '<option value="' + Number(e.id) + '">' + escapeHtml(e.name || e.email || ('Employee #' + e.id)) + '</option>').join('');
+            if (current) employeeSelect.value = current;
+        }
+        list.innerHTML = numbers.length ? numbers.map(n => '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(n.displayNumber || n.phoneNumberId) + '</div><div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? ' - WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? ' - ' + escapeHtml(n.employeeName) : ' - Shared inbox') + '</div></div><div class="row-actions"><span class="status-pill ' + (n.connectionStatus === 'connected' ? 'status-active' : 'status-pending') + '">' + escapeHtml(n.connectionStatus || 'pending') + '</span><button type="button" class="btn-ghost btn-sm" data-wa-number-status="' + Number(n.id) + '" data-next-status="' + (n.connectionStatus === 'connected' ? 'pending' : 'connected') + '">' + (n.connectionStatus === 'connected' ? 'Mark pending' : 'Mark connected') + '</button><button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + Number(n.id) + '">Verify</button><button type="button" class="btn-ghost btn-sm" data-wa-number-edit-waba="' + Number(n.id) + '">Set WABA</button></div></div>').join('') : '<span class="settings-status">No WhatsApp numbers registered yet.</span>';
+        list.querySelectorAll('[data-wa-number-status]').forEach(button => button.addEventListener('click', async () => {
+            try { await api('/api/whatsapp/numbers/' + Number(button.dataset.waNumberStatus), { method: 'PATCH', body: JSON.stringify({ connectionStatus: button.dataset.nextStatus }) }); await loadWhatsAppNumbers(); await loadWhatsAppInbox(); }
+            catch (err) { showToast(err.message || 'Could not update number status', 'error'); }
+        }));
+    } catch (err) {
+        list.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load WhatsApp numbers') + '</span>';
     }
 }
 
@@ -4227,6 +4211,7 @@ loadWhatsAppInbox = async function () {
         originalLoadWhatsAppInbox(),
         loadWhatsAppTemplates(),
         loadWhatsAppNumbers(),
+        loadWhatsAppLabels(),
     ]);
 };
 
@@ -4246,34 +4231,189 @@ if (waDiagnostics && waDiagnosticsToggle) {
 $('#waConversationSearch')?.addEventListener('input', (e) => {
     waConversationSearch = e.target.value;
     waConversationOffset = 0;
-    // Search and filters are local to the loaded page; render from cache so
-    // typing never clears the list or triggers a request per keystroke.
     renderWhatsAppConversationView();
 });
-document.querySelectorAll('.wa-filter-btn').forEach((btn) => {
+document.querySelectorAll('.wa-filter-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
-        document.querySelectorAll('.wa-filter-btn').forEach((b) => b.classList.remove('is-active'));
+        document.querySelectorAll('.wa-filter-chip').forEach((b) => b.classList.remove('is-active'));
         btn.classList.add('is-active');
-        waConversationFilter = btn.dataset.waFilter;
+        waConversationFilter = btn.dataset.waFilter || 'all';
         waConversationOffset = 0;
         renderWhatsAppConversationView();
     });
+});
+$('#waSendTemplateBtn')?.addEventListener('click', sendWhatsAppTemplateReply);
+$('#waNoteSaveBtn')?.addEventListener('click', async () => {
+    if (!selectedWhatsAppConversation) { showToast('Select a conversation first', 'error'); return; }
+    const input = $('#waNoteInput');
+    const body = input?.value.trim();
+    if (!body) return;
+    try {
+        await api('/api/whatsapp/conversations/' + selectedWhatsAppConversation + '/notes', { method: 'POST', body: JSON.stringify({ body }) });
+        if (input) input.value = '';
+        await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true, persist: false });
+        showToast('Note added.');
+    } catch (err) { showToast(err.message || 'Could not add note', 'error'); }
+});
+$('#waTransferBtn')?.addEventListener('click', async () => {
+    if (!selectedWhatsAppConversation) { showToast('Select a conversation first', 'error'); return; }
+    const employeeId = Number($('#waTransferEmployee')?.value);
+    const reason = ($('#waTransferReason')?.value || '').trim();
+    if (!employeeId) { showToast('Select an employee to assign/transfer to', 'error'); return; }
+    try {
+        await api('/api/whatsapp/conversations/' + selectedWhatsAppConversation + '/transfer', { method: 'POST', body: JSON.stringify({ toEmployeeId: employeeId, reason }) });
+        showToast('Conversation assigned.');
+        const reasonInput = $('#waTransferReason'); if (reasonInput) reasonInput.value = '';
+        await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true, persist: false });
+        await loadWhatsAppConversations({ silent: true });
+    } catch (err) { showToast(err.message || 'Could not assign conversation', 'error'); }
+});
+$('#waOpenContactBtn')?.addEventListener('click', () => {
+    const ws = $('#waWorkspace');
+    if (!ws) return;
+    ws.classList.toggle('show-details');
+    ws.classList.toggle('mobile-details');
+});
+$('#waCloseDetailsBtn')?.addEventListener('click', () => {
+    const ws = $('#waWorkspace');
+    if (!ws) return;
+    ws.classList.remove('show-details', 'mobile-details');
+});
+$('#waMobileBackBtn')?.addEventListener('click', () => {
+    const ws = $('#waWorkspace');
+    if (!ws) return;
+    ws.classList.remove('mobile-chat', 'mobile-details');
+});
+$('#waAttachBtn')?.addEventListener('click', () => {
+    if (!selectedWhatsAppConversation) { showToast('Select a conversation first', 'error'); return; }
+    const input = $('#waAttachmentInput');
+    if (!input) return;
+    input.value = '';
+    input.click();
+});
+$('#waAttachmentInput')?.addEventListener('change', () => {
+    const input = $('#waAttachmentInput');
+    if (!input || !input.files || !input.files.length) return;
+    const file = input.files[0];
+    const kind = waDetectMediaKind(file);
+    if (!kind) { showToast('Only image, document, and audio/voice files are supported', 'error'); input.value = ''; return; }
+    if (waPendingAttachment && waPendingAttachment.url) { try { URL.revokeObjectURL(waPendingAttachment.url); } catch (_) {} }
+    waPendingAttachment = { file, url: URL.createObjectURL(file), kind };
+    renderWhatsAppAttachmentPreview(waPendingAttachment);
+});
+$('#waLabelFilter')?.addEventListener('change', (e) => {
+    waLabelFilterId = e.target.value || '';
+    waConversationOffset = 0;
+    renderWhatsAppConversations();
+});
+$('#waCreateLabelBtn')?.addEventListener('click', async () => {
+    const nameInput = $('#waNewLabelName');
+    const name = nameInput ? nameInput.value.trim() : '';
+    if (!name) { showToast('Label name is required', 'error'); return; }
+    try {
+        await api('/api/whatsapp/labels', { method: 'POST', body: JSON.stringify({ name }) });
+        if (nameInput) nameInput.value = '';
+        await loadWhatsAppLabels();
+        await loadWhatsAppConversations({ silent: true });
+        if (selectedWhatsAppConversation) await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true, persist: false });
+    } catch (err) { showToast(err.message || 'Could not create label', 'error'); }
+});
+$('#waLabelAssignBtn')?.addEventListener('click', async () => {
+    const convId = selectedWhatsAppConversation;
+    if (!convId) { showToast('Select a conversation first', 'error'); return; }
+    const labelId = Number($('#waLabelAssignSelect')?.value);
+    if (!Number.isSafeInteger(labelId) || labelId <= 0) { showToast('Choose a label', 'error'); return; }
+    try {
+        await api('/api/whatsapp/conversations/' + convId + '/labels', { method: 'POST', body: JSON.stringify({ labelId }) });
+        await loadWhatsAppConversation(convId, { silent: true, persist: false });
+        await loadWhatsAppConversations({ silent: true });
+    } catch (err) { showToast(err.message || 'Could not assign label', 'error'); }
+});
+document.addEventListener('click', async (e) => {
+    const clearReply = e.target.closest('[data-wa-clear-reply]');
+    if (clearReply) { clearWhatsAppReplyTarget(); return; }
+    const clearAttachment = e.target.closest('[data-wa-clear-attachment]');
+    if (clearAttachment) { clearWhatsAppPendingAttachment(); return; }
+    const removeLabel = e.target.closest('[data-wa-remove-label]');
+    if (removeLabel) {
+        const labelId = Number(removeLabel.dataset.waRemoveLabel);
+        const convId = Number(selectedWhatsAppConversation);
+        if (!convId || !Number.isSafeInteger(labelId) || labelId <= 0) return;
+        try {
+            await api('/api/whatsapp/conversations/' + convId + '/labels/' + labelId, { method: 'DELETE' });
+            await loadWhatsAppConversation(convId, { silent: true, persist: false });
+            await loadWhatsAppConversations({ silent: true });
+        } catch (err) { showToast(err.message || 'Could not remove label', 'error'); }
+        return;
+    }
+    const deleteLabel = e.target.closest('[data-wa-delete-label]');
+    if (deleteLabel) {
+        const labelId = Number(deleteLabel.dataset.waDeleteLabel);
+        if (!Number.isSafeInteger(labelId) || labelId <= 0) return;
+        if (!confirm('Delete this label from all conversations?')) return;
+        try {
+            await api('/api/whatsapp/labels/' + labelId, { method: 'DELETE' });
+            if (Number(waLabelFilterId) === labelId) waLabelFilterId = '';
+            await loadWhatsAppLabels();
+            await loadWhatsAppConversations({ silent: true });
+            if (selectedWhatsAppConversation) await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true, persist: false });
+        } catch (err) { showToast(err.message || 'Could not delete label', 'error'); }
+        return;
+    }
+});
+$('#waTemplateSyncBtn')?.addEventListener('click', async () => {
+    const btn = $('#waTemplateSyncBtn');
+    if (btn) btn.disabled = true;
+    try {
+        const data = await api('/api/whatsapp/templates/sync', { method: 'POST', body: JSON.stringify({}) });
+        showToast('Templates synced from Meta (' + ((data.templates || []).length) + ').');
+        await loadWhatsAppTemplates();
+    } catch (err) { showToast(err.message || 'Could not sync templates', 'error'); }
+    finally { if (btn) btn.disabled = false; }
+});
+$('#waTemplateAddBtn')?.addEventListener('click', async () => {
+    const name = ($('#waTemplateName')?.value || '').trim();
+    const language = ($('#waTemplateLanguage')?.value || 'en').trim() || 'en';
+    if (!name) { showToast('Template name is required', 'error'); return; }
+    try {
+        await api('/api/whatsapp/templates', { method: 'POST', body: JSON.stringify({ name, language }) });
+        const n=$('#waTemplateName'); if(n) n.value='';
+        showToast('Template saved.');
+        await loadWhatsAppTemplates();
+    } catch (err) { showToast(err.message || 'Could not save template', 'error'); }
 });
 $('#waConvPrevBtn')?.addEventListener('click', () => { waConversationOffset = Math.max(0, waConversationOffset - waConversationPageSize); loadWhatsAppConversations(); });
 $('#waConvNextBtn')?.addEventListener('click', () => { waConversationOffset += waConversationPageSize; loadWhatsAppConversations(); });
 $('#waNumbersRefreshBtn')?.addEventListener('click', loadWhatsAppNumbers);
 $('#waNumberList')?.addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-wa-number-edit-waba]');
-    if (!button) return;
-    const id = Number(button.dataset.waNumberEditWaba);
+    const button = event.target.closest('[data-wa-number-verify]');
+    if (button) {
+        const id = Number(button.dataset.waNumberVerify);
+        if (!Number.isSafeInteger(id) || id <= 0) return;
+        button.disabled = true;
+        try {
+            await api(`/api/whatsapp/numbers/${Number(button.dataset.waNumberVerify)}/verify`, { method: 'POST', body: JSON.stringify({}) });
+            showToast('WhatsApp number verified.');
+            await loadWhatsAppNumbers();
+            await loadWhatsAppInbox();
+        } catch (err) {
+            showToast(err.message || 'Could not verify WhatsApp number', 'error');
+        } finally {
+            button.disabled = false;
+        }
+        return;
+    }
+    const editBtn = event.target.closest('[data-wa-number-edit-waba]');
+    if (!editBtn) return;
+    const id = Number(editBtn.dataset.waNumberEditWaba);
     if (!Number.isSafeInteger(id) || id <= 0) return;
-    const row = button.closest('.list-row');
+    const row = editBtn.closest('.list-row');
     const meta = row?.querySelector('.row-meta')?.textContent || '';
     const match = meta.match(/WABA:\s*(.*)/);
     const current = match ? match[1].trim() : '';
     const entered = prompt('WABA ID for this number (leave blank to fetch from Meta, Cancel to keep unchanged)', current && current !== 'not set' ? current : '');
     if (entered === null) return;
-    button.disabled = true;
+    editBtn.disabled = true;
     try {
         if (entered.trim()) {
             await api('/api/whatsapp/numbers/' + id, { method: 'PATCH', body: JSON.stringify({ wabaId: entered.trim() }) });
@@ -4288,7 +4428,7 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
     } catch (err) {
         showToast(err.message || 'Could not update WABA ID', 'error');
     } finally {
-        button.disabled = false;
+        editBtn.disabled = false;
     }
 });
 $('#waNumberCreateForm')?.addEventListener('submit', async (event) => {
@@ -4318,7 +4458,6 @@ $('#waTemplateSyncBtn')?.addEventListener('click', async () => {
     } catch (err) { showToast(err.message || 'Meta template sync failed', 'error'); }
 });
 $('#waPhoneFilter')?.addEventListener('change', loadWhatsAppInbox);
-$('#waNoteSaveBtn')?.addEventListener('click', saveWhatsAppNote);
 
 /* ======================================================================
  * App shell: one view per section, driven by the URL hash so every section

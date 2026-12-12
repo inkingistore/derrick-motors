@@ -31,12 +31,23 @@ export const WHATSAPP_DDL = `
     phone_number_id TEXT,
     employee_id INTEGER REFERENCES employees(id),
     conversation_id INTEGER REFERENCES whatsapp_conversations(id),
+    reply_to_wamid TEXT,
+    reply_to_message_id INTEGER REFERENCES whatsapp_messages(id),
+    reply_to_preview TEXT,
+    media_id TEXT,
+    media_mime_type TEXT,
+    media_filename TEXT,
+    media_size INTEGER,
+    media_sha256 TEXT,
+    media_storage_path TEXT,
+    media_status TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_whatsapp_messages_phone_time ON whatsapp_messages(phone, created_at);
   CREATE INDEX IF NOT EXISTS idx_whatsapp_messages_customer ON whatsapp_messages(customer_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_whatsapp_messages_phone_number ON whatsapp_messages(phone_number_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_whatsapp_messages_conversation ON whatsapp_messages(conversation_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_whatsapp_messages_reply_to ON whatsapp_messages(reply_to_message_id);
 
   CREATE TABLE IF NOT EXISTS whatsapp_conversation_notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -114,4 +125,24 @@ export const WHATSAPP_DDL = `
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_whatsapp_inbox_events_created ON whatsapp_inbox_events(created_at);
+
+  CREATE TABLE IF NOT EXISTS whatsapp_labels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    color TEXT,
+    created_by_employee_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_whatsapp_labels_name_unique ON whatsapp_labels(name);
+
+  CREATE TABLE IF NOT EXISTS whatsapp_conversation_labels (
+    conversation_id INTEGER NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+    label_id INTEGER NOT NULL REFERENCES whatsapp_labels(id) ON DELETE CASCADE,
+    assigned_by_employee_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (conversation_id, label_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_whatsapp_conversation_labels_label ON whatsapp_conversation_labels(label_id);
+  CREATE INDEX IF NOT EXISTS idx_whatsapp_conversation_labels_conversation ON whatsapp_conversation_labels(conversation_id);
 `;

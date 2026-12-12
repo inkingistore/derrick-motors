@@ -1,5 +1,6 @@
 import { Router, type Request } from 'express';
 import crypto from 'node:crypto';
+import multer from 'multer';
 import * as whatsapp from '../services/whatsapp';
 import { processWhatsAppWebhookEvent } from '../services/whatsapp-webhook-processor';
 import { whatsappWebhookEvents } from '../db/whatsapp-webhook-events';
@@ -18,11 +19,43 @@ import { whatsappInboxEvents } from '../db/whatsapp-inbox-events';
 import { whatsappPhoneVariants, compactPhoneSql } from '../lib/whatsapp-phone';
 import { isWithinWindow } from '../lib/database-time';
 import { publishWhatsAppInboxEvent } from '../lib/whatsapp-broadcast';
+import { whatsappLabels } from '../db/whatsapp-labels';
+import { detectMediaKind, storeMediaBuffer, readStoredMedia, validateOutboundMedia } from '../services/whatsapp-media-store';
+import { hasPermission } from '../services/employee-access';
 
 export const whatsappRouter = Router();
 
 /** Log the unsigned-webhook warning once, not on every delivery. */
 let warnedUnsigned = false;
+
+const waUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 16 * 1024 * 1024, files: 1 },
+});
+
+function actorLabel(session: any) {
+  return session?.isAdmin ? 'admin' : `employee:${session?.employeeId ?? 'unknown'}`;
+}
+
+function canWriteWhatsApp(session: any) {
+  return Boolean(session?.isAdmin || (session?.employeeRole && hasPermission(session.employeeRole, 'whatsapp.write')));
+}
+
+async function resolveReplyTarget(conversationId: number, raw: unknown) {
+  const replyToMessageId = Number(raw);
+  if (!Number.isSafeInteger(replyToMessageId) || replyToMessageId <= 0) return { ok: true as const, value: null };
+  const target = await whatsappInbox.findByIdInConversation(conversationId, replyToMessageId);
+  if (!target) return { ok: false as const, status: 400, error: 'Reply target message was not found in this conversation' };
+  if (!target.wamid) return { ok: false as const, status: 409, error: 'Reply target message is not available for WhatsApp reply context' };
+  return {
+    ok: true as const,
+    value: {
+      replyToMessageId: target.id,
+      replyToWamid: target.wamid,
+      replyToPreview: (target.body || `[${target.messageType}]`).slice(0, 160),
+    },
+  };
+}
 
 type WhatsAppSenderNumber = NonNullable<Awaited<ReturnType<typeof employeeWhatsAppNumbers.get>>>;
 
@@ -572,12 +605,108 @@ whatsappRouter.get('/conversations', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
   const offset = typeof req.query.offset === 'string' ? Number(req.query.offset) : 0;
+  const labelId = typeof req.query.labelId === 'string' ? Number(req.query.labelId) : undefined;
   const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 300) : 100;
   const safeOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
   // Sales and operations roles have whatsapp.read and share one team inbox.
   // Customer assignment remains an ownership/follow-up field, not a privacy wall.
-  if (session.isAdmin || session.employeeId) return res.json({ conversations: await whatsappConversations.listAll(safeLimit, safeOffset) });
-  return res.status(403).json({ error: 'Forbidden' });
+  if (!(session.isAdmin || session.employeeId)) return res.status(403).json({ error: 'Forbidden' });
+  const conversations = await whatsappConversations.listAll(safeLimit, safeOffset);
+  const labelMap = await whatsappLabels.listForConversations(conversations.map((c) => c.id));
+  let enriched = conversations.map((c) => ({ ...c, labels: labelMap.get(c.id) || [] }));
+  if (Number.isSafeInteger(labelId) && (labelId as number) > 0) {
+    enriched = enriched.filter((c) => (c.labels || []).some((l: any) => Number(l.id) === Number(labelId)));
+  }
+  return res.json({ conversations: enriched });
+});
+
+whatsappRouter.get('/labels', requireAdmin, async (_req, res) => {
+  const labels = await whatsappLabels.list();
+  res.json({ labels });
+});
+
+whatsappRouter.post('/labels', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!canWriteWhatsApp(session)) return res.status(403).json({ error: 'Forbidden' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  try {
+    const label = await whatsappLabels.create({
+      name: String(body.name || ''),
+      color: typeof body.color === 'string' ? body.color : null,
+      createdByEmployeeId: session.employeeId ?? null,
+    });
+    await activity.log({ subjectType: 'whatsapp_label', subjectId: label.id, actor: actorLabel(session), action: 'whatsapp_label_created', detail: { name: label.name } }).catch(() => {});
+    res.status(201).json({ label });
+  } catch (err) {
+    const message = (err as Error).message;
+    const status = /already exists/i.test(message) ? 409 : 400;
+    res.status(status).json({ error: message });
+  }
+});
+
+whatsappRouter.patch('/labels/:id', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!canWriteWhatsApp(session)) return res.status(403).json({ error: 'Forbidden' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  try {
+    const label = await whatsappLabels.update(id, {
+      name: typeof body.name === 'string' ? body.name : undefined,
+      color: typeof body.color === 'string' ? body.color : body.color === null ? null : undefined,
+    });
+    if (!label) return res.status(404).json({ error: 'Label not found' });
+    await activity.log({ subjectType: 'whatsapp_label', subjectId: id, actor: actorLabel(session), action: 'whatsapp_label_updated', detail: { name: label.name } }).catch(() => {});
+    res.json({ label });
+  } catch (err) {
+    const message = (err as Error).message;
+    const status = /already exists/i.test(message) ? 409 : 400;
+    res.status(status).json({ error: message });
+  }
+});
+
+whatsappRouter.delete('/labels/:id', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!canWriteWhatsApp(session)) return res.status(403).json({ error: 'Forbidden' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const existing = await whatsappLabels.get(id);
+  if (!existing) return res.status(404).json({ error: 'Label not found' });
+  await whatsappLabels.delete(id);
+  await activity.log({ subjectType: 'whatsapp_label', subjectId: id, actor: actorLabel(session), action: 'whatsapp_label_deleted', detail: { name: existing.name } }).catch(() => {});
+  res.json({ ok: true });
+});
+
+whatsappRouter.post('/conversations/:id/labels', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!canWriteWhatsApp(session)) return res.status(403).json({ error: 'Forbidden' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const conversation = await whatsappConversations.get(id);
+  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const labelId = Number(body.labelId);
+  if (!Number.isSafeInteger(labelId) || labelId <= 0) return res.status(400).json({ error: 'labelId is required' });
+  try {
+    const label = await whatsappLabels.assign(id, labelId, session.employeeId ?? null);
+    await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'label', conversationId: id });
+    res.status(201).json({ label, labels: await whatsappLabels.listForConversation(id) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+whatsappRouter.delete('/conversations/:id/labels/:labelId', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!canWriteWhatsApp(session)) return res.status(403).json({ error: 'Forbidden' });
+  const id = Number(req.params.id);
+  const labelId = Number(req.params.labelId);
+  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(labelId) || labelId <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const conversation = await whatsappConversations.get(id);
+  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  await whatsappLabels.unassign(id, labelId);
+  await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'label', conversationId: id });
+  res.json({ ok: true, labels: await whatsappLabels.listForConversation(id) });
 });
 
 whatsappRouter.post('/conversations/:id/read', requireAdmin, async (req, res) => {
@@ -599,7 +728,9 @@ whatsappRouter.get('/conversations/:id', requireAdmin, async (req, res) => {
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
   const notes = await whatsappConversationNotes.list(id);
   const activityEvents = await activity.list({ subjectType: 'whatsapp_conversation', subjectId: id, limit: 100 });
-  res.json({ conversation, notes, activity: activityEvents });
+  const customer = conversation.customerId ? await customers.get(conversation.customerId) : null;
+  const labels = await whatsappLabels.listForConversation(id);
+  res.json({ conversation: { ...conversation, labels }, notes, activity: activityEvents, customer, labels });
 });
 
 whatsappRouter.post('/conversations/:id/transfer', requireAdmin, async (req, res) => {
@@ -648,12 +779,24 @@ whatsappRouter.get('/conversations/:id/messages', requireAdmin, async (req, res)
 async function sendManualWhatsAppReply(req: Request, res: any, input: {
   conversation: NonNullable<Awaited<ReturnType<typeof whatsappConversations.get>>>;
   session: any;
-  messageType: 'text' | 'template';
+  messageType: 'text' | 'template' | 'image' | 'document' | 'audio';
   body: string;
   payload: Record<string, unknown>;
   send: () => Promise<any>;
   /** The conversation carried a stale/test Phone Number ID and was resolved to a registered one. */
   repairSender?: boolean;
+  replyToWamid?: string | null;
+  replyToMessageId?: number | null;
+  replyToPreview?: string | null;
+  media?: {
+    mediaId?: string | null;
+    mediaMimeType?: string | null;
+    mediaFilename?: string | null;
+    mediaSize?: number | null;
+    mediaStoragePath?: string | null;
+    mediaSha256?: string | null;
+    mediaStatus?: string | null;
+  } | null;
 }) {
   const { conversation, session, messageType, body, payload, send, repairSender } = input;
   const idempotencyKey = String(req.header('Idempotency-Key') || '').trim();
@@ -721,7 +864,27 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
   try {
     // Pin the message to the conversation the user is viewing. A number repair
     // must never fork a duplicate conversation for the same customer.
-    recorded = await whatsappInbox.record({ wamid, phone: conversation.customerPhone, direction: 'outbound', messageType, body, status: 'sent', phoneNumberId: conversation.phoneNumberId, employeeId: session.employeeId ?? conversation.employeeId, conversationId: conversation.id });
+    recorded = await whatsappInbox.record({
+      wamid,
+      phone: conversation.customerPhone,
+      direction: 'outbound',
+      messageType,
+      body,
+      status: 'sent',
+      phoneNumberId: conversation.phoneNumberId,
+      employeeId: session.employeeId ?? conversation.employeeId,
+      conversationId: conversation.id,
+      replyToWamid: input.replyToWamid ?? null,
+      replyToMessageId: input.replyToMessageId ?? null,
+      replyToPreview: input.replyToPreview ?? null,
+      mediaId: input.media?.mediaId ?? null,
+      mediaMimeType: input.media?.mediaMimeType ?? null,
+      mediaFilename: input.media?.mediaFilename ?? null,
+      mediaSize: input.media?.mediaSize ?? null,
+      mediaStoragePath: input.media?.mediaStoragePath ?? null,
+      mediaSha256: input.media?.mediaSha256 ?? null,
+      mediaStatus: input.media?.mediaStatus ?? null,
+    });
   } catch (err) {
     historySaved = false;
     console.error('[WhatsApp] Meta accepted a manual reply but inbox persistence failed:', (err as Error).message);
@@ -737,10 +900,154 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
   return res.status(201).json({ ok: true, message: recorded, sent, wamid, historySaved, idempotencyKey });
 }
 
+whatsappRouter.get('/media/:messageId', requireAdmin, async (req, res) => {
+  const messageId = Number(req.params.messageId);
+  if (!Number.isSafeInteger(messageId) || messageId <= 0) return res.status(400).json({ error: 'Invalid message id' });
+  const message = await whatsappInbox.getById(messageId);
+  if (!message) return res.status(404).json({ error: 'Message not found' });
+  if (!message.mediaStoragePath || message.mediaStatus !== 'downloaded') {
+    return res.status(404).json({ error: 'Media is not available for this message' });
+  }
+  try {
+    const stored = await readStoredMedia(message.mediaStoragePath);
+    const mime = message.mediaMimeType || 'application/octet-stream';
+    const filename = (message.mediaFilename || `whatsapp-media-${message.id}`).replace(/[^a-zA-Z0-9._-]+/g, '_');
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Length', String(stored.buffer.length));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const inline = mime.startsWith('image/') || mime.startsWith('audio/');
+    res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    return res.status(200).send(stored.buffer);
+  } catch {
+    return res.status(404).json({ error: 'Media file could not be read' });
+  }
+});
+
+whatsappRouter.post('/conversations/:id/media', requireAdmin, waUpload.single('file'), async (req, res) => {
+  const session = (req as any).session || {};
+  if (!canWriteWhatsApp(session)) return res.status(403).json({ error: 'Forbidden' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const conversation = await whatsappConversations.get(id);
+  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  const resolved = await resolveWhatsAppSender(conversation);
+  if (!resolved.ok) return res.status(resolved.status).json({ error: resolved.error, code: resolved.code, ...resolved.details });
+  const senderPhoneNumberId = resolved.number.phoneNumberId;
+  const conversationWithSender = senderPhoneNumberId === conversation.phoneNumberId ? conversation : { ...conversation, phoneNumberId: senderPhoneNumberId };
+
+  const file = (req as any).file as { originalname?: string; mimetype?: string; size?: number; buffer?: Buffer } | undefined;
+  if (!file || !file.buffer) return res.status(400).json({ error: 'A media file is required' });
+  const caption = String((req.body as any)?.caption || '').trim();
+  const reply = await resolveReplyTarget(conversation.id, (req.body as any)?.replyToMessageId);
+  if (!reply.ok) return res.status(reply.status).json({ error: reply.error });
+
+  const kind = detectMediaKind(String(file.mimetype || ''), file.originalname || null);
+  if (!kind || (kind !== 'image' && kind !== 'document' && kind !== 'audio')) {
+    return res.status(400).json({ error: 'Only image, document, and audio/voice files are supported' });
+  }
+  const validation = validateOutboundMedia({ kind, mimeType: String(file.mimetype || ''), size: Number(file.size || file.buffer.length || 0), filename: file.originalname || null });
+  if (!validation.ok) return res.status(400).json({ error: validation.error });
+
+  if (!await isWhatsAppServiceWindowOpen(conversation)) {
+    return res.status(409).json({ error: 'The 24-hour WhatsApp service window is closed. Send an approved template instead.', code: 'whatsapp_template_required' });
+  }
+
+  const filename = (file.originalname || `upload.${kind}`).slice(0, 160);
+  const body = caption || (kind === 'image' ? '[Image]' : kind === 'audio' ? '[Audio]' : `[Document: ${filename}]`);
+  const messageType = kind;
+
+  const idempotencyKey = String(req.header('Idempotency-Key') || '').trim();
+  if (!/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) return res.status(400).json({ error: 'A valid Idempotency-Key header is required' });
+  const storedPayload = { messageType, body, caption, filename, mimeType: validation.mime, size: validation.size, replyToMessageId: reply.value?.replyToMessageId ?? null, replyToWamid: reply.value?.replyToWamid ?? null };
+  const created = await whatsappManualSends.createOrGet({
+    idempotencyKey, conversationId: conversation.id, employeeId: session.employeeId ?? null,
+    phoneNumberId: senderPhoneNumberId, recipientPhone: conversation.customerPhone,
+    messageType, payload: storedPayload,
+  });
+  let event = created.event;
+  if (!created.inserted) {
+    if (event.conversationId !== conversation.id || event.phoneNumberId !== senderPhoneNumberId || event.recipientPhone !== conversation.customerPhone || event.payload !== JSON.stringify(storedPayload)) {
+      return res.status(409).json({ error: 'Idempotency-Key was already used for a different message' });
+    }
+    if (event.status === 'SENT') return res.status(200).json({ ok: true, duplicate: true, status: 'SENT', wamid: event.wamid });
+    if (event.status === 'FAILED') {
+      if (!await whatsappManualSends.retryDefiniteFailure(event.id, idempotencyKey)) return res.status(409).json({ error: 'Message is already being retried', code: 'send_in_progress' });
+    } else {
+      return res.status(409).json({ error: 'Message outcome is not confirmed. Review the conversation before sending again.', code: 'send_outcome_unknown', status: event.status });
+    }
+  }
+
+  let uploadId: string;
+  let sent: any;
+  try {
+    const upload = await whatsapp.uploadMedia({ phoneNumberId: senderPhoneNumberId, buffer: file.buffer as Buffer, mimeType: validation.mime, filename });
+    uploadId = upload.id;
+    sent = await whatsapp.sendMedia({ to: conversation.customerPhone, phoneNumberId: senderPhoneNumberId, mediaType: kind, mediaId: uploadId, caption: caption || undefined, filename, replyToWamid: reply.value?.replyToWamid ?? null });
+  } catch (err) {
+    const message = (err as Error)?.message || 'WhatsApp send failed';
+    if (err instanceof whatsapp.WhatsAppApiError) {
+      await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
+      return res.status(502).json({ error: message, definiteFailure: true, code: 'meta_rejected', metaStatus: err.status, retryable: err.retryable });
+    }
+    if (message === 'WhatsApp not configured') {
+      await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
+      return res.status(503).json({ error: 'WhatsApp is not configured on the server. Add the Meta access token and phone number ID, then redeploy.', definiteFailure: true, code: 'whatsapp_not_configured' });
+    }
+    await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, message).catch(() => {});
+    return res.status(202).json({ ok: false, ambiguous: true, error: message, code: 'send_outcome_unknown' });
+  }
+
+  const wamid = String(sent?.messages?.[0]?.id || '');
+  if (!wamid) {
+    await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, 'Meta accepted the request without returning a message ID').catch(() => {});
+    return res.status(202).json({ ok: false, ambiguous: true, code: 'send_outcome_unknown' });
+  }
+  try {
+    if (!await whatsappManualSends.markSent(event.id, idempotencyKey, wamid)) throw new Error('Manual send idempotency record could not be marked SENT');
+  } catch (err) {
+    await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, `Meta accepted ${wamid}; local persistence failed: ${(err as Error).message}`, wamid).catch(() => {});
+    return res.status(202).json({ ok: false, ambiguous: true, code: 'send_outcome_unknown', wamid });
+  }
+
+  let mediaStoragePath: string | null = null;
+  let mediaSha256: string | null = null;
+  try {
+    const stored = await storeMediaBuffer({ conversationId: conversation.id, messageKey: `out-${wamid || Date.now()}`, buffer: file.buffer as Buffer, mimeType: validation.mime, filename });
+    mediaStoragePath = stored.storagePath;
+    mediaSha256 = stored.sha256;
+  } catch (err) {
+    console.error('[WhatsApp] failed to store outbound media locally:', (err as Error).message);
+  }
+
+  let recorded: unknown = null;
+  let historySaved = true;
+  try {
+    recorded = await whatsappInbox.record({
+      wamid, phone: conversation.customerPhone, direction: 'outbound', messageType, body, status: 'sent',
+      phoneNumberId: senderPhoneNumberId, employeeId: session.employeeId ?? conversation.employeeId, conversationId: conversation.id,
+      replyToWamid: reply.value?.replyToWamid ?? null, replyToMessageId: reply.value?.replyToMessageId ?? null, replyToPreview: reply.value?.replyToPreview ?? null,
+      mediaId: (typeof uploadId !== 'undefined' ? uploadId : null), mediaMimeType: validation.mime, mediaFilename: filename, mediaSize: validation.size,
+      mediaStoragePath, mediaSha256, mediaStatus: mediaStoragePath ? 'downloaded' : 'failed',
+    });
+  } catch (err) {
+    historySaved = false;
+    console.error('[WhatsApp] Meta accepted a manual media send but inbox persistence failed:', (err as Error).message);
+  }
+
+  if (resolved.repaired && senderPhoneNumberId) {
+    await whatsappConversations.updatePhoneNumberId(conversation.id, senderPhoneNumberId).catch((err) => console.error('[WhatsApp] could not repair conversation sender number:', (err as Error).message));
+  }
+  await whatsappConversations.setHandlingMode(conversation.id, 'human', actorLabel(session)).catch((err) => console.error('[WhatsApp] could not set human handling mode:', (err as Error).message));
+  await activity.log({ subjectType: 'whatsapp_conversation', subjectId: conversation.id, actor: session.isAdmin ? 'owner' : `employee:${session.employeeId}`, action: 'manual_whatsapp_media_sent', detail: { phoneNumberId: senderPhoneNumberId, wamid, historySaved, kind, filename } }).catch(() => {});
+  await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'manual-send', conversationId: conversation.id });
+  return res.status(201).json({ ok: true, message: recorded, sent, wamid, historySaved, idempotencyKey });
+});
+
 // Manual reply through the conversation's selected WhatsApp number. Any
 // authorized sales/operations employee can work the shared inbox.
 whatsappRouter.post('/conversations/:id/reply', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
+  if (!canWriteWhatsApp(session)) return res.status(403).json({ error: 'Forbidden' });
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
@@ -752,19 +1059,26 @@ whatsappRouter.post('/conversations/:id/reply', requireAdmin, async (req, res) =
   const body = (req.body ?? {}) as Record<string, unknown>;
   const text = String(body.body || '').trim();
   if (!text) return res.status(400).json({ error: 'Message body is required' });
+  const replyTarget = await resolveReplyTarget(conversation.id, body.replyToMessageId);
+  if (!replyTarget.ok) return res.status(replyTarget.status).json({ error: replyTarget.error });
   if (!await isWhatsAppServiceWindowOpen(conversation)) {
     return res.status(409).json({ error: 'The 24-hour WhatsApp service window is closed. Send an approved template instead.', code: 'whatsapp_template_required' });
   }
   return sendManualWhatsAppReply(req, res, {
     conversation: conversationWithSender, session, messageType: 'text', body: text,
-    payload: { body: text }, repairSender: resolved.repaired,
-    send: () => whatsapp.sendText(conversation.customerPhone, text, senderPhoneNumberId),
+    payload: { body: text, replyToMessageId: replyTarget.value?.replyToMessageId ?? null, replyToWamid: replyTarget.value?.replyToWamid ?? null },
+    repairSender: resolved.repaired,
+    replyToWamid: replyTarget.value?.replyToWamid ?? null,
+    replyToMessageId: replyTarget.value?.replyToMessageId ?? null,
+    replyToPreview: replyTarget.value?.replyToPreview ?? null,
+    send: () => whatsapp.sendText(conversation.customerPhone, text, senderPhoneNumberId, replyTarget.value?.replyToWamid ?? null),
   });
 });
 
 // Approved template reply is available even when the 24-hour service window is closed.
 whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
+  if (!canWriteWhatsApp(session)) return res.status(403).json({ error: 'Forbidden' });
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
@@ -778,6 +1092,8 @@ whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res
   const language = String(body.language || 'en').trim() || 'en';
   const parameters = Array.isArray(body.parameters) ? body.parameters.map((value) => String(value ?? '')) : [];
   if (!name) return res.status(400).json({ error: 'Template name is required' });
+  const replyTarget = await resolveReplyTarget(conversation.id, body.replyToMessageId);
+  if (!replyTarget.ok) return res.status(replyTarget.status).json({ error: replyTarget.error });
   const template = await sql.get<{ name: string; language: string; status: string; parameter_count: number }>(
     'SELECT name, language, status, parameter_count FROM whatsapp_templates WHERE name=? AND language=?', [name, language],
   );
@@ -786,8 +1102,12 @@ whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res
   const summary = `Template ${name} (${language})${parameters.length ? ` — ${parameters.join(' | ')}` : ''}`;
   return sendManualWhatsAppReply(req, res, {
     conversation: conversationWithSender, session, messageType: 'template', body: summary,
-    payload: { name, language, parameters }, repairSender: resolved.repaired,
-    send: () => whatsapp.sendTemplate(conversation.customerPhone, name, language, parameters, senderPhoneNumberId),
+    payload: { name, language, parameters, replyToMessageId: replyTarget.value?.replyToMessageId ?? null, replyToWamid: replyTarget.value?.replyToWamid ?? null },
+    repairSender: resolved.repaired,
+    replyToWamid: replyTarget.value?.replyToWamid ?? null,
+    replyToMessageId: replyTarget.value?.replyToMessageId ?? null,
+    replyToPreview: replyTarget.value?.replyToPreview ?? null,
+    send: () => whatsapp.sendTemplate(conversation.customerPhone, name, language, parameters, senderPhoneNumberId, replyTarget.value?.replyToWamid ?? null),
   });
 });
 

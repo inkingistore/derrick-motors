@@ -94,7 +94,7 @@ describe('the CRM view is present in the admin page', () => {
     expect(js).toContain('/api/whatsapp/manual-sends/ambiguous');
     expect(js).toContain('/api/whatsapp/numbers/${Number(button.dataset.waNumberVerify)}/verify');
     expect(js).toContain('headers: { ...defaultHeaders, ...(fetchOptions.headers || {}) }');
-    expect(js).toContain('/review`');
+    expect(js).toContain("/review'");
   });
 
   it('routes the Tasks & Reminders navigation into the customer workspace where task tools live', () => {
