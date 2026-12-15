@@ -32,19 +32,41 @@ export function ensureWhatsAppSchema(): void {
     // Run DDL first (creates tables). On older local SQLite DBs an index in the
     // DDL may reference a column added later by WHATSAPP_ADDITIONS; apply
     // additions then retry DDL so indexes can be created safely.
+    //
+    // PostgreSQL runs schema init inside a transaction; a failed statement aborts
+    // the whole transaction. Use a savepoint so a recoverable DDL mismatch (e.g. an
+    // index referencing a column that exists only as an addition on an older prod DB)
+    // does not poison later column checks/additions.
+    const runDdl = () => sql.exec(engineSql(sql.engine, WHATSAPP_DDL));
+    const applyAdditions = async () => {
+      for (const [table, column, ddl] of WHATSAPP_ADDITIONS) {
+        const columns = await sql.columns(table);
+        if (!columns.includes(column)) await sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+      }
+    };
+
     try {
-      await sql.exec(engineSql(sql.engine, WHATSAPP_DDL));
+      if (sql.engine === 'postgres') await sql.exec('SAVEPOINT whatsapp_ddl');
+      await runDdl();
+      if (sql.engine === 'postgres') await sql.exec('RELEASE SAVEPOINT whatsapp_ddl');
     } catch (err) {
+      if (sql.engine === 'postgres') {
+        try { await sql.exec('ROLLBACK TO SAVEPOINT whatsapp_ddl'); } catch { /* tx already unusable */ }
+      }
       console.warn('[WhatsApp schema] initial DDL pass failed, applying column additions then retrying:', (err as Error).message);
     }
-    for (const [table, column, ddl] of WHATSAPP_ADDITIONS) {
-      const columns = await sql.columns(table);
-      if (!columns.includes(column)) await sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
-    }
-    await sql.exec(engineSql(sql.engine, WHATSAPP_DDL));
+    await applyAdditions();
+    await runDdl();
     // Company-level/shared WhatsApp numbers do not belong to one employee.
     if (sql.engine === 'postgres') {
-      try { await sql.exec('ALTER TABLE employee_whatsapp_numbers ALTER COLUMN employee_id DROP NOT NULL'); } catch (err) { console.warn('[WhatsApp schema] could not relax employee_id:', (err as Error).message); }
+      try {
+        await sql.exec('SAVEPOINT whatsapp_relax_employee');
+        await sql.exec('ALTER TABLE employee_whatsapp_numbers ALTER COLUMN employee_id DROP NOT NULL');
+        await sql.exec('RELEASE SAVEPOINT whatsapp_relax_employee');
+      } catch (err) {
+        try { await sql.exec('ROLLBACK TO SAVEPOINT whatsapp_relax_employee'); } catch { /* tx already unusable */ }
+        console.warn('[WhatsApp schema] could not relax employee_id:', (err as Error).message);
+      }
     }
   });
 }
