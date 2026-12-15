@@ -10,7 +10,7 @@ import { createApp } from '../app';
 import { sql } from '../db/connection';
 import { employees } from '../db/employees';
 import { customers } from '../db/customers';
-import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
+import { employeeWhatsAppNumbers, numberRegistrationState, isNumberReadyForCloudApi } from '../db/employee-whatsapp-numbers';
 import { whatsappConversations, whatsappConversationNotes } from '../db/whatsapp-conversations';
 import { whatsappInbox } from '../db/whatsapp-inbox';
 import { whatsappInboxEvents } from '../db/whatsapp-inbox-events';
@@ -29,6 +29,24 @@ async function employeeAgent(email: string, password: string) {
   const agent = request.agent(app);
   await agent.post('/api/admin/employee-login').send({ email, password }).expect(200);
   return agent;
+}
+
+/** Verify a number through the API with a mocked Meta phone lookup. */
+async function verifyNumberMeta(owner: any, number: any) {
+  vi.spyOn(whatsappService, 'verifyMetaPhoneNumber').mockResolvedValueOnce({
+    id: number.phoneNumberId,
+    display_phone_number: number.displayNumber,
+    verified_name: 'Derrick Motors',
+    quality_rating: 'GREEN',
+  });
+  await owner.post(`/api/whatsapp/numbers/${number.id}/verify`).send({}).expect(200);
+}
+
+/** Register a verified number for the Cloud API with a mocked Graph API call. */
+async function registerNumberForCloudApi(owner: any, number: any, pin = '123456') {
+  vi.spyOn(whatsappService, 'registerWhatsAppNumber').mockResolvedValueOnce(undefined as unknown as void);
+  await owner.post(`/api/whatsapp/numbers/${number.id}/register`).send({ pin }).expect(200);
+  expect(whatsappService.registerWhatsAppNumber).toHaveBeenCalledWith({ phoneNumberId: number.phoneNumberId, pin });
 }
 
 async function reset() {
@@ -63,7 +81,7 @@ describe('WhatsApp routing security completion', () => {
     const empA = await employees.create({ fullName: 'Agent A', email: 'a@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const empB = await employees.create({ fullName: 'Agent B', email: 'b@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const numberB = await employeeWhatsAppNumbers.create({ employeeId: empB.id, phoneNumberId: 'num-b', displayNumber: '+250700000002' });
-    await employeeWhatsAppNumbers.markVerified(numberB.id);
+    await employeeWhatsAppNumbers.markReady(numberB.id);
 
     const owner = await ownerAgent();
     const conv = await whatsappConversations.create({ customerPhone: '+250700000002', employeeId: empB.id, phoneNumberId: 'num-b' });
@@ -114,7 +132,7 @@ describe('WhatsApp routing security completion', () => {
     const owner = await ownerAgent();
     const employee = await employees.create({ fullName: 'Manual Send Agent', email: 'manual-send@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'manual-send-phone', displayNumber: '+250700000010' });
-    await employeeWhatsAppNumbers.markVerified(number.id);
+    await employeeWhatsAppNumbers.markReady(number.id);
     const customer = await customers.create({ name: 'Manual Send Customer', phone: '+250700000010', whatsapp: '+250700000010' });
     const conversation = await whatsappConversations.getOrCreate({ customerPhone: customer.phone!, customerId: customer.id, employeeId: employee.id, phoneNumberId: number.phoneNumberId });
     await whatsappInbox.record({ wamid: 'wamid.manual-window', phone: customer.phone!, direction: 'inbound', body: 'Hi', phoneNumberId: number.phoneNumberId, employeeId: employee.id });
@@ -130,16 +148,114 @@ describe('WhatsApp routing security completion', () => {
     expect((await owner.get('/api/whatsapp/manual-sends/ambiguous')).body.events).toHaveLength(0);
   });
 
-  it('only marks a WhatsApp number connected after successful Meta verification', async () => {
+  it('only marks a WhatsApp number verified (not connected) after successful Meta verification', async () => {
     const owner = await ownerAgent();
     const employee = await employees.create({ fullName: 'Meta Number Owner', email: 'meta-number@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '123456789012345', wabaId: '1234567890', displayNumber: '+250700000020' });
     await owner.patch(`/api/whatsapp/numbers/${number.id}`).send({ connectionStatus: 'connected' }).expect(400);
     vi.spyOn(whatsappService, 'verifyMetaPhoneNumber').mockResolvedValueOnce({ id: '123456789012345', display_phone_number: '+250700000020', verified_name: 'Derrick Motors', quality_rating: 'GREEN' });
     const response = await owner.post(`/api/whatsapp/numbers/${number.id}/verify`).send({}).expect(200);
-    expect(response.body.number.connectionStatus).toBe('connected');
+    expect(response.body.number.connectionStatus).toBe('pending');
     expect(response.body.number.verificationStatus).toBe('verified');
     expect(whatsappService.verifyMetaPhoneNumber).toHaveBeenCalledWith('123456789012345');
+    const stored = await employeeWhatsAppNumbers.get(number.id);
+    expect(stored).toMatchObject({ connectionStatus: 'pending', verificationStatus: 'verified' });
+    expect(numberRegistrationState(stored!)).toBe('verified');
+  });
+
+  it('keeps a WhatsApp number local when Meta verification fails', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Meta Fail Owner', email: 'meta-fail@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '123456789012346', displayNumber: '+250700000021' });
+    vi.spyOn(whatsappService, 'verifyMetaPhoneNumber').mockRejectedValueOnce(new Error('Meta verify exploded'));
+    const response = await owner.post(`/api/whatsapp/numbers/${number.id}/verify`).send({}).expect(400);
+    expect(response.body.error).toContain('Meta verify exploded');
+    const stored = await employeeWhatsAppNumbers.get(number.id);
+    expect(stored!).toMatchObject({ connectionStatus: 'pending', verificationStatus: 'failed' });
+    expect(numberRegistrationState(stored!)).toBe('local');
+  });
+
+  it('rejects Cloud API registration before Meta verification', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Register Before Verify Owner', email: 'register-before@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '123456789012347', displayNumber: '+250700000022' });
+    await owner.post(`/api/whatsapp/numbers/${number.id}/register`).send({ pin: '123456' }).expect(409);
+    const stored = await employeeWhatsAppNumbers.get(number.id);
+    expect(stored!).toMatchObject({ connectionStatus: 'pending', verificationStatus: 'unverified', cloudApiRegistered: false });
+    expect(numberRegistrationState(stored!)).toBe('local');
+  });
+
+  it('rejects an invalid Cloud API registration PIN', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Bad Pin Owner', email: 'bad-pin@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '123456789012348', displayNumber: '+250700000023' });
+    await verifyNumberMeta(owner, number);
+    const response = await owner.post(`/api/whatsapp/numbers/${number.id}/register`).send({ pin: '1234' });
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe('A 6-digit registration PIN is required');
+  });
+
+  it('keeps a number unregistered when the Cloud API registration call fails', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Register Failure Owner', email: 'register-failure@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '123456789012349', displayNumber: '+250700000024' });
+    await verifyNumberMeta(owner, number);
+    vi.spyOn(whatsappService, 'registerWhatsAppNumber').mockRejectedValueOnce(new Error('Meta register failed'));
+    const response = await owner.post(`/api/whatsapp/numbers/${number.id}/register`).send({ pin: '123456' });
+    expect(response.status).toBe(400);
+    expect(response.body.error).toContain('Meta register failed');
+    expect(whatsappService.registerWhatsAppNumber).toHaveBeenCalledWith({ phoneNumberId: number.phoneNumberId, pin: '123456' });
+    const stored = await employeeWhatsAppNumbers.get(number.id);
+    expect(stored!).toMatchObject({ connectionStatus: 'pending', verificationStatus: 'verified', cloudApiRegistered: false });
+    expect(numberRegistrationState(stored!)).toBe('verified');
+  });
+
+  it('registers a verified number for the Cloud API once the service accepts the registration', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Register Success Owner', email: 'register-success@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '123456789012350', displayNumber: '+250700000025' });
+    await verifyNumberMeta(owner, number);
+    await registerNumberForCloudApi(owner, number);
+    const stored = await employeeWhatsAppNumbers.get(number.id);
+    expect(stored!).toMatchObject({ connectionStatus: 'pending', verificationStatus: 'verified', cloudApiRegistered: true });
+    expect(numberRegistrationState(stored!)).toBe('registered');
+  });
+
+  it('rejects connecting a number that is not registered for the Cloud API', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Connect Early Owner', email: 'connect-early@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '123456789012351', displayNumber: '+250700000026' });
+    const response = await owner.post(`/api/whatsapp/numbers/${number.id}/connect`).send({});
+    expect(response.status).toBe(409);
+    expect(response.body.error).toContain('Register the number for the Cloud API before connecting it');
+  });
+
+  it('connects a verified and Cloud API registered number', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Connect Success Owner', email: 'connect-success@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '123456789012352', displayNumber: '+250700000027' });
+    await verifyNumberMeta(owner, number);
+    await registerNumberForCloudApi(owner, number);
+    await owner.post(`/api/whatsapp/numbers/${number.id}/connect`).send({}).expect(200);
+    const stored = await employeeWhatsAppNumbers.get(number.id);
+    expect(stored!).toMatchObject({ connectionStatus: 'connected', verificationStatus: 'verified', cloudApiRegistered: true });
+    expect(isNumberReadyForCloudApi(stored!)).toBe(true);
+    expect(numberRegistrationState(stored!)).toBe('ready');
+  });
+
+  it('rejects a duplicate WhatsApp number (phoneNumberId already registered)', async () => {
+    const owner = await ownerAgent();
+    const created = await owner.post('/api/whatsapp/numbers').send({
+      phoneNumberId: '123456789012353',
+      displayNumber: '+250700000028',
+    }).expect(201);
+    const duplicate = await owner.post('/api/whatsapp/numbers').send({
+      phoneNumberId: '123456789012353',
+      displayNumber: '+250700000029',
+    });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.error).toContain('already registered');
+    expect(created.body.number.phoneNumberId).toBe('123456789012353');
   });
 
   it('syncs actual Meta template approval states into the local send registry', async () => {
@@ -223,7 +339,7 @@ describe('WhatsApp routing security completion', () => {
   it('blocks free-form manual replies when the 24-hour service window is closed', async () => {
     const employee = await employees.create({ fullName: 'Reply Agent', email: 'reply@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-reply', displayNumber: '+250700000010' });
-    await employeeWhatsAppNumbers.markVerified(number.id);
+    await employeeWhatsAppNumbers.markReady(number.id);
     const conversation = await whatsappConversations.create({ customerPhone: '+250700000011', employeeId: employee.id, phoneNumberId: number.phoneNumberId });
     const owner = await ownerAgent();
 
@@ -236,7 +352,7 @@ describe('WhatsApp routing security completion', () => {
     vi.mocked(whatsappService.sendTemplate).mockResolvedValue({ messages: [{ id: 'wamid.manual-template' }] });
     const employee = await employees.create({ fullName: 'Reply Agent', email: 'reply2@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-template', displayNumber: '+250700000012' });
-    await employeeWhatsAppNumbers.markVerified(number.id);
+    await employeeWhatsAppNumbers.markReady(number.id);
     const conversation = await whatsappConversations.create({ customerPhone: '+250700000013', employeeId: employee.id, phoneNumberId: number.phoneNumberId });
     await sql.run("INSERT INTO whatsapp_templates (name, language, status, parameter_count) VALUES (?,?,?,?)", ['approved_reply', 'en', 'APPROVED', 1]);
     const owner = await ownerAgent();
@@ -249,7 +365,7 @@ describe('WhatsApp routing security completion', () => {
   it('repairs a stale conversation sender without forking the thread', async () => {
     const employee = await employees.create({ fullName: 'Repair Agent', email: 'repair@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'production-phone', displayNumber: '+250700000031' });
-    await employeeWhatsAppNumbers.markVerified(number.id);
+    await employeeWhatsAppNumbers.markReady(number.id);
     const conversation = await whatsappConversations.create({ customerPhone: '+250700000030', phoneNumberId: 'stale-test-number', employeeId: null });
     await whatsappInbox.record({
       wamid: 'wamid.stale-inbound', phone: conversation.customerPhone, direction: 'inbound',
@@ -310,7 +426,7 @@ describe('WhatsApp routing security completion', () => {
     const employee = await employees.create({ fullName: 'Broken Number Agent', email: 'broken-number@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const broken = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'broken-phone', displayNumber: '+250700000040' });
     const healthy = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'healthy-phone', displayNumber: '+250700000041' });
-    await employeeWhatsAppNumbers.markVerified(healthy.id);
+    await employeeWhatsAppNumbers.markReady(healthy.id);
     const conversation = await whatsappConversations.create({ customerPhone: '+250700000042', phoneNumberId: broken.phoneNumberId, employeeId: employee.id });
     await whatsappInbox.record({
       wamid: 'wamid.broken-window', phone: conversation.customerPhone, direction: 'inbound',
@@ -324,7 +440,7 @@ describe('WhatsApp routing security completion', () => {
       .expect(409);
 
     expect(response.body.code).toBe('whatsapp_number_unavailable');
-    expect(response.body.error).toContain('Reconnect and verify');
+    expect(response.body.error).toContain('is pending and unverified');
     expect(whatsappService.sendText).not.toHaveBeenCalled();
   });
 

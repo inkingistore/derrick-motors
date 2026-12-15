@@ -147,8 +147,9 @@ export async function fetchMetaWabaId(phoneNumberId: string): Promise<string> {
  * number usable for Cloud API sends; the local registry records it via
  * `employeeWhatsAppNumbers.markCloudApiRegistered`.
  */
-export async function registerWhatsAppNumber(input: { phoneNumberId: string; pin: string }): Promise<void> {
-  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+export async function registerWhatsAppNumber(input: { phoneNumberId: string; pin: string; accessToken?: string }): Promise<void> {
+  const token = String(input.accessToken || ACCESS_TOKEN || '').trim();
+  if (!token) throw new Error('WA_ACCESS_TOKEN is not configured');
   if (!/^\d{5,30}$/.test(String(input.phoneNumberId || ''))) throw new Error('Invalid Meta Phone Number ID');
   if (!/^\d{6}$/.test(String(input.pin || ''))) throw new Error('A 6-digit registration PIN is required');
   const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${input.phoneNumberId}/register`);
@@ -157,7 +158,7 @@ export async function registerWhatsAppNumber(input: { phoneNumberId: string; pin
   try {
     const response = await fetch(url.toString(), {
       method: 'POST',
-      headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ messaging_product: 'whatsapp', pin: input.pin }),
       signal: controller.signal,
     });
@@ -170,6 +171,91 @@ export async function registerWhatsAppNumber(input: { phoneNumberId: string; pin
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function exchangeEmbeddedSignupTokenCode(input: { code: string; appId?: string; appSecret?: string }): Promise<{ access_token: string; token_type?: string }> {
+  const code = String(input.code || '').trim();
+  if (!code) throw new Error('Embedded Signup token code is required');
+  const clientId = String(input.appId || process.env.WA_APP_ID || '').trim();
+  if (!clientId) throw new Error('Embedded Signup requires WA_APP_ID');
+  const clientSecret = String(input.appSecret || process.env.WA_APP_SECRET || '').trim();
+  if (!clientSecret) throw new Error('Embedded Signup requires WA_APP_SECRET');
+  const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/oauth/access_token`);
+  url.searchParams.set('client_id', clientId);
+  url.searchParams.set('client_secret', clientSecret);
+  url.searchParams.set('code', code);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+  try {
+    const response = await fetch(url.toString(), { method: 'GET', signal: controller.signal });
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Meta OAuth token exchange returned unreadable JSON (HTTP ${response.status})`); }
+    if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta OAuth token exchange failed (HTTP ${response.status})`);
+    if (!data?.access_token) throw new Error('Meta OAuth token exchange did not return an access token');
+    return { access_token: String(data.access_token), token_type: data?.token_type ? String(data.token_type) : undefined };
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('Meta OAuth token exchange timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function subscribeWhatsAppBusinessAccountToApp(input: { wabaId: string; accessToken: string }): Promise<any> {
+  const wabaId = String(input.wabaId || '').trim();
+  const accessToken = String(input.accessToken || '').trim();
+  if (!/^\d{5,30}$/.test(wabaId)) throw new Error('Invalid WhatsApp Business Account ID');
+  if (!accessToken) throw new Error('A Meta access token is required to subscribe the WABA app');
+  const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${wabaId}/subscribed_apps`);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
+  try {
+    const response = await fetch(url.toString(), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: controller.signal,
+    });
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Meta WABA subscription returned unreadable JSON (HTTP ${response.status})`); }
+    if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta WABA subscription failed (HTTP ${response.status})`);
+    return data;
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('Meta WABA subscription timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export type WhatsAppAccountUpdateEvent = {
+  event: string;
+  wabaId: string | null;
+  phoneNumberId: string | null;
+  raw: any;
+};
+
+export function extractWhatsAppAccountUpdateEvents(payload: any): WhatsAppAccountUpdateEvent[] {
+  const out: WhatsAppAccountUpdateEvent[] = [];
+  const entries = Array.isArray(payload?.entry) ? payload.entry : [];
+  for (const entry of entries) {
+    const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+    for (const change of changes) {
+      const value = change?.value && typeof change.value === 'object' ? change.value : null;
+      const field = typeof change?.field === 'string' ? change.field : '';
+      const event = typeof value?.event === 'string' ? value.event.trim() : '';
+      const hasWabaInfo = value?.waba_info != null && typeof value.waba_info === 'object';
+      const isAccountUpdate = field === 'account_update' || (Boolean(event) && hasWabaInfo);
+      if (!isAccountUpdate || !event) continue;
+      const wabaId = value?.waba_info?.waba_id != null ? String(value.waba_info.waba_id) : (entry?.id != null ? String(entry.id) : null);
+      const phoneNumberId = value?.phone_number_id != null ? String(value.phone_number_id) : (value?.display_phone_number != null ? String(value.display_phone_number) : null);
+      out.push({ event, wabaId, phoneNumberId, raw: value });
+    }
+  }
+  return out;
+}
+
+export function parseWhatsAppAccountUpdateWebhook(payload: any): WhatsAppAccountUpdateEvent[] {
+  return extractWhatsAppAccountUpdateEvents(payload);
 }
 
 /** Read-only check of apps subscribed to a WABA. */

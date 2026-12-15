@@ -46,7 +46,7 @@ describe('vehicle request distribution', () => {
     const employee = await employees.create({ fullName: 'Agent', email: 'agent@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const numberModule = await import('../db/employee-whatsapp-numbers.js');
     const number = await numberModule.employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-test', displayNumber: '+250700000099' });
-    await numberModule.employeeWhatsAppNumbers.markVerified(number.id);
+    await numberModule.employeeWhatsAppNumbers.markReady(number.id);
 
     const created = await owner.post('/api/vehicle-requests').send({ make: 'BYD', model: 'Dolphin', whatsappNumberId: number.id }).expect(201);
     const requestId = created.body.request.id;
@@ -70,7 +70,7 @@ describe('vehicle request distribution', () => {
     const employee = await employees.create({ fullName: 'Agent', email: 'agent2@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const numberModule = await import('../db/employee-whatsapp-numbers.js');
     const number = await numberModule.employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-amb', displayNumber: '+250700000098' });
-    await numberModule.employeeWhatsAppNumbers.markVerified(number.id);
+    await numberModule.employeeWhatsAppNumbers.markReady(number.id);
 
     const created = await owner.post('/api/vehicle-requests').send({ make: 'BYD', model: 'Dolphin', whatsappNumberId: number.id }).expect(201);
     const requestId = created.body.request.id;

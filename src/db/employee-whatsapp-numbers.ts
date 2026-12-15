@@ -1,4 +1,5 @@
 import { sql } from './connection';
+import { decryptSecret, encryptSecretForStorage, migrateSecretForStorage } from '../lib/secret-crypto';
 
 export interface EmployeeWhatsAppNumber {
   id: number;
@@ -9,6 +10,10 @@ export interface EmployeeWhatsAppNumber {
   connectionStatus: 'pending' | 'connected' | 'disconnected' | 'suspended';
   verificationStatus: 'unverified' | 'verified' | 'failed';
   cloudApiRegistered: boolean;
+  /** Internal flag only (never the secret value). True when a token is stored server-side. */
+  metaAccessTokenStored: boolean;
+  /** Never populated in API-facing shapes; kept for backward-compatible type surface. */
+  metaAccessToken: null;
   connectedAt: string | null;
   disconnectedAt: string | null;
   createdAt: string;
@@ -33,7 +38,8 @@ export function isNumberReadyForCloudApi(number: EmployeeWhatsAppNumber): boolea
 
 type Row = {
   id: number; employee_id: number | null; phone_number_id: string; waba_id: string | null; display_number: string;
-  connection_status: string; verification_status: string; cloud_api_registered: number | null; connected_at: string | null; disconnected_at: string | null;
+  connection_status: string; verification_status: string; cloud_api_registered: number | null; meta_access_token: string | null;
+  connected_at: string | null; disconnected_at: string | null;
   created_at: string; updated_at: string;
 };
 
@@ -47,6 +53,8 @@ function shape(r: Row): EmployeeWhatsAppNumber {
     connectionStatus: r.connection_status as EmployeeWhatsAppNumber['connectionStatus'],
     verificationStatus: r.verification_status as EmployeeWhatsAppNumber['verificationStatus'],
     cloudApiRegistered: r.cloud_api_registered === 1,
+    metaAccessToken: null, // never expose the secret value through this shape
+    metaAccessTokenStored: Boolean(String(r.meta_access_token || '').trim()),
     connectedAt: r.connected_at,
     disconnectedAt: r.disconnected_at,
     createdAt: r.created_at,
@@ -108,6 +116,45 @@ export const employeeWhatsAppNumbers = {
   async updateWabaId(id: number, wabaId: string | null) {
     await sql.run(`UPDATE employee_whatsapp_numbers SET waba_id=?, updated_at=${sql.nowExpr} WHERE id=?`, [wabaId, id]);
     return this.get(id);
+  },
+  /** Decrypted secret for authorized backend Meta API calls only. Never return through APIs or logs. */
+  async getDecryptedMetaAccessToken(id: number): Promise<string | null> {
+    const row = await sql.get<Pick<Row, 'meta_access_token'>>('SELECT meta_access_token FROM employee_whatsapp_numbers WHERE id=?', [id]);
+    return decryptSecret(row?.meta_access_token ?? null);
+  },
+  async getDecryptedMetaAccessTokenByPhoneNumberId(phoneNumberId: string): Promise<string | null> {
+    const row = await sql.get<Pick<Row, 'meta_access_token'>>('SELECT meta_access_token FROM employee_whatsapp_numbers WHERE phone_number_id=?', [phoneNumberId]);
+    return decryptSecret(row?.meta_access_token ?? null);
+  },
+  /** Store encrypted token; fails closed if no encryption key is configured. */
+  async storeMetaAccessToken(id: number, token: string | null) {
+    const stored = token === null || token === '' ? null : encryptSecretForStorage(token);
+    await sql.run(`UPDATE employee_whatsapp_numbers SET meta_access_token=?, updated_at=${sql.nowExpr} WHERE id=?`, [stored, id]);
+    return this.get(id);
+  },
+  /**
+   * One-time migration helper for existing plaintext values; safe/idempotent.
+   * If a key is unavailable, leaves the legacy value untouched and reports needsKey.
+   */
+  async migrateStoredMetaAccessToken(id: number): Promise<{ migrated: boolean; needsKey: boolean; encrypted: boolean }> {
+    const row = await sql.get<Pick<Row, 'meta_access_token'>>('SELECT meta_access_token FROM employee_whatsapp_numbers WHERE id=?', [id]);
+    if (!row) return { migrated: false, needsKey: false, encrypted: false };
+    const result = migrateSecretForStorage(row.meta_access_token);
+    if (result.migrated) {
+      await sql.run(`UPDATE employee_whatsapp_numbers SET meta_access_token=?, updated_at=${sql.nowExpr} WHERE id=?`, [result.value, id]);
+    }
+    return { migrated: result.migrated, needsKey: result.needsKey, encrypted: Boolean(result.value && String(result.value).startsWith('enc:v1:')) };
+  },
+  async migrateAllStoredMetaAccessTokens(): Promise<{ total: number; migrated: number; needsKey: number }> {
+    const rows = await sql.all<Pick<Row, 'id' | 'meta_access_token'>>("SELECT id, meta_access_token FROM employee_whatsapp_numbers WHERE meta_access_token IS NOT NULL AND meta_access_token != '' AND meta_access_token NOT LIKE 'enc:v1:%'");
+    let migrated = 0;
+    let needsKey = 0;
+    for (const row of rows) {
+      const result = await this.migrateStoredMetaAccessToken(Number(row.id));
+      if (result.migrated) migrated++;
+      if (result.needsKey) needsKey++;
+    }
+    return { total: rows.length, migrated, needsKey };
   },
   async remove(id: number) {
     await sql.run('DELETE FROM employee_whatsapp_numbers WHERE id=?', [id]);

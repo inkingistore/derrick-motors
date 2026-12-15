@@ -224,6 +224,12 @@ async function setupNumber(owner: any): Promise<number> {
   }).expect(201);
   const numberId = created.body.number.id;
   await owner.post(`/api/whatsapp/numbers/${numberId}/verify`).expect(200);
+  // Verification alone only marks the number verified; the operational path
+  // also requires it to be registered for the Cloud API and connected.
+  const employeeWhatsAppNumbers = (await import('../db/employee-whatsapp-numbers.js')).employeeWhatsAppNumbers;
+  const stored = await employeeWhatsAppNumbers.get(numberId);
+  expect(stored).not.toBeNull();
+  await employeeWhatsAppNumbers.markReady(numberId);
   return numberId;
 }
 

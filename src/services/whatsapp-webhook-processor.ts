@@ -254,6 +254,25 @@ export async function processWhatsAppWebhookEvent(eventId: number): Promise<'COM
     const payload = clonePayload(JSON.parse(event.payload));
     await whatsapp.handleStatusUpdates(payload);
 
+    let accountUpdates: any[] = [];
+    try {
+      const fn = (whatsapp as any).extractWhatsAppAccountUpdateEvents;
+      accountUpdates = typeof fn === 'function' ? fn(payload) : [];
+    } catch {
+      accountUpdates = [];
+    }
+    for (const update of accountUpdates) {
+      if (update.event === 'PARTNER_ADDED' || update.event === 'PARTNER_REMOVED') {
+        await activity.log({
+          subjectType: 'whatsapp_webhook_event',
+          subjectId: eventId,
+          actor: 'whatsapp',
+          action: update.event === 'PARTNER_ADDED' ? 'whatsapp_account_partner_added' : 'whatsapp_account_partner_removed',
+          detail: { wabaId: update.wabaId, phoneNumberId: update.phoneNumberId, event: update.event },
+        });
+      }
+    }
+
     for (const entry of payload?.entry || []) {
       for (const change of entry.changes || []) {
         const value = change.value;

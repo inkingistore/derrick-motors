@@ -77,7 +77,7 @@ async function seedQueuedDistribution(opts: SeedOptions = {}) {
 
   const employee = await employees.create({ fullName: 'Agent', email: 'cron-agent@example.com', role: 'sales', password: 'a-long-test-password-123' });
   const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-cron', displayNumber: '+250700900001' });
-  await employeeWhatsAppNumbers.markVerified(number.id);
+  await employeeWhatsAppNumbers.markReady(number.id);
 
   const created = await owner.post('/api/vehicle-requests').send({
     make: 'BYD', model: 'Atto 3', whatsappNumberId: number.id, whatsappTemplateName: opts.templateName ?? null,

@@ -489,15 +489,21 @@ whatsappRouter.get('/messages', requireAdmin, async (req, res, next) => {
     res.json({ messages: await whatsappInbox.list({ phone, limit }) });
   } catch (error) { next(error); }
 });// Owner-only employee WhatsApp number registry (Phase 17B foundation).
+function publicWhatsAppNumber<T extends { metaAccessToken?: string | null } | null | undefined>(n: T) {
+  if (!n || typeof n !== 'object') return n;
+  const { metaAccessToken: _metaAccessToken, ...rest } = n as any;
+  return rest;
+}
+
 whatsappRouter.get('/numbers', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   if (session.isAdmin) {
     const numbers = await employeeWhatsAppNumbers.listAll();
-    return res.json({ numbers: numbers.map((n) => ({ ...n, registrationState: numberRegistrationState(n) })) });
+    return res.json({ numbers: numbers.map((n) => ({ ...publicWhatsAppNumber(n), registrationState: numberRegistrationState(n) })) });
   }
   if (session.employeeId) {
     const numbers = await employeeWhatsAppNumbers.listForEmployee(session.employeeId);
-    return res.json({ numbers: numbers.map((n) => ({ ...n, registrationState: numberRegistrationState(n) })) });
+    return res.json({ numbers: numbers.map((n) => ({ ...publicWhatsAppNumber(n), registrationState: numberRegistrationState(n) })) });
   }
   return res.status(403).json({ error: 'Forbidden' });
 });
@@ -522,10 +528,116 @@ whatsappRouter.post('/numbers', requireAdmin, async (req, res) => {
   if (wabaId && !/^\d{5,30}$/.test(wabaId)) return res.status(400).json({ error: 'wabaId must be a valid Meta numeric ID' });
   try {
     const created = await employeeWhatsAppNumbers.create({ employeeId, phoneNumberId, wabaId, displayNumber });
-    res.status(201).json({ number: created });
+    res.status(201).json({ number: publicWhatsAppNumber(created) });
   } catch (err) {
     if (/unique|already exists|duplicate/i.test((err as Error).message)) return res.status(409).json({ error: 'This Meta Phone Number ID is already registered' });
     throw err;
+  }
+});
+
+whatsappRouter.get('/embedded-signup/config', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can configure WhatsApp Embedded Signup' });
+  res.json({
+    appId: String(process.env.WA_APP_ID || process.env.WA_FB_APP_ID || '').trim() || null,
+    configId: String(process.env.WA_EMBEDDED_SIGNUP_CONFIG_ID || process.env.WA_FB_EMBEDDED_SIGNUP_CONFIG_ID || '').trim() || null,
+    graphApiVersion: String(process.env.WA_API_VERSION || 'v26.0').trim(),
+  });
+});
+
+whatsappRouter.post('/numbers/embedded-signup/complete', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can complete WhatsApp Embedded Signup' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const code = String(body.code || '').trim();
+  const wabaId = String(body.wabaId || '').trim();
+  const phoneNumberId = String(body.phoneNumberId || '').trim();
+  const displayNumber = String(body.displayNumber || '').trim();
+  const pin = String(body.pin || '').trim();
+  const rawEmployeeId = body.employeeId;
+
+  if (!code) return res.status(400).json({ error: 'Embedded Signup authorization code is required' });
+  if (!/^\d{5,30}$/.test(wabaId)) return res.status(400).json({ error: 'A valid WhatsApp Business Account ID is required' });
+  if (!/^\d{5,30}$/.test(phoneNumberId)) return res.status(400).json({ error: 'A valid Meta Phone Number ID is required' });
+  if (!displayNumber || !/^\+?[0-9][0-9\s().-]{6,20}$/.test(displayNumber)) return res.status(400).json({ error: 'A valid display phone number is required' });
+  if (!/^\d{6}$/.test(pin)) return res.status(400).json({ error: 'A 6-digit registration PIN is required' });
+
+  let employeeId: number | null = null;
+  if (rawEmployeeId !== undefined && rawEmployeeId !== null && String(rawEmployeeId).trim() !== '') {
+    employeeId = Number(rawEmployeeId);
+    if (!Number.isSafeInteger(employeeId) || employeeId <= 0) return res.status(400).json({ error: 'employeeId must be a positive integer or omitted for a shared number' });
+    const employee = await employees.getById(employeeId);
+    if (!employee || employee.status !== 'active') return res.status(400).json({ error: 'Select an active employee' });
+  }
+
+  const steps: Record<string, 'pending' | 'ok' | 'failed' | 'skipped'> = {
+    exchangeToken: 'pending',
+    subscribeWaba: 'pending',
+    saveNumber: 'pending',
+    storeToken: 'pending',
+    verifyNumber: 'pending',
+    registerNumber: 'pending',
+    connectNumber: 'pending',
+  };
+
+  let accessToken = '';
+  let numberRow = await employeeWhatsAppNumbers.getByPhoneNumberId(phoneNumberId);
+  try {
+    // 1) Exchange code for a business access token (server-side only).
+    const exchanged = await whatsapp.exchangeEmbeddedSignupTokenCode({ code });
+    accessToken = exchanged.access_token;
+    steps.exchangeToken = 'ok';
+
+    // 2) Subscribe the selected WABA to our app.
+    await whatsapp.subscribeWhatsAppBusinessAccountToApp({ wabaId, accessToken });
+    steps.subscribeWaba = 'ok';
+
+    // 3) Persist/update local number configuration.
+    if (numberRow) {
+      await employeeWhatsAppNumbers.updateWabaId(numberRow.id, wabaId);
+      // Keep display number current if it changed.
+      await sql.run(`UPDATE employee_whatsapp_numbers SET display_number=?, employee_id=?, updated_at=${sql.nowExpr} WHERE id=?`, [displayNumber, employeeId, numberRow.id]);
+      numberRow = await employeeWhatsAppNumbers.get(numberRow.id);
+    } else {
+      numberRow = await employeeWhatsAppNumbers.create({ employeeId, phoneNumberId, wabaId, displayNumber });
+    }
+    steps.saveNumber = 'ok';
+
+    // 4) Persist token securely (never returned to client).
+    await employeeWhatsAppNumbers.storeMetaAccessToken(numberRow!.id, accessToken);
+    steps.storeToken = 'ok';
+
+    // 5) Verify with Meta before registration/connection.
+    const verified = await whatsapp.verifyMetaPhoneNumber(phoneNumberId);
+    await employeeWhatsAppNumbers.markVerified(numberRow!.id);
+    await activity.log({ subjectType: 'whatsapp_number', subjectId: numberRow!.id, actor: 'owner', action: 'whatsapp_number_verified', detail: { phoneNumberId, wabaId, displayNumber: verified.display_phone_number || displayNumber, source: 'embedded_signup' } }).catch(() => {});
+    steps.verifyNumber = 'ok';
+
+    // 6) Register for Cloud API using the exchanged business token.
+    await whatsapp.registerWhatsAppNumber({ phoneNumberId, pin, accessToken });
+    await employeeWhatsAppNumbers.markCloudApiRegistered(numberRow!.id);
+    await activity.log({ subjectType: 'whatsapp_number', subjectId: numberRow!.id, actor: 'owner', action: 'whatsapp_number_cloud_api_registered', detail: { phoneNumberId, wabaId, source: 'embedded_signup' } }).catch(() => {});
+    steps.registerNumber = 'ok';
+
+    // 7) Connect only after verify + register both succeeded.
+    const connected = await employeeWhatsAppNumbers.markConnected(numberRow!.id);
+    await activity.log({ subjectType: 'whatsapp_number', subjectId: numberRow!.id, actor: 'owner', action: 'whatsapp_number_connected', detail: { phoneNumberId, wabaId, source: 'embedded_signup' } }).catch(() => {});
+    steps.connectNumber = 'ok';
+
+    const finalNumber = connected ? { ...publicWhatsAppNumber(connected), registrationState: numberRegistrationState(connected) } : null;
+    return res.json({ ok: true, number: finalNumber, steps });
+  } catch (err) {
+    // Mark the first pending step as failed for a clear UI state.
+    for (const key of Object.keys(steps) as Array<keyof typeof steps>) {
+      if (steps[key] === 'pending') { steps[key] = 'failed'; break; }
+    }
+    const current = numberRow ? await employeeWhatsAppNumbers.get(numberRow.id) : await employeeWhatsAppNumbers.getByPhoneNumberId(phoneNumberId);
+    const safeNumber = current ? { ...publicWhatsAppNumber(current), registrationState: numberRegistrationState(current) } : null;
+    return res.status(400).json({
+      error: (err as Error).message || 'Embedded Signup onboarding failed',
+      steps,
+      number: safeNumber,
+    });
   }
 });
 
@@ -540,7 +652,7 @@ whatsappRouter.post('/numbers/:id/verify', requireAdmin, async (req, res) => {
     const verified = await whatsapp.verifyMetaPhoneNumber(number.phoneNumberId);
     const updated = await employeeWhatsAppNumbers.markVerified(id);
     await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_verified', detail: { phoneNumberId: verified.id, displayNumber: verified.display_phone_number || number.displayNumber, qualityRating: verified.quality_rating || null } }).catch((logError) => console.error('[WhatsApp] number verification audit log failed:', (logError as Error).message));
-    res.json({ ok: true, number: updated, meta: verified });
+    res.json({ ok: true, number: publicWhatsAppNumber(updated), meta: verified });
   } catch (err) {
     await employeeWhatsAppNumbers.markVerificationFailed(id).catch(() => {});
     res.status(400).json({ error: (err as Error).message || 'Meta phone verification failed' });
@@ -570,7 +682,7 @@ whatsappRouter.post('/numbers/:id/register', requireAdmin, async (req, res) => {
   }
   const updated = await employeeWhatsAppNumbers.markCloudApiRegistered(id);
   await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_cloud_api_registered', detail: { phoneNumberId: number.phoneNumberId } }).catch((logError) => console.error('[WhatsApp] number Cloud API registration audit log failed:', (logError as Error).message));
-  const stateNumber = updated ? { ...updated, registrationState: numberRegistrationState(updated) } : updated;
+  const stateNumber = updated ? { ...publicWhatsAppNumber(updated), registrationState: numberRegistrationState(updated) } : updated;
   return res.json({ ok: true, number: stateNumber });
 });
 
@@ -586,7 +698,7 @@ whatsappRouter.post('/numbers/:id/connect', requireAdmin, async (req, res) => {
   if (numberRegistrationState(number) !== 'registered') return res.status(409).json({ error: 'Register the number for the Cloud API before connecting it' });
   const updated = await employeeWhatsAppNumbers.markConnected(id);
   await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_connected', detail: { phoneNumberId: number.phoneNumberId } }).catch((logError) => console.error('[WhatsApp] number connect audit log failed:', (logError as Error).message));
-  const stateNumber = updated ? { ...updated, registrationState: numberRegistrationState(updated) } : updated;
+  const stateNumber = updated ? { ...publicWhatsAppNumber(updated), registrationState: numberRegistrationState(updated) } : updated;
   return res.json({ ok: true, number: stateNumber });
 });
 
@@ -602,12 +714,12 @@ whatsappRouter.patch('/numbers/:id', requireAdmin, async (req, res) => {
     const wabaId = body.wabaId === null ? null : String(body.wabaId || '').trim();
     if (wabaId && !/^\d{5,30}$/.test(wabaId)) return res.status(400).json({ error: 'wabaId must be a valid Meta numeric ID' });
     const updated = await employeeWhatsAppNumbers.updateWabaId(id, wabaId);
-    return res.json({ number: updated });
+    return res.json({ number: publicWhatsAppNumber(updated) });
   }
   const status = String(body.connectionStatus || body.status || '').trim().toLowerCase();
   if (status === 'disconnected') {
     await employeeWhatsAppNumbers.markDisconnected(id);
-    return res.json({ number: await employeeWhatsAppNumbers.get(id) });
+    return res.json({ number: publicWhatsAppNumber(await employeeWhatsAppNumbers.get(id)) });
   }
   return res.status(400).json({ error: "Only 'disconnected' or a WABA ID update is allowed. To make a number usable for Cloud API sends: verify it with Meta, register it for the Cloud API and connect it." });
 });
@@ -623,7 +735,7 @@ whatsappRouter.post('/numbers/:id/sync-waba', requireAdmin, async (req, res) => 
     const wabaId = await whatsapp.fetchMetaWabaId(number.phoneNumberId);
     const updated = await employeeWhatsAppNumbers.updateWabaId(id, wabaId);
     await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_verified', detail: { phoneNumberId: number.phoneNumberId, wabaId } }).catch(() => {});
-    res.json({ number: updated, wabaId });
+    res.json({ number: publicWhatsAppNumber(updated), wabaId });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message || 'Could not retrieve WABA ID from Meta' });
   }
@@ -640,7 +752,7 @@ whatsappRouter.post('/numbers/:id/use-env-waba', requireAdmin, async (req, res) 
   if (!/^\d{5,30}$/.test(wabaId)) return res.status(400).json({ error: 'WA_WABA_ID is not configured with a valid Meta numeric ID' });
   const updated = await employeeWhatsAppNumbers.updateWabaId(id, wabaId);
   await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_verified', detail: { phoneNumberId: number.phoneNumberId, wabaId } }).catch(() => {});
-  res.json({ number: updated, wabaId });
+  res.json({ number: publicWhatsAppNumber(updated), wabaId });
 });
 
 whatsappRouter.delete('/numbers/:id', requireAdmin, async (req, res) => {

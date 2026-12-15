@@ -77,7 +77,20 @@ WA_API_VERSION=v26.0
 WA_API_TIMEOUT_MS=15000
 ```
 
+Optional (embedded signup / token hardening):
+
+```dotenv
+WA_META_APP_ID=...
+WA_META_APP_SECRET=...
+WA_EMBEDDED_SIGNUP_CONFIG_ID=...
+WA_TOKEN_ENCRYPTION_KEY=<32-byte key, base64/base64url/hex; server-side only>
+WA_TOKEN_ENCRYPTION_KEY_ID=primary
+# WA_TOKEN_ENCRYPTION_KEYS_JSON={"primary":"<key>","prev":"<old-key>"}  # rotation
+```
+
 `WA_PHONE_NUMBER_ID` is an optional single-number fallback. For CRM multi-number use, register each number in the admin WhatsApp Numbers section, then use **Verify with Meta** before the number is treated as connected; conversations and vehicle requests carry their selected `phone_number_id`. One `WA_ACCESS_TOKEN` is shared across configured numbers, so verify that its Meta permissions cover all of them. The current shared template registry expects both numbers to belong to the same WABA.
+
+For the Embedded Signup flow and token-at-rest handling, see `docs/WHATSAPP-EMBEDDED-SIGNUP.md`. New Meta access tokens are encrypted at rest (AES-256-GCM) when `WA_TOKEN_ENCRYPTION_KEY` is configured; legacy plaintext tokens remain readable until migrated with `scripts/migrate-whatsapp-token-encryption.ts`. Never commit real secrets.
 
 `WA_APP_SECRET` is mandatory in production. The webhook validates `X-Hub-Signature-256` against the exact raw request body and fails closed when the secret is missing or the signature is invalid.
 

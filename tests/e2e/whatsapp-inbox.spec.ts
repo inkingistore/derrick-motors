@@ -62,6 +62,8 @@ test('WhatsApp inbox renders four main workspace panels', async ({ page }) => {
 
   await expect(page.locator('.wa-pane-list')).toBeVisible();    // conversation list panel
   await expect(page.locator('.wa-pane-chat')).toBeVisible();    // chat/thread panel
+  // Details pane is toggle-controlled in fullscreen layout; open it before asserting visibility.
+  await page.locator('#waOpenContactBtn').click();
   await expect(page.locator('.wa-pane-details')).toBeVisible(); // customer/details panel
   await expect(page.locator('.wa-composer')).toBeVisible();     // composer/action panel
 
@@ -132,9 +134,16 @@ test('take over and resume AI update handling mode', async ({ page }) => {
   await page.locator('#waConversationList .wa-conversation, #waConversationList [data-wa-conversation]').first().click();
   await expect(page.locator('#waThreadTitle')).toContainText(QA_CUSTOMER.name);
 
+  // Details pane is toggle-controlled in fullscreen layout; open it before interacting with details controls.
+  const detailsPane = page.locator('.wa-pane-details');
+  if (!(await detailsPane.isVisible())) {
+    await page.locator('#waOpenContactBtn').click();
+  }
+  await expect(detailsPane).toBeVisible();
+
   // Open AI/Human handling section
   const handlingSection = page.locator('details.wa-section', { hasText: 'AI / Human handling' });
-  if (!(await handlingSection.evaluate((el: HTMLDetailsElement) => el.open).catch(() => true))) {
+  if (!(await handlingSection.evaluate((el: HTMLDetailsElement) => el.open).catch(() => false))) {
     await handlingSection.locator('summary').click();
   }
 
@@ -156,6 +165,12 @@ test('internal note can be added', async ({ page }) => {
   await page.locator('#waConversationList .wa-conversation, #waConversationList [data-wa-conversation]').first().click();
   await expect(page.locator('#waThreadTitle')).toContainText(QA_CUSTOMER.name);
 
+  const detailsPane = page.locator('.wa-pane-details');
+  if (!(await detailsPane.isVisible())) {
+    await page.locator('#waOpenContactBtn').click();
+  }
+  await expect(detailsPane).toBeVisible();
+
   const noteText = `E2E note ${Date.now()}`;
   await page.locator('#waNoteInput').fill(noteText);
   await page.locator('#waNoteSaveBtn').click();
@@ -168,6 +183,12 @@ test('conversation assignment/transfer works for owner', async ({ page }) => {
   await gotoWhatsApp(page);
   await page.locator('#waConversationList .wa-conversation, #waConversationList [data-wa-conversation]').first().click();
   await expect(page.locator('#waThreadTitle')).toContainText(QA_CUSTOMER.name);
+
+  const detailsPane = page.locator('.wa-pane-details');
+  if (!(await detailsPane.isVisible())) {
+    await page.locator('#waOpenContactBtn').click();
+  }
+  await expect(detailsPane).toBeVisible();
 
   // Open transfer/assignment section
   const transferSection = page.locator('details.wa-section', { hasText: 'Transfer / assignment' });
@@ -189,13 +210,18 @@ test('conversation assignment/transfer works for owner', async ({ page }) => {
   await expect(page.locator('#waThreadMeta')).toContainText(/QA Sales Agent|qa\.sales\.e2e|Assigned/i, { timeout: 10000 });
 });
 
-test('attachment control shows honest not-enabled message (no real media upload)', async ({ page }) => {
+test('attachment control opens a local file chooser without sending media', async ({ page }) => {
   await loginAsAdmin(page);
   await gotoWhatsApp(page);
   await page.locator('#waConversationList .wa-conversation, #waConversationList [data-wa-conversation]').first().click();
 
+  const fileChooserPromise = page.waitForEvent('filechooser');
   await page.locator('#waAttachBtn').click();
-  await expect(page.locator('.toast')).toContainText(/not enabled|backend media endpoint/i);
+  const chooser = await fileChooserPromise;
+  await chooser.setFiles([]);
+  await expect(page.locator('#waAttachmentInput')).toHaveAttribute('accept', /image\/jpeg.*application\/pdf.*audio\/mpeg/i);
+  // No real media upload/send is performed by this test.
+  await expect(page.locator('#waAttachmentPreview')).toBeHidden();
 });
 
 test('captures required screenshots at 1366x768, 1920x1080, 1024x768, 390x844', async ({ page }) => {

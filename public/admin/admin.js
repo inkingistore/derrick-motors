@@ -4183,6 +4183,12 @@ async function loadWhatsAppNumbers() {
             employeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.map(e => '<option value="' + Number(e.id) + '">' + escapeHtml(e.name || e.email || ('Employee #' + e.id)) + '</option>').join('');
             if (current) employeeSelect.value = current;
         }
+        const embeddedEmployeeSelect = $('#waEmbeddedEmployeeId');
+        if (embeddedEmployeeSelect) {
+            const current = embeddedEmployeeSelect.value;
+            embeddedEmployeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.map(e => '<option value="' + Number(e.id) + '">' + escapeHtml(e.name || e.email || ('Employee #' + e.id)) + '</option>').join('');
+            if (current) embeddedEmployeeSelect.value = current;
+        }
         const waStateLabels = { local: 'Locally saved', verified: 'Meta verified', registered: 'Cloud API registered', ready: 'Connected and ready' };
         list.innerHTML = numbers.length ? numbers.map(n => {
             const id = Number(n.id);
@@ -4195,10 +4201,6 @@ async function loadWhatsAppNumbers() {
             const pillClass = state === 'ready' ? 'status-active' : 'status-pending';
             return '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(n.displayNumber || n.phoneNumberId) + '</div><div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? ' - WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? ' - ' + escapeHtml(n.employeeName) : ' - Shared inbox') + '</div></div><div class="row-actions"><span class="status-pill ' + pillClass + '">' + escapeHtml(waStateLabels[state] || state) + '</span>' + actions.join('') + '</div></div>';
         }).join('') : '<span class="settings-status">No WhatsApp numbers registered yet.</span>';
-        list.querySelectorAll('[data-wa-number-status]').forEach(button => button.addEventListener('click', async () => {
-            try { await api('/api/whatsapp/numbers/' + Number(button.dataset.waNumberStatus), { method: 'PATCH', body: JSON.stringify({ connectionStatus: button.dataset.nextStatus }) }); await loadWhatsAppNumbers(); await loadWhatsAppInbox(); }
-            catch (err) { showToast(err.message || 'Could not update number status', 'error'); }
-        }));
     } catch (err) {
         list.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load WhatsApp numbers') + '</span>';
     }
@@ -4425,6 +4427,38 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
         }
         return;
     }
+    const registerBtn = event.target.closest('[data-wa-number-register]');
+    if (registerBtn) {
+        const id = Number(registerBtn.dataset.waNumberRegister);
+        if (!Number.isSafeInteger(id) || id <= 0) return;
+        const pin = prompt('6-digit registration PIN for this number', '');
+        if (pin === null) return;
+        const trimmedPin = String(pin || '').trim();
+        if (!/^\d{6}$/.test(trimmedPin)) { showToast('A 6-digit PIN is required', 'error'); return; }
+        registerBtn.disabled = true;
+        try {
+            await api('/api/whatsapp/numbers/' + id + '/register', { method: 'POST', body: JSON.stringify({ pin: trimmedPin }) });
+            showToast('Number registered for the Cloud API.');
+            await loadWhatsAppNumbers();
+            await loadWhatsAppInbox();
+        } catch (err) { showToast(err.message || 'Could not register number for the Cloud API', 'error'); }
+        finally { registerBtn.disabled = false; }
+        return;
+    }
+    const connectBtn = event.target.closest('[data-wa-number-connect]');
+    if (connectBtn) {
+        const id = Number(connectBtn.dataset.waNumberConnect);
+        if (!Number.isSafeInteger(id) || id <= 0) return;
+        connectBtn.disabled = true;
+        try {
+            await api('/api/whatsapp/numbers/' + id + '/connect', { method: 'POST', body: JSON.stringify({}) });
+            showToast('Number connected and ready.');
+            await loadWhatsAppNumbers();
+            await loadWhatsAppInbox();
+        } catch (err) { showToast(err.message || 'Could not connect WhatsApp number', 'error'); }
+        finally { connectBtn.disabled = false; }
+        return;
+    }
     const editBtn = event.target.closest('[data-wa-number-edit-waba]');
     if (!editBtn) return;
     const id = Number(editBtn.dataset.waNumberEditWaba);
@@ -4453,6 +4487,213 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
         editBtn.disabled = false;
     }
 });
+function waEmbeddedSetProgress(message, isError = false) {
+    const el = $('#waEmbeddedSignupProgress');
+    if (!el) return;
+    el.textContent = message || '';
+    el.style.color = isError ? 'var(--danger, #b42318)' : '';
+}
+
+function waEmbeddedRenderSteps(steps) {
+    const el = $('#waEmbeddedSignupSteps');
+    if (!el) return;
+    const labels = {
+        exchangeToken: 'Exchange authorization code',
+        subscribeWaba: 'Subscribe WABA to app',
+        saveNumber: 'Save number configuration',
+        storeToken: 'Store access token securely',
+        verifyNumber: 'Verify number with Meta',
+        registerNumber: 'Register number for Cloud API',
+        connectNumber: 'Connect number',
+    };
+    const icons = { pending: 'fa-circle', ok: 'fa-check-circle', failed: 'fa-times-circle', skipped: 'fa-minus-circle' };
+    const colors = { pending: '#6b7280', ok: '#059669', failed: '#dc2626', skipped: '#6b7280' };
+    const entries = Object.entries(steps || {});
+    el.innerHTML = entries.map(([key, value]) => {
+        const label = labels[key] || key;
+        const icon = icons[value] || icons.pending;
+        const color = colors[value] || colors.pending;
+        return `<div style="display:flex;gap:8px;align-items:center;color:${color}"><i class="fas ${icon}" style="width:14px"></i><span>${escapeHtml(label)}: ${escapeHtml(String(value))}</span></div>`;
+    }).join('');
+}
+
+let _fbSdkPromise = null;
+function loadFacebookSdk(appId, graphApiVersion) {
+    if (window.FB && _fbSdkPromise) return _fbSdkPromise;
+    if (_fbSdkPromise) return _fbSdkPromise;
+    _fbSdkPromise = new Promise((resolve, reject) => {
+        if (window.FB) {
+            try { window.FB.init({ appId, cookie: false, xfbml: false, version: graphApiVersion || 'v26.0' }); } catch (_) {}
+            return resolve(window.FB);
+        }
+        const prev = window.fbAsyncInit;
+        window.fbAsyncInit = function () {
+            try { if (typeof prev === 'function') prev(); } catch (_) {}
+            try {
+                window.FB.init({ appId, cookie: false, xfbml: false, version: graphApiVersion || 'v26.0' });
+                resolve(window.FB);
+            } catch (err) { reject(err); }
+        };
+        const existing = document.getElementById('facebook-jssdk');
+        if (existing) { existing.addEventListener('error', () => reject(new Error('Facebook SDK failed to load'))); return; }
+        const js = document.createElement('script');
+        js.id = 'facebook-jssdk';
+        js.async = true;
+        js.defer = true;
+        js.crossOrigin = 'anonymous';
+        js.src = 'https://connect.facebook.net/en_US/sdk.js';
+        js.onerror = () => reject(new Error('Facebook SDK failed to load. Check network/CSP/ad blocker.'));
+        document.head.appendChild(js);
+        setTimeout(() => { if (!window.FB) reject(new Error('Facebook SDK timed out loading')); }, 15000);
+    });
+    return _fbSdkPromise;
+}
+
+function waitForEmbeddedSignupSession(timeoutMs = 120000) {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            window.removeEventListener('message', handler);
+            reject(new Error('Embedded Signup timed out or was closed before completion.'));
+        }, timeoutMs);
+        function handler(event) {
+            const data = event && event.data;
+            if (!data || typeof data !== 'object') return;
+            const type = String(data.type || '');
+            if (type !== 'WA_EMBEDDED_SIGNUP') return;
+            const payload = data.data && typeof data.data === 'object' ? data.data : {};
+            const eventName = String(data.event || payload.event || '').toUpperCase();
+            if (eventName === 'FINISH' || eventName === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                window.removeEventListener('message', handler);
+                resolve({ phoneNumberId: String(payload.phone_number_id || payload.phoneNumberId || '').trim(), wabaId: String(payload.waba_id || payload.wabaId || '').trim(), raw: data });
+            } else if (eventName === 'CANCEL') {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                window.removeEventListener('message', handler);
+                reject(new Error('Embedded Signup was cancelled.'));
+            } else if (eventName === 'ERROR') {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                window.removeEventListener('message', handler);
+                reject(new Error(String(payload.error_message || payload.error || 'Embedded Signup failed.')));
+            }
+        }
+        window.addEventListener('message', handler);
+    });
+}
+
+async function startWhatsAppEmbeddedSignup() {
+    const btn = $('#waEmbeddedSignupBtn');
+    const pin = String($('#waEmbeddedPin')?.value || '').trim();
+    const displayNumberFallback = String($('#waEmbeddedDisplayNumber')?.value || '').trim();
+    const employeeIdRaw = String($('#waEmbeddedEmployeeId')?.value || '').trim();
+    const employeeId = employeeIdRaw ? Number(employeeIdRaw) : null;
+    waEmbeddedRenderSteps({});
+
+    if (!/^\d{6}$/.test(pin)) {
+        waEmbeddedSetProgress('Enter the 6-digit Cloud API registration PIN before starting Embedded Signup.', true);
+        $('#waEmbeddedPin')?.focus();
+        return;
+    }
+
+    const confirmed = confirm(
+        'Start Meta WhatsApp Embedded Signup now?\n\n' +
+        'This will open Meta/Facebook and can create a real onboarding session for the selected WhatsApp Business assets. ' +
+        'Do this only after Meta App Dashboard setup/permissions are approved.\n\n' +
+        'Continue?'
+    );
+    if (!confirmed) {
+        waEmbeddedSetProgress('Embedded Signup cancelled before launch.');
+        return;
+    }
+
+    if (btn) btn.disabled = true;
+    waEmbeddedSetProgress('Loading Meta configuration...');
+    try {
+        const config = await api('/api/whatsapp/embedded-signup/config', { method: 'GET' });
+        const appId = String(config.appId || '').trim();
+        const configId = String(config.configId || '').trim();
+        const graphApiVersion = String(config.graphApiVersion || 'v26.0').trim();
+        if (!appId) throw new Error('WA_APP_ID is not configured on the server.');
+        if (!configId) throw new Error('WA_EMBEDDED_SIGNUP_CONFIG_ID is not configured on the server.');
+
+        waEmbeddedSetProgress('Loading Facebook SDK...');
+        await loadFacebookSdk(appId, graphApiVersion);
+
+        waEmbeddedSetProgress('Waiting for Meta Embedded Signup. Complete the Meta dialog, then return here...');
+        const sessionPromise = waitForEmbeddedSignupSession(180000);
+        const loginPromise = new Promise((resolve, reject) => {
+            window.FB.login((response) => {
+                if (response && response.authResponse && response.authResponse.code) {
+                    resolve(response.authResponse);
+                } else {
+                    reject(new Error('Meta login did not return an authorization code.'));
+                }
+            }, {
+                config_id: configId,
+                response_type: 'code',
+                override_default_response_type: true,
+                extras: {
+                    featureType: 'whatsapp_business_app_onboarding',
+                    sessionInfoVersion: 3,
+                }
+            });
+        });
+
+        const [auth, sessionInfo] = await Promise.all([loginPromise, sessionPromise]);
+        const code = String(auth.code || '').trim();
+        const wabaId = String(sessionInfo.wabaId || '').trim();
+        const phoneNumberId = String(sessionInfo.phoneNumberId || '').trim();
+        if (!code) throw new Error('Missing Embedded Signup authorization code.');
+        if (!wabaId || !phoneNumberId) throw new Error('Embedded Signup did not return WABA ID and Phone Number ID.');
+
+        let displayNumber = displayNumberFallback;
+        if (!displayNumber) {
+            displayNumber = String(prompt('Display phone number for this WhatsApp number (e.g. +2507...)', '') || '').trim();
+        }
+        if (!displayNumber) throw new Error('Display number is required to save the WhatsApp number.');
+
+        waEmbeddedSetProgress('Exchanging code and completing onboarding on the server...');
+        waEmbeddedRenderSteps({
+            exchangeToken: 'pending', subscribeWaba: 'pending', saveNumber: 'pending', storeToken: 'pending', verifyNumber: 'pending', registerNumber: 'pending', connectNumber: 'pending'
+        });
+
+        const resp = await fetch('/api/whatsapp/numbers/embedded-signup/complete', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, wabaId, phoneNumberId, displayNumber, pin, employeeId }),
+        });
+        const result = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+            if (result && result.steps) waEmbeddedRenderSteps(result.steps);
+            throw new Error(result.error || 'Embedded Signup failed.');
+        }
+        waEmbeddedRenderSteps(result.steps || {});
+        waEmbeddedSetProgress('WhatsApp number connected and ready.');
+        showToast('WhatsApp number onboarded successfully.');
+        await loadWhatsAppNumbers();
+        await loadWhatsAppInbox();
+    } catch (err) {
+        const msg = (err && err.message) ? err.message : 'Embedded Signup failed.';
+        waEmbeddedSetProgress(msg, true);
+        showToast(msg, 'error');
+        // Refresh list so partial progress (e.g. saved/verified) is visible.
+        await loadWhatsAppNumbers().catch(() => {});
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+$('#waEmbeddedSignupBtn')?.addEventListener('click', (e) => { e.preventDefault(); startWhatsAppEmbeddedSignup(); });
+
 $('#waNumberCreateForm')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -4463,7 +4704,7 @@ $('#waNumberCreateForm')?.addEventListener('submit', async (event) => {
     try {
         await api('/api/whatsapp/numbers', { method: 'POST', body: JSON.stringify(payload) });
         form.reset();
-        status.textContent = 'WhatsApp number registered. Verify it in Meta, then mark it connected.';
+        status.textContent = 'WhatsApp number registered. Verify it in Meta, register it for the Cloud API and connect it.';
         await loadWhatsAppNumbers();
         await loadWhatsAppInbox();
     } catch (err) { status.textContent = err.message || 'Could not register WhatsApp number.'; }

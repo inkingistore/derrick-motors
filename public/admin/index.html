@@ -413,14 +413,49 @@
                         <summary class="btn-ghost" style="cursor:pointer"><i class="fas fa-gear"></i> WhatsApp settings &amp; diagnostics</summary>
                         <div class="panel owner-only" style="margin-top:12px">
                             <div class="panel-head"><div><h3>Registered WhatsApp numbers</h3></div><button type="button" class="btn-ghost btn-sm" id="waNumbersRefreshBtn">Refresh</button></div>
-                            <form id="waNumberCreateForm" class="disc-inline-form" style="flex-wrap:wrap">
-                                <select id="waNumberEmployeeId" name="employeeId" aria-label="Number owner" style="min-width:180px"><option value="">Company / shared inbox (no assigned employee)</option></select>
-                                <input id="waNumberPhoneId" name="phoneNumberId" required placeholder="Meta Phone Number ID" aria-label="Meta Phone Number ID" style="flex:1;min-width:180px">
-                                <input id="waNumberDisplay" name="displayNumber" required placeholder="Display number" aria-label="Display number" style="flex:1;min-width:160px">
-                                <input id="waNumberWabaId" name="wabaId" placeholder="WABA ID" aria-label="WhatsApp Business Account ID" style="width:170px">
-                                <button type="submit" class="btn-primary">Register number</button>
-                            </form>
-                            <div id="waNumberCreateStatus" class="muted small" role="status"></div>
+
+                            <div class="wa-embedded-signup" id="waEmbeddedSignupPanel" style="border:1px solid var(--line,#e5e7eb);border-radius:12px;padding:14px;margin-bottom:12px;background:var(--surface-alt,#fafafa)">
+                                <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap">
+                                    <div>
+                                        <div style="font-weight:600;margin-bottom:4px">Add WhatsApp Number</div>
+                                        <div class="muted small">Use Meta Embedded Signup to connect a WhatsApp Business number. The authorization code is exchanged on the server; access tokens are never exposed in the browser.</div>
+                                    </div>
+                                    <button type="button" class="btn-primary" id="waEmbeddedSignupBtn"><i class="fab fa-whatsapp"></i> Connect with Meta</button>
+                                </div>
+                                <div class="disc-inline-form" style="flex-wrap:wrap;margin-top:12px">
+                                    <label style="min-width:220px;flex:1">
+                                        <span class="muted small">Assign to (optional)</span>
+                                        <select id="waEmbeddedEmployeeId" aria-label="Embedded signup number owner" style="width:100%"><option value="">Company / shared inbox (no assigned employee)</option></select>
+                                    </label>
+                                    <label style="min-width:180px">
+                                        <span class="muted small">6-digit Cloud API PIN</span>
+                                        <input id="waEmbeddedPin" type="password" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="123456" aria-label="6-digit WhatsApp registration PIN" style="width:100%">
+                                    </label>
+                                    <label style="min-width:220px;flex:1">
+                                        <span class="muted small">Display number (fallback)</span>
+                                        <input id="waEmbeddedDisplayNumber" placeholder="+250..." aria-label="Display number fallback" style="width:100%">
+                                    </label>
+                                </div>
+                                <div id="waEmbeddedSignupProgress" class="muted small" style="margin-top:10px" role="status" aria-live="polite"></div>
+                                <div id="waEmbeddedSignupSteps" class="small" style="margin-top:8px;display:grid;gap:4px"></div>
+                                <div class="muted small" style="margin-top:10px">
+                                    Before real onboarding: Meta App Dashboard setup/permissions must be approved. This flow will not run until you confirm configuration and Meta returns a signup code.
+                                </div>
+                            </div>
+
+                            <details style="margin-bottom:12px">
+                                <summary class="btn-ghost btn-sm" style="cursor:pointer;display:inline-flex">Manual fallback (advanced)</summary>
+                                <form id="waNumberCreateForm" class="disc-inline-form" style="flex-wrap:wrap;margin-top:10px">
+                                    <select id="waNumberEmployeeId" name="employeeId" aria-label="Number owner" style="min-width:180px"><option value="">Company / shared inbox (no assigned employee)</option></select>
+                                    <input id="waNumberPhoneId" name="phoneNumberId" required placeholder="Meta Phone Number ID" aria-label="Meta Phone Number ID" style="flex:1;min-width:180px">
+                                    <input id="waNumberDisplay" name="displayNumber" required placeholder="Display number" aria-label="Display number" style="flex:1;min-width:160px">
+                                    <input id="waNumberWabaId" name="wabaId" placeholder="WABA ID" aria-label="WhatsApp Business Account ID" style="width:170px">
+                                    <button type="submit" class="btn-primary">Save number</button>
+                                </form>
+                                <div class="muted small" id="waNumberCreateHint">Manual fallback: saved numbers start as “Locally saved”. Verify with Meta, register for Cloud API, then connect.</div>
+                                <div id="waNumberCreateStatus" class="muted small" role="status"></div>
+                            </details>
+
                             <div id="waNumberList" class="list-stack"></div>
                         </div>
                         <div class="panel owner-only" style="margin-top:12px">

@@ -55,3 +55,7 @@ supabase-seed.sql
 .vercel
 .env*
 !.env.example
+
+# Local scratch files
+tmp_*
+tmp_*.*
