@@ -3855,6 +3855,7 @@ async function loadWhatsAppConversations(options = {}) {
     const list = $('#waConversationList');
     if (!list) return;
     const silent = options.silent === true;
+    const append = options.append === true;
     const loadToken = ++waConversationListToken;
     const hasRendered = list.dataset.waRendered === '1';
     if (!hasRendered) list.innerHTML = '<span class="settings-status">Loading conversations...</span>';
@@ -3864,16 +3865,26 @@ async function loadWhatsAppConversations(options = {}) {
         params.set('offset', String(waConversationOffset));
         const data = await api('/api/whatsapp/conversations?' + params.toString());
         if (loadToken !== waConversationListToken && list.dataset.waRendered === '1') return;
-        waConversationsCache = data.conversations || [];
+        const incoming = data.conversations || [];
+        if (append && waConversationOffset > 0) {
+            const seen = new Set(waConversationsCache.map((c) => Number(c.id)));
+            for (const c of incoming) { if (!seen.has(Number(c.id))) waConversationsCache.push(c); }
+        } else {
+            waConversationsCache = incoming;
+        }
         renderWhatsAppConversationView();
         selectStoredOrFirstWhatsAppConversation();
         const prevBtn = $('#waConvPrevBtn');
         const nextBtn = $('#waConvNextBtn');
         const pageInfo = $('#waConvPageInfo');
-        if (prevBtn) prevBtn.disabled = waConversationOffset === 0;
-        if (nextBtn) nextBtn.disabled = waConversationsCache.length < waConversationPageSize;
-        if (pageInfo) pageInfo.textContent = 'Page ' + (Math.floor(waConversationOffset / waConversationPageSize) + 1);
+        if (prevBtn) { prevBtn.disabled = waConversationOffset === 0; prevBtn.style.display = 'none'; }
+        if (nextBtn) {
+            nextBtn.disabled = incoming.length < waConversationPageSize;
+            nextBtn.textContent = nextBtn.disabled ? 'No more' : 'Load more';
+        }
+        if (pageInfo) pageInfo.textContent = waConversationsCache.length ? ('Showing ' + waConversationsCache.length) : '';
     } catch (err) {
+        if (append) waConversationOffset = Math.max(0, waConversationOffset - waConversationPageSize);
         if (loadToken !== waConversationListToken) return;
         if (hasRendered) { if (!silent) showToast(err.message || 'Could not refresh conversations', 'error'); return; }
         list.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load conversations') + '</span> <button type="button" class="btn-ghost btn-sm" data-wa-conv-retry>Retry</button>';
@@ -4406,8 +4417,33 @@ $('#waTemplateAddBtn')?.addEventListener('click', async () => {
         await loadWhatsAppTemplates();
     } catch (err) { showToast(err.message || 'Could not save template', 'error'); }
 });
-$('#waConvPrevBtn')?.addEventListener('click', () => { waConversationOffset = Math.max(0, waConversationOffset - waConversationPageSize); loadWhatsAppConversations(); });
-$('#waConvNextBtn')?.addEventListener('click', () => { waConversationOffset += waConversationPageSize; loadWhatsAppConversations(); });
+const waToolsPanel = () => $('#waComposerTools');
+    const setWaToolsOpen = (open) => {
+        const panel = waToolsPanel();
+        const btn = $('#waToolsBtn');
+        if (panel) panel.hidden = !open;
+        btn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+        btn?.classList.toggle('is-open', open);
+    };
+    $('#waToolsBtn')?.addEventListener('click', () => {
+        const panel = waToolsPanel();
+        setWaToolsOpen(Boolean(panel?.hidden));
+    });
+    $('#waToolsCloseBtn')?.addEventListener('click', () => setWaToolsOpen(false));
+    $('#waReplyInput')?.addEventListener('input', (e) => {
+        const el = e.target;
+        if (!(el instanceof HTMLTextAreaElement)) return;
+        el.style.height = 'auto';
+        el.style.height = Math.min(el.scrollHeight, 160) + 'px';
+    });
+    $('#waConvPrevBtn')?.addEventListener('click', () => { waConversationOffset = Math.max(0, waConversationOffset - waConversationPageSize); loadWhatsAppConversations(); });
+$('#waConvNextBtn')?.addEventListener('click', async () => {
+        const btn = $('#waConvNextBtn');
+        if (btn) { btn.disabled = true; btn.dataset.loading = '1'; btn.textContent = 'Loading...'; }
+        waConversationOffset += waConversationPageSize;
+        await loadWhatsAppConversations({ append: true });
+        if (btn) { btn.dataset.loading = ''; if (btn.textContent === 'Loading...') btn.textContent = 'Load more'; }
+    });
 $('#waNumbersRefreshBtn')?.addEventListener('click', loadWhatsAppNumbers);
 $('#waNumberList')?.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-wa-number-verify]');

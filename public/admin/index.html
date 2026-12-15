@@ -245,6 +245,8 @@
                                 <button type="button" class="wa-rail-btn is-active" title="Chats" aria-label="Chats"><i class="fab fa-whatsapp"></i><span>Chats</span></button>
                                 <a class="wa-rail-btn" href="#/dashboard" title="Dashboard" aria-label="Dashboard"><i class="fas fa-gauge-high"></i><span>Dashboard</span></a>
                                 <a class="wa-rail-btn" href="#/customers" title="Customers" aria-label="Customers"><i class="fas fa-user-group"></i><span>Customers</span></a>
+                                
+                                <a class="wa-rail-btn" href="#/employees" title="Employees &amp; CRM" aria-label="Employees and CRM"><i class="fas fa-briefcase"></i><span>CRM</span></a>
                                 <a class="wa-rail-btn" href="#/settings" title="Settings" aria-label="Settings"><i class="fas fa-gear"></i><span>Settings</span></a>
                             </div>
                             <div class="wa-rail-foot">
@@ -301,7 +303,7 @@
                             <div class="wa-pagination">
                                 <button type="button" class="btn-ghost btn-sm" id="waConvPrevBtn" disabled>Prev</button>
                                 <span id="waConvPageInfo" class="muted small"></span>
-                                <button type="button" class="btn-ghost btn-sm" id="waConvNextBtn" disabled>Next</button>
+                                <button type="button" class="btn-ghost btn-sm" id="waConvNextBtn" disabled>Load more</button>
                             </div>
                         </aside>
 
@@ -333,15 +335,21 @@
                                 <div id="waReplyContextBar" class="wa-reply-context" hidden></div>
                                 <div id="waAttachmentPreview" class="wa-attachment-preview" hidden></div>
                                 <div class="wa-composer-row">
-                                    <button type="button" class="btn-ghost wa-composer-icon" id="waEmojiBtn" title="Emoji" aria-label="Emoji"><i class="far fa-face-smile"></i></button>
+                                    <button type="button" class="btn-ghost wa-composer-icon" id="waToolsBtn" title="Message tools" aria-label="Message tools" aria-expanded="false" aria-controls="waComposerTools"><i class="fas fa-plus"></i></button>
                                     <button type="button" class="btn-ghost wa-composer-icon" id="waAttachBtn" title="Attach image, document, or audio" aria-label="Attach file"><i class="fas fa-paperclip"></i></button>
                                     <textarea id="waReplyInput" rows="1" placeholder="Type a message" aria-label="Reply message" disabled></textarea>
                                     <button type="button" class="btn-primary wa-send-btn" id="waReplyBtn" disabled aria-label="Send message"><i class="fas fa-paper-plane"></i><span class="wa-send-text">Send</span></button>
                                 </div>
-                                <div class="wa-template-row">
-                                    <select id="waReplyTemplate" aria-label="Approved WhatsApp template"><option value="">Choose approved template</option></select>
-                                    <input type="text" id="waReplyTemplateParams" placeholder="Body parameters, separated by |" aria-label="Template body parameters" disabled>
-                                    <button type="button" class="btn-ghost" id="waSendTemplateBtn" disabled><i class="fas fa-file-lines"></i> Send template</button>
+                                <div id="waComposerTools" class="wa-composer-tools" hidden>
+                                    <div class="wa-composer-tools-head">
+                                        <span class="wa-composer-tools-title">Message tools</span>
+                                        <button type="button" class="btn-ghost btn-sm" id="waToolsCloseBtn" aria-label="Close tools"><i class="fas fa-xmark"></i></button>
+                                    </div>
+                                    <div class="wa-template-row">
+                                        <select id="waReplyTemplate" aria-label="Approved WhatsApp template"><option value="">Choose approved template</option></select>
+                                        <input type="text" id="waReplyTemplateParams" placeholder="Body parameters, separated by |" aria-label="Template body parameters" disabled>
+                                        <button type="button" class="btn-ghost" id="waSendTemplateBtn" disabled><i class="fas fa-file-lines"></i> Send template</button>
+                                    </div>
                                 </div>
                                 <input type="file" id="waAttachmentInput" hidden accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,audio/ogg,audio/mpeg,audio/mp4,audio/aac,audio/amr,audio/opus,audio/webm,.pdf,.doc,.docx,.xls,.xlsx,.txt,.jpg,.jpeg,.png,.webp,.ogg,.mp3,.m4a,.aac,.amr,.opus,.webm">
                             </div>
