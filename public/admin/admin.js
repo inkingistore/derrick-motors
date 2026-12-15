@@ -4807,6 +4807,12 @@ function switchView(name, options = {}) {
     document.querySelectorAll('.nav-item[data-view]').forEach((a) => {
         a.classList.toggle('active', a.dataset.view === name);
     });
+
+    document.querySelectorAll('[data-view-link]').forEach((a) => {
+        const active = a.dataset.viewLink === name;
+        a.classList.toggle('is-active', active);
+        if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
     // Tasks & Reminders deep-links into the follow-up tab of the customer workspace.
     // Tasks & Reminders deep-links into the follow-up tab of the customer workspace.
     if (sectionName === 'customers') setCustomerWorkspace(name === 'tasks' ? 'followups' : 'add');

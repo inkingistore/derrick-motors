@@ -189,6 +189,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn-danger:hover { background: color-mix(in srgb, var(--color-danger) 14%, transparent); }
 .btn-wa { background: color-mix(in srgb, var(--wa-green) 13%, transparent); color: var(--wa-green-ink); border-color: color-mix(in srgb, var(--wa-green) 34%, transparent); }
 .btn-wa:hover { background: color-mix(in srgb, var(--wa-green) 21%, transparent); border-color: color-mix(in srgb, var(--wa-green) 52%, transparent); }
+.btn-wa.is-active { background: color-mix(in srgb, var(--wa-green) 28%, transparent); border-color: color-mix(in srgb, var(--wa-green) 62%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wa-green) 18%, transparent); color: var(--wa-green-ink); }
 .icon-btn { background: transparent; color: var(--text-muted); border-radius: var(--radius-sm); padding: 9px 11px; }
 .icon-btn:hover { background: var(--bg-soft); color: var(--text); }
 button:disabled, .btn-primary:disabled, .btn-ghost:disabled { opacity: .55; cursor: not-allowed; box-shadow: none; }
