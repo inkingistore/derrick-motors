@@ -330,7 +330,7 @@ input[type=file] { color: var(--text-muted); }
 
 /* ===== Metric cards ===== */
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
-.metric {
+.metric { min-width: 0;
   background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 16px 17px; display: flex; flex-direction: column; gap: 6px; box-shadow: var(--shadow-sm);
 }
@@ -688,11 +688,12 @@ textarea { resize: vertical; }
   .app-main { padding: 20px 16px 56px; }
   .app-header { padding: 0 16px; }
 }
+@media (max-width: 380px) { .metric-grid { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
   body { font-size: 14.5px; }
   .hide-sm { display: none; }
   .form-row { grid-template-columns: 1fr; }
-  .metric-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .metric-value { font-size: 22px; }
   .view-head { flex-direction: column; }
   .view-actions { width: 100%; }
@@ -1604,16 +1605,15 @@ textarea { resize: vertical; }
   #view-whatsapp .wa-workspace.show-details .wa-pane-list { display:flex; }
 }
 @media (max-width: 820px) {
-  #view-whatsapp .wa-workspace { grid-template-columns:1fr; height:auto; min-height: calc(100vh - 220px); }
-  #view-whatsapp .wa-pane-list, #view-whatsapp .wa-pane-chat, #view-whatsapp .wa-pane-details { min-height:60vh; }
+  #view-whatsapp .wa-workspace { grid-template-columns:1fr; height:auto; min-height: calc(100dvh - 220px); }
+  #view-whatsapp .wa-pane-list, #view-whatsapp .wa-pane-chat, #view-whatsapp .wa-pane-details { min-height:0; }
   #view-whatsapp .wa-pane-chat, #view-whatsapp .wa-pane-details { display:none; }
   #view-whatsapp .wa-workspace.mobile-chat .wa-pane-list { display:none; }
   #view-whatsapp .wa-workspace.mobile-chat .wa-pane-chat { display:flex; }
   #view-whatsapp .wa-workspace.mobile-details .wa-pane-list, #view-whatsapp .wa-workspace.mobile-details .wa-pane-chat { display:none; }
-  #view-whatsapp .wa-workspace.mobile-details .wa-pane-details { display:flex; position:static; width:auto; box-shadow:none; }
+  #view-whatsapp .wa-workspace.mobile-details .wa-pane-details { display:flex; }
   #view-whatsapp .wa-mobile-back { display:inline-grid; }
-  #view-whatsapp .wa-template-row, #view-whatsapp .wa-composer-row { grid-template-columns:1fr; }
-  #view-whatsapp .wa-composer-icon { display:none; }
+  #view-whatsapp .wa-template-row { grid-template-columns:1fr; }
 }
 html[data-theme="light"] #view-whatsapp .wa-thread { background:linear-gradient(180deg,#f3ede6,#eee8df); }
 html[data-theme="light"] #view-whatsapp .wa-bubble.in { background:#ffffff; color:#243247; }
