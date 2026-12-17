@@ -126,7 +126,7 @@ describe('ensureWhatsAppSchema', () => {
     vi.doMock('../db/connection', () => ({ sql }));
     vi.doMock('../db/driver', () => ({ engineSql: (_engine: string, ddl: string) => ddl }));
 
-    const mod = await import('../db/whatsapp-schema');
+    const mod = await import('../db/whatsapp-schema.js');
     mod.ensureWhatsAppSchema();
 
     const task = (sql as any)._task as () => Promise<void>;
@@ -152,7 +152,7 @@ describe('ensureWhatsAppSchema', () => {
     vi.doMock('../db/connection', () => ({ sql }));
     vi.doMock('../db/driver', () => ({ engineSql: (_engine: string, ddl: string) => ddl }));
 
-    const mod = await import('../db/whatsapp-schema');
+    const mod = await import('../db/whatsapp-schema.js');
     mod.ensureWhatsAppSchema();
 
     const task = (sql as any)._task as () => Promise<void>;
