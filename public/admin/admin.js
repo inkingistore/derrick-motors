@@ -3836,7 +3836,7 @@ function renderWhatsAppConversations(conversations) {
             row.type = 'button';
             row.className = 'wa-conversation';
             row.dataset.waConversation = String(id);
-            row.addEventListener('click', () => loadWhatsAppConversation(Number(row.dataset.waConversation)));
+            row.addEventListener('click', () => loadWhatsAppConversation(Number(row.dataset.waConversation), { openChat: true }));
         }
         const selected = Number(selectedWhatsAppConversation) === id;
         const unread = Number(c.unreadCount || 0);
@@ -4013,9 +4013,13 @@ async function loadWhatsAppConversation(id, options = {}) {
     if (options.persist !== false) storeWhatsAppConversation(selectedWhatsAppConversation);
     setWhatsAppConversationSelection(id);
     enableWhatsAppComposer();
-    // mobile: show chat pane
-    $('#waWorkspace')?.classList.add('mobile-chat');
-    $('#waWorkspace')?.classList.remove('mobile-details');
+    // Small screens: switch to the chat pane only when the user explicitly opens a
+    // conversation. Auto-selection on load and silent background refreshes must not
+    // push the user out of the list (or close the details panel) on their own.
+    if (options.openChat === true) {
+        $('#waWorkspace')?.classList.add('mobile-chat');
+        $('#waWorkspace')?.classList.remove('mobile-details');
+    }
     if (options.markRead !== false) {
         api('/api/whatsapp/conversations/' + id + '/read', { method: 'POST' })
             .then(() => markWhatsAppConversationRead(id))
