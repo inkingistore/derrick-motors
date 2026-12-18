@@ -3832,7 +3832,7 @@ function renderWhatsAppConversations(conversations) {
         if (!child.matches('[data-wa-conversation]') || !seen.has(Number(child.dataset.waConversation))) child.remove();
     }
     if (!conversations.length) {
-        list.innerHTML = whatsAppEmptyState('fa-comments', 'No conversations found', waConversationSearch || waConversationFilter !== 'all' ? 'Try a different search or filter.' : 'Conversations appear here when a customer messages your WhatsApp number.');
+        list.innerHTML = whatsAppEmptyState('fa-comments', 'No conversations found', waConversationSearch || waConversationFilter !== 'all' ? 'Try a different search or filter.' : 'Conversations appear when a customer messages WhatsApp. Sales users only see customers explicitly attributed to them as original source; owner/support can review unattributed chats.');
     }
     list.dataset.waRendered = '1';
 }
