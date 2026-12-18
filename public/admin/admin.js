@@ -187,11 +187,42 @@ document.addEventListener('error', (e) => {
 }, true);
 
 /* ===== Helpers ===== */
+function whatsAppTimeoutMs(url, method = 'GET') {
+    if (!url.startsWith('/api/whatsapp/')) return 0;
+    const m = String(method || 'GET').toUpperCase();
+    const path = url.split('?')[0];
+
+    // Meta-bound / potentially slow external operations keep explicit generous budgets.
+    if (path === '/api/whatsapp/templates/sync') return 60000;
+    if (path.endsWith('/send-template') || path.endsWith('/send-media') || /\/conversations\/\d+\/messages$/.test(path)) return 45000;
+    if (/^\/api\/whatsapp\/numbers\/[^/]+\/(verify|register|connect|subscribe|sync-profile|token|use-env-waba|sync-waba)$/.test(path)) return 45000;
+    if (/^\/api\/whatsapp\/numbers\/[^/]+\/embedded-signup\/complete$/.test(path)) return 60000;
+
+    // DB-backed reads can be slow on cold starts; keep bounded but above observed latency.
+    if (m === 'GET') return 45000;
+
+    // Mutations (labels/notes/transfers/settings) are DB-bound but should still be bounded.
+    return 30000;
+}
+
+function annotateApiError(err, fallbackCategory = 'api_error') {
+    if (!err || typeof err !== 'object') return err;
+    if (!err.category) {
+        if (err.code === 'request_timeout') err.category = 'timeout';
+        else if (err.name === 'AbortError') err.category = 'aborted';
+        else if (typeof err.status === 'number' && err.status >= 500) err.category = 'server_error';
+        else if (typeof err.status === 'number' && err.status >= 400) err.category = 'request_error';
+        else err.category = fallbackCategory;
+    }
+    return err;
+}
+
 async function api(url, options = {}) {
     // WhatsApp requests must never leave the Inbox on an infinite spinner. A
     // slow upload elsewhere is unaffected because every other URL keeps the
     // previous no-timeout behaviour unless it asks for one explicitly.
-    const { timeoutMs = url.startsWith('/api/whatsapp/') ? 20000 : 0, signal, ...fetchOptions } = options;
+    const method = (options.method || 'GET').toUpperCase();
+    const { timeoutMs = whatsAppTimeoutMs(url, method), signal, ...fetchOptions } = options;
     const defaultHeaders = fetchOptions.body instanceof FormData ? {} : { 'Content-Type': 'application/json' };
     let controller = null;
     let timer = null;
@@ -213,23 +244,27 @@ async function api(url, options = {}) {
             if (res.status === 401 && !url.includes('/api/admin/login') && !url.includes('/api/admin/employee-login') && !url.includes('/api/admin/me')) {
                 $('#loginScreen').style.display = 'flex';
                 $('#dashboard').style.display = 'none';
-                throw new Error('Session expired — please sign in again');
+                throw new Error('Session expired - please sign in again');
             }
             const error = new Error(data.error || 'Request failed');
             error.status = res.status;
             error.data = data;
             if (data && typeof data.details === 'object' && data.details) error.details = data.details;
             if (data && data.code) error.code = data.code;
-            throw error;
+            throw annotateApiError(error, 'request_error');
         }
         return data;
     } catch (err) {
         if (controller && controller.signal.aborted) {
             const timeoutError = new Error('The request took too long. Check the connection and try again.');
             timeoutError.code = 'request_timeout';
+            timeoutError.category = 'timeout';
+            timeoutError.isTimeout = true;
+            timeoutError.timeoutMs = timeoutMs;
+            timeoutError.endpoint = url.split('?')[0];
             throw timeoutError;
         }
-        throw err;
+        throw annotateApiError(err, err?.name === 'TypeError' ? 'network_error' : 'api_error');
     } finally {
         if (timer) clearTimeout(timer);
     }
@@ -3597,6 +3632,10 @@ let waThreadRefreshToken = 0;
 let waReplyToMessage = null; // {id, wamid, preview, direction, messageType}
 let waPendingAttachment = null; // {file, url, kind}
 let waLabelsCache = [];
+let waNumbersCache = null; // { numbers, employees, fetchedAt }
+let waNumbersInflight = null;
+let waTemplatesCache = null; // { templates, fetchedAt }
+let waTemplatesInflight = null;
 let waLabelFilterId = '';
 const WA_SELECTED_CONVERSATION_KEY = 'waSelectedConversation';
 
@@ -4180,88 +4219,157 @@ async function setWhatsAppHandling(mode) {
     }
 }
 
-async function loadWhatsAppTemplates() {
+function renderWhatsAppTemplates(templates) {
     const sel = $('#waReplyTemplate');
     const list = $('#waTemplateList');
-    try {
-        const data = await api('/api/whatsapp/templates');
-        const templates = data.templates || [];
-        if (sel) {
-            const current = sel.value;
-            sel.innerHTML = '<option value="">Choose approved template</option>' + templates.filter(t => t.status === 'APPROVED' || t.status === 'approved' || !t.status).map(t => '<option value="' + escapeHtml(t.name) + '" data-language="' + escapeHtml(t.language || 'en') + '">' + escapeHtml(t.name) + ' (' + escapeHtml(t.language || 'en') + ')' + (t.status ? ' - ' + escapeHtml(t.status) : '') + '</option>').join('');
-            if (current) sel.value = current;
-        }
-        if (list) {
-            list.innerHTML = templates.length ? templates.map(t => '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(t.name) + '</div><div class="row-meta">' + escapeHtml(t.language || 'en') + (t.category ? ' - ' + escapeHtml(t.category) : '') + (t.status ? ' - ' + escapeHtml(t.status) : '') + '</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-template-delete="' + escapeHtml(t.name) + '" data-wa-template-lang="' + escapeHtml(t.language || 'en') + '">Remove</button></div></div>').join('') : '<span class="settings-status">No templates saved yet.</span>';
-            list.querySelectorAll('[data-wa-template-delete]').forEach(btn => btn.addEventListener('click', async () => {
-                if (!confirm('Remove template ' + btn.dataset.waTemplateDelete + '?')) return;
-                try { await api('/api/whatsapp/templates/' + encodeURIComponent(btn.dataset.waTemplateDelete) + '?language=' + encodeURIComponent(btn.dataset.waTemplateLang || 'en'), { method: 'DELETE' }); await loadWhatsAppTemplates(); }
-                catch (err) { showToast(err.message || 'Could not remove template', 'error'); }
-            }));
-        }
-    } catch (err) {
-        if (list) list.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load templates') + '</span>';
+    if (sel) {
+        const current = sel.value;
+        sel.innerHTML = '<option value="">Choose approved template</option>' + templates.filter(t => t.status === 'APPROVED' || t.status === 'approved' || !t.status).map(t => '<option value="' + escapeHtml(t.name) + '" data-language="' + escapeHtml(t.language || 'en') + '">' + escapeHtml(t.name) + ' (' + escapeHtml(t.language || 'en') + ')' + (t.status ? ' - ' + escapeHtml(t.status) : '') + '</option>').join('');
+        if (current) sel.value = current;
+    }
+    if (list) {
+        list.innerHTML = templates.length ? templates.map(t => '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(t.name) + '</div><div class="row-meta">' + escapeHtml(t.language || 'en') + (t.category ? ' - ' + escapeHtml(t.category) : '') + (t.status ? ' - ' + escapeHtml(t.status) : '') + '</div></div><div class="row-actions"><button type="button" class="btn-ghost btn-sm" data-wa-template-delete="' + escapeHtml(t.name) + '" data-wa-template-lang="' + escapeHtml(t.language || 'en') + '">Remove</button></div></div>').join('') : '<span class="settings-status">No templates saved yet.</span>';
+        list.querySelectorAll('[data-wa-template-delete]').forEach(btn => btn.addEventListener('click', async () => {
+            if (!confirm('Remove template ' + btn.dataset.waTemplateDelete + '?')) return;
+            try { await api('/api/whatsapp/templates/' + encodeURIComponent(btn.dataset.waTemplateDelete) + '?language=' + encodeURIComponent(btn.dataset.waTemplateLang || 'en'), { method: 'DELETE' }); waTemplatesCache = null; await loadWhatsAppTemplates({ force: true }); }
+            catch (err) { showToast(err.message || 'Could not remove template', 'error'); }
+        }));
     }
 }
 
-async function loadWhatsAppNumbers() {
+async function loadWhatsAppTemplates(options = {}) {
+    const list = $('#waTemplateList');
+    const force = options.force === true;
+    if (waTemplatesInflight) return waTemplatesInflight;
+    if (!force && waTemplatesCache?.templates) {
+        renderWhatsAppTemplates(waTemplatesCache.templates);
+        return waTemplatesCache;
+    }
+    const previous = waTemplatesCache?.templates || null;
+    waTemplatesInflight = (async () => {
+        try {
+            const data = await api('/api/whatsapp/templates');
+            const templates = data.templates || [];
+            waTemplatesCache = { templates, fetchedAt: Date.now() };
+            renderWhatsAppTemplates(templates);
+            return waTemplatesCache;
+        } catch (err) {
+            const message = err?.code === 'request_timeout'
+                ? 'Templates are taking too long to load. Showing the last loaded templates if available.'
+                : (err?.message || 'Could not load templates');
+            if (previous && list) {
+                renderWhatsAppTemplates(previous);
+                const note = document.createElement('div');
+                note.className = 'settings-status error';
+                note.style.marginTop = '8px';
+                note.innerHTML = escapeHtml(message) + ' <button type="button" class="btn-ghost btn-sm" data-wa-templates-retry>Retry</button>';
+                list.appendChild(note);
+                note.querySelector('[data-wa-templates-retry]')?.addEventListener('click', () => loadWhatsAppTemplates({ force: true }));
+            } else if (list) {
+                list.innerHTML = '<span class="settings-status error">' + escapeHtml(message) + '</span> <button type="button" class="btn-ghost btn-sm" data-wa-templates-retry>Retry</button>';
+                list.querySelector('[data-wa-templates-retry]')?.addEventListener('click', () => loadWhatsAppTemplates({ force: true }));
+            }
+            return null;
+        } finally {
+            waTemplatesInflight = null;
+        }
+    })();
+    return waTemplatesInflight;
+}
+
+function renderWhatsAppNumbers(numbers, employees) {
     const list = $('#waNumberList');
     const employeeSelect = $('#waNumberEmployeeId');
-    if (!list || !currentSession?.isAdmin) return;
-    try {
-        const [numberData, employeeData] = await Promise.all([api('/api/whatsapp/numbers'), api('/api/admin/employees')]);
-        const employees = employeeData.employees || employeeData || [];
-        const numbers = numberData.numbers || [];
-        if (employeeSelect) {
-            const current = employeeSelect.value;
-            employeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.map(e => '<option value="' + Number(e.id) + '">' + escapeHtml(e.name || e.email || ('Employee #' + e.id)) + '</option>').join('');
-            if (current) employeeSelect.value = current;
-        }
-        const embeddedEmployeeSelect = $('#waEmbeddedEmployeeId');
-        if (embeddedEmployeeSelect) {
-            const current = embeddedEmployeeSelect.value;
-            embeddedEmployeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.map(e => '<option value="' + Number(e.id) + '">' + escapeHtml(e.name || e.email || ('Employee #' + e.id)) + '</option>').join('');
-            if (current) embeddedEmployeeSelect.value = current;
-        }
-        const waStateLabels = { local: 'Locally saved', verified: 'Meta verified', registered: 'Cloud API registered', ready: 'Connected and ready' };
-        list.innerHTML = numbers.length ? numbers.map(n => {
-            const id = Number(n.id);
-            const state = n.registrationState || (n.connectionStatus === 'connected' ? 'ready' : (n.cloudApiRegistered ? 'registered' : (n.verificationStatus === 'verified' ? 'verified' : 'local')));
-            const verificationStatus = String(n.verificationStatus || (state === 'local' ? 'pending' : 'verified'));
-            const cloudRegistered = !!n.cloudApiRegistered || state === 'registered' || state === 'ready';
-            const connected = String(n.connectionStatus || '') === 'connected' && state === 'ready';
-            const hasToken = !!n.hasToken;
-            const actions = [];
-            if (state === 'local') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + id + '">Verify with Meta</button>');
-            if (state === 'verified') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-register="' + id + '">Register for Cloud API</button>');
-            if (state === 'registered') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-connect="' + id + '">Connect</button>');
-            actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-edit-waba="' + id + '">Set WABA</button>');
-            const statusPill = (ok, label) => '<span class="status-pill ' + (ok ? 'status-active' : 'status-pending') + '">' + escapeHtml(label) + '</span>';
-            return '<div class="list-row" style="align-items:flex-start;gap:10px;flex-wrap:wrap">'
-                + '<div class="row-main" style="min-width:240px">'
-                +   '<div class="row-title">' + escapeHtml(n.displayNumber || n.phoneNumberId) + '</div>'
-                +   '<div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? ' · WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? ' · ' + escapeHtml(n.employeeName) : ' · Shared inbox') + '</div>'
-                +   '<div class="row-meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'
-                +     statusPill(verificationStatus === 'verified', 'Meta verification: ' + (verificationStatus === 'verified' ? 'Verified' : verificationStatus))
-                +     statusPill(cloudRegistered, 'Cloud API: ' + (cloudRegistered ? 'Registered' : 'Not registered'))
-                +     statusPill(connected, 'Connection: ' + (connected ? 'Connected' : (n.connectionStatus || 'disconnected')))
-                +     statusPill(hasToken, 'Token: ' + (hasToken ? 'Available' : 'Missing'))
-                +   '</div>'
-                +   '<div class="muted small" style="margin-top:6px">Overall: ' + escapeHtml(waStateLabels[state] || state) + '. Token value is never shown.</div>'
-                + '</div>'
-                + '<div class="row-actions" style="flex-direction:column;align-items:flex-start;gap:8px;min-width:260px">'
-                +   '<div style="display:flex;gap:6px;flex-wrap:wrap">' + actions.join('') + '</div>'
-                +   '<div style="display:flex;gap:6px;flex-wrap:wrap;width:100%">'
-                +     '<input type="password" autocomplete="off" spellcheck="false" data-wa-token-input="' + id + '" placeholder="Per-number access token" aria-label="Per-number access token" style="flex:1;min-width:180px">'
-                +     '<button type="button" class="btn-primary btn-sm" data-wa-number-save-token="' + id + '">' + (hasToken ? 'Update Token' : 'Save Token') + '</button>'
-                +   '</div>'
-                +   '<div class="muted small">Owner only. Token is stored securely and never displayed.</div>'
-                + '</div>'
-                + '</div>';
-        }).join('') : '<span class="settings-status">No WhatsApp numbers registered yet.</span>';
-    } catch (err) {
-        list.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load WhatsApp numbers') + '</span>';
+    if (employeeSelect) {
+        const current = employeeSelect.value;
+        employeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.map(e => '<option value="' + Number(e.id) + '">' + escapeHtml(e.name || e.email || ('Employee #' + e.id)) + '</option>').join('');
+        if (current) employeeSelect.value = current;
     }
+    const embeddedEmployeeSelect = $('#waEmbeddedEmployeeId');
+    if (embeddedEmployeeSelect) {
+        const current = embeddedEmployeeSelect.value;
+        embeddedEmployeeSelect.innerHTML = '<option value="">Company / shared inbox (no assigned employee)</option>' + employees.map(e => '<option value="' + Number(e.id) + '">' + escapeHtml(e.name || e.email || ('Employee #' + e.id)) + '</option>').join('');
+        if (current) embeddedEmployeeSelect.value = current;
+    }
+    if (!list) return;
+    const waStateLabels = { local: 'Locally saved', verified: 'Meta verified', registered: 'Cloud API registered', ready: 'Connected and ready' };
+    list.innerHTML = numbers.length ? numbers.map(n => {
+        const id = Number(n.id);
+        const state = n.registrationState || (n.connectionStatus === 'connected' ? 'ready' : (n.cloudApiRegistered ? 'registered' : (n.verificationStatus === 'verified' ? 'verified' : 'local')));
+        const verificationStatus = String(n.verificationStatus || (state === 'local' ? 'pending' : 'verified'));
+        const cloudRegistered = !!n.cloudApiRegistered || state === 'registered' || state === 'ready';
+        const connected = String(n.connectionStatus || '') === 'connected' && state === 'ready';
+        const hasToken = !!n.hasToken;
+        const actions = [];
+        if (state === 'local') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + id + '">Verify with Meta</button>');
+        if (state === 'verified') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-register="' + id + '">Register for Cloud API</button>');
+        if (state === 'registered') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-connect="' + id + '">Connect</button>');
+        actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-edit-waba="' + id + '">Set WABA</button>');
+        const statusPill = (ok, label) => '<span class="status-pill ' + (ok ? 'status-active' : 'status-pending') + '">' + escapeHtml(label) + '</span>';
+        return '<div class="list-row" style="align-items:flex-start;gap:10px;flex-wrap:wrap">'
+            + '<div class="row-main" style="min-width:240px">'
+            +   '<div class="row-title">' + escapeHtml(n.displayNumber || n.phoneNumberId) + '</div>'
+            +   '<div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? ' � WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? ' � ' + escapeHtml(n.employeeName) : ' � Shared inbox') + '</div>'
+            +   '<div class="row-meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'
+            +     statusPill(verificationStatus === 'verified', 'Meta verification: ' + (verificationStatus === 'verified' ? 'Verified' : verificationStatus))
+            +     statusPill(cloudRegistered, 'Cloud API: ' + (cloudRegistered ? 'Registered' : 'Not registered'))
+            +     statusPill(connected, 'Connection: ' + (connected ? 'Connected' : (n.connectionStatus || 'disconnected')))
+            +     statusPill(hasToken, 'Token: ' + (hasToken ? 'Available' : 'Missing'))
+            +   '</div>'
+            +   '<div class="muted small" style="margin-top:6px">Overall: ' + escapeHtml(waStateLabels[state] || state) + '. Token value is never shown.</div>'
+            + '</div>'
+            + '<div class="row-actions" style="flex-direction:column;align-items:flex-start;gap:8px;min-width:260px">'
+            +   '<div style="display:flex;gap:6px;flex-wrap:wrap">' + actions.join('') + '</div>'
+            +   '<div style="display:flex;gap:6px;flex-wrap:wrap;width:100%">'
+            +     '<input type="password" autocomplete="off" spellcheck="false" data-wa-token-input="' + id + '" placeholder="Per-number access token" aria-label="Per-number access token" style="flex:1;min-width:180px">'
+            +     '<button type="button" class="btn-primary btn-sm" data-wa-number-save-token="' + id + '">' + (hasToken ? 'Update Token' : 'Save Token') + '</button>'
+            +   '</div>'
+            +   '<div class="muted small">Owner only. Token is stored securely and never displayed.</div>'
+            + '</div>'
+            + '</div>';
+    }).join('') : '<span class="settings-status">No WhatsApp numbers registered yet.</span>';
+}
+
+async function loadWhatsAppNumbers(options = {}) {
+    const list = $('#waNumberList');
+    if (!list || !currentSession?.isAdmin) return;
+    const force = options.force === true;
+    if (waNumbersInflight) return waNumbersInflight;
+    if (!force && waNumbersCache?.numbers) {
+        renderWhatsAppNumbers(waNumbersCache.numbers, waNumbersCache.employees || []);
+        return waNumbersCache;
+    }
+    const previous = waNumbersCache;
+    waNumbersInflight = (async () => {
+        try {
+            const [numberData, employeeData] = await Promise.all([api('/api/whatsapp/numbers'), api('/api/admin/employees')]);
+            const employees = employeeData.employees || employeeData || [];
+            const numbers = numberData.numbers || [];
+            waNumbersCache = { numbers, employees, fetchedAt: Date.now() };
+            renderWhatsAppNumbers(numbers, employees);
+            return waNumbersCache;
+        } catch (err) {
+            const message = err?.code === 'request_timeout'
+                ? 'WhatsApp numbers are taking too long to load. Showing the last loaded numbers if available.'
+                : (err?.message || 'Could not load WhatsApp numbers');
+            if (previous?.numbers) {
+                renderWhatsAppNumbers(previous.numbers, previous.employees || []);
+                const note = document.createElement('div');
+                note.className = 'settings-status error';
+                note.style.marginTop = '8px';
+                note.innerHTML = escapeHtml(message) + ' <button type="button" class="btn-ghost btn-sm" data-wa-numbers-retry>Retry</button>';
+                list.appendChild(note);
+                note.querySelector('[data-wa-numbers-retry]')?.addEventListener('click', () => loadWhatsAppNumbers({ force: true }));
+            } else {
+                list.innerHTML = '<span class="settings-status error">' + escapeHtml(message) + '</span> <button type="button" class="btn-ghost btn-sm" data-wa-numbers-retry>Retry</button>';
+                list.querySelector('[data-wa-numbers-retry]')?.addEventListener('click', () => loadWhatsAppNumbers({ force: true }));
+            }
+            return null;
+        } finally {
+            waNumbersInflight = null;
+        }
+    })();
+    return waNumbersInflight;
 }
 
 $('#waReplyBtn')?.addEventListener('click', sendWhatsAppReply);
@@ -4449,7 +4557,7 @@ $('#waTemplateSyncBtn')?.addEventListener('click', async () => {
     try {
         const data = await api('/api/whatsapp/templates/sync', { method: 'POST', body: JSON.stringify({}) });
         showToast('Templates synced from Meta (' + ((data.templates || []).length) + ').');
-        await loadWhatsAppTemplates();
+        await loadWhatsAppTemplates({ force: true });
     } catch (err) { showToast(err.message || 'Could not sync templates', 'error'); }
     finally { if (btn) btn.disabled = false; }
 });
@@ -4461,7 +4569,7 @@ $('#waTemplateAddBtn')?.addEventListener('click', async () => {
         await api('/api/whatsapp/templates', { method: 'POST', body: JSON.stringify({ name, language }) });
         const n=$('#waTemplateName'); if(n) n.value='';
         showToast('Template saved.');
-        await loadWhatsAppTemplates();
+        await loadWhatsAppTemplates({ force: true });
     } catch (err) { showToast(err.message || 'Could not save template', 'error'); }
 });
 const waToolsPanel = () => $('#waComposerTools');
@@ -4491,7 +4599,7 @@ $('#waConvNextBtn')?.addEventListener('click', async () => {
         await loadWhatsAppConversations({ append: true });
         if (btn) { btn.dataset.loading = ''; if (btn.textContent === 'Loading...') btn.textContent = 'Load more'; }
     });
-$('#waNumbersRefreshBtn')?.addEventListener('click', loadWhatsAppNumbers);
+$('#waNumbersRefreshBtn')?.addEventListener('click', () => loadWhatsAppNumbers({ force: true }));
 $('#waNumberList')?.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-wa-number-verify]');
     if (button) {
@@ -4501,7 +4609,7 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
         try {
             await api(`/api/whatsapp/numbers/${Number(button.dataset.waNumberVerify)}/verify`, { method: 'POST', body: JSON.stringify({}) });
             showToast('WhatsApp number verified.');
-            await loadWhatsAppNumbers();
+            await loadWhatsAppNumbers({ force: true });
             await loadWhatsAppInbox();
         } catch (err) {
             const details = err?.details && typeof err.details === 'object' ? ' (' + Object.entries(err.details).map(([k,v]) => k + ': ' + String(v)).join(', ') + ')' : '';
@@ -4523,7 +4631,7 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
         try {
             await api('/api/whatsapp/numbers/' + id + '/register', { method: 'POST', body: JSON.stringify({ pin: trimmedPin }) });
             showToast('Number registered for the Cloud API.');
-            await loadWhatsAppNumbers();
+            await loadWhatsAppNumbers({ force: true });
             await loadWhatsAppInbox();
         } catch (err) {
             const details = err?.details && typeof err.details === 'object' ? ' (' + Object.entries(err.details).map(([k,v]) => k + ': ' + String(v)).join(', ') + ')' : '';
@@ -4540,7 +4648,7 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
         try {
             await api('/api/whatsapp/numbers/' + id + '/connect', { method: 'POST', body: JSON.stringify({}) });
             showToast('Number connected and ready.');
-            await loadWhatsAppNumbers();
+            await loadWhatsAppNumbers({ force: true });
             await loadWhatsAppInbox();
         } catch (err) {
             const details = err?.details && typeof err.details === 'object' ? ' (' + Object.entries(err.details).map(([k,v]) => k + ': ' + String(v)).join(', ') + ')' : '';
@@ -4562,7 +4670,7 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
             await api('/api/whatsapp/numbers/' + id + '/token', { method: 'POST', body: JSON.stringify({ accessToken }) });
             if (input) input.value = '';
             showToast('Access token saved securely.');
-            await loadWhatsAppNumbers();
+            await loadWhatsAppNumbers({ force: true });
         } catch (err) {
             const details = err?.details && typeof err.details === 'object' ? ' (' + Object.entries(err.details).map(([k,v]) => k + ': ' + String(v)).join(', ') + ')' : '';
             showToast((err.message || 'Could not save token') + details, 'error');
@@ -4590,7 +4698,7 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
                 await api('/api/whatsapp/numbers/' + id + '/sync-waba', { method: 'POST', body: JSON.stringify({}) });
             }
         }
-        await loadWhatsAppNumbers();
+        await loadWhatsAppNumbers({ force: true });
     } catch (err) {
         showToast(err.message || 'Could not update WABA ID', 'error');
     } finally {
@@ -4789,7 +4897,7 @@ async function startWhatsAppEmbeddedSignup() {
         waEmbeddedRenderSteps(result.steps || {});
         waEmbeddedSetProgress('WhatsApp number connected and ready.');
         showToast('WhatsApp number onboarded successfully.');
-        await loadWhatsAppNumbers();
+        await loadWhatsAppNumbers({ force: true });
         await loadWhatsAppInbox();
     } catch (err) {
         const msg = (err && err.message) ? err.message : 'Embedded Signup failed.';
@@ -4815,7 +4923,7 @@ $('#waNumberCreateForm')?.addEventListener('submit', async (event) => {
         await api('/api/whatsapp/numbers', { method: 'POST', body: JSON.stringify(payload) });
         form.reset();
         status.textContent = 'WhatsApp number registered. Verify it in Meta, register it for the Cloud API and connect it.';
-        await loadWhatsAppNumbers();
+        await loadWhatsAppNumbers({ force: true });
         await loadWhatsAppInbox();
     } catch (err) { status.textContent = err.message || 'Could not register WhatsApp number.'; }
 });
@@ -4827,7 +4935,7 @@ $('#waTemplateSyncBtn')?.addEventListener('click', async () => {
     try {
         const result = await api('/api/whatsapp/templates/sync', { method: 'POST', body: JSON.stringify(wabaId ? { wabaId } : {}), timeoutMs: 60000 });
         showToast(`Synced ${Number(result.synced || 0)} templates from Meta.`);
-        await loadWhatsAppTemplates();
+        await loadWhatsAppTemplates({ force: true });
     } catch (err) { showToast(err.message || 'Meta template sync failed', 'error'); }
 });
 $('#waPhoneFilter')?.addEventListener('change', loadWhatsAppInbox);

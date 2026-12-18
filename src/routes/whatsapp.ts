@@ -32,8 +32,41 @@ import {
 } from '../services/redaction';
 import { resolveWhatsAppSenderForPhoneNumberId } from '../services/whatsapp-sender';
 import { canDeliverInboxEvent, redactInboxEventForPrincipal } from '../services/whatsapp-event-scope';
+import { classifyWhatsAppError, logWhatsAppDiagnostic } from '../lib/whatsapp-diagnostics';
 
 export const whatsappRouter = Router();
+
+function maskDiagnosticPath(path: string): string {
+  // Mask long digit runs (possible phone numbers) while keeping small numeric IDs readable.
+  return path.replace(/\d{7,}/g, '[redacted]');
+}
+
+whatsappRouter.use((req, res, next) => {
+  const startedAt = Date.now();
+  let dbMs = 0;
+  (res.locals as any).waDiag = {
+    addDbMs(ms: number) {
+      if (Number.isFinite(ms) && ms > 0) dbMs += ms;
+    },
+  };
+
+  res.on('finish', () => {
+    // SSE streams are long-lived by design; skip duration-as-SLA noise for the
+    // stream itself (connection close is expected) but still log final status.
+    const routePath = req.baseUrl + (req.route?.path || req.path || '');
+    logWhatsAppDiagnostic({
+      endpoint: maskDiagnosticPath(routePath),
+      method: req.method,
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt,
+      dbMs: dbMs > 0 ? dbMs : undefined,
+      errorCategory: res.statusCode >= 400 ? classifyWhatsAppError(undefined, res.statusCode) : undefined,
+      ok: res.statusCode < 400,
+    });
+  });
+
+  next();
+});
 
 /** Log the unsigned-webhook warning once, not on every delivery. */
 let warnedUnsigned = false;
@@ -472,7 +505,9 @@ whatsappRouter.post('/templates/sync', requireAdmin, async (req, res) => {
 whatsappRouter.get('/templates', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can manage WhatsApp templates' });
+  const startedDb = Date.now();
   const rows = await sql.all('SELECT * FROM whatsapp_templates ORDER BY name, language');
+  (res.locals as any).waDiag?.addDbMs(Date.now() - startedDb);
   res.json({ templates: rows });
 });
 
@@ -509,10 +544,12 @@ whatsappRouter.get('/messages', requireAdmin, async (req, res, next) => {
     const phone = typeof req.query.phone === 'string' ? req.query.phone.trim() : undefined;
     const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 300) return res.status(400).json({ error: 'Invalid limit' });
+    const dbStarted = Date.now();
     const conversationIds = principal?.type === 'employee' && principal.role === 'sales'
       ? (await whatsappConversations.listAll(300, 0, principal.employeeId)).map((conversation) => conversation.id)
       : undefined;
     const messages = await whatsappInbox.list({ phone, limit, conversationIds });
+    (res.locals as any).waDiag?.addDbMs(Date.now() - dbStarted);
     res.json({ messages: redactMessagesForPrincipal(messages as unknown as Record<string, unknown>[], principal) });
   } catch (error) { next(error); }
 });// Owner-only employee WhatsApp number registry (Phase 17B foundation).
@@ -528,12 +565,15 @@ function publicWhatsAppNumber<T extends { metaAccessToken?: string | null; metaA
 
 whatsappRouter.get('/numbers', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
+  const startedDb = Date.now();
   if (session.isAdmin) {
     const numbers = await employeeWhatsAppNumbers.listAll();
+    (res.locals as any).waDiag?.addDbMs(Date.now() - startedDb);
     return res.json({ numbers: numbers.map((n) => ({ ...publicWhatsAppNumber(n), registrationState: numberRegistrationState(n) })) });
   }
   if (session.employeeId) {
     const numbers = await employeeWhatsAppNumbers.listForEmployee(session.employeeId);
+    (res.locals as any).waDiag?.addDbMs(Date.now() - startedDb);
     return res.json({ numbers: numbers.map((n) => ({ ...publicWhatsAppNumber(n), registrationState: numberRegistrationState(n) })) });
   }
   return res.status(403).json({ error: 'Forbidden' });
@@ -727,16 +767,21 @@ whatsappRouter.post('/numbers/:id/token', requireAdmin, async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const accessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
   if (!accessToken) return res.status(400).json({ error: 'accessToken is required' });
+  const startedDb = Date.now();
   await employeeWhatsAppNumbers.storeMetaAccessToken(id, accessToken);
-  await activity.log({
+  (res.locals as any).waDiag?.addDbMs(Date.now() - startedDb);
+  // Best-effort audit log; never delay the critical save response on logging.
+  void activity.log({
     subjectType: 'whatsapp_number',
     subjectId: id,
     actor: 'owner',
     action: 'whatsapp_number_token_stored',
     detail: { phoneNumberId: number.phoneNumberId, tokenStored: true },
   }).catch((logError) => console.error('[WhatsApp] number token audit log failed:', whatsapp.redactWhatsappSecrets(logError)));
-  const updated = await employeeWhatsAppNumbers.get(id);
-  return res.json({ ok: true, number: updated ? { ...publicWhatsAppNumber(updated), registrationState: numberRegistrationState(updated) } : null });
+  return res.json({
+    ok: true,
+    number: { ...publicWhatsAppNumber(number), hasToken: true, registrationState: numberRegistrationState({ ...number, metaAccessTokenStored: true }) },
+  });
 });
 
 whatsappRouter.post('/numbers/:id/connect', requireAdmin, async (req, res) => {
