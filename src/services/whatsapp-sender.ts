@@ -25,7 +25,7 @@ export type WhatsAppSenderResolution =
       token: string;
       tokenSource: WhatsAppTokenSource;
     }
-  | { ok: false; status: 400 | 409; code: string; error: string };
+  | { ok: false; status: 400 | 409; code: string; error: string; details?: Record<string, unknown> };
 
 /** D8: migration compatibility is opt-out, but every use is auditable. */
 export function globalTokenFallbackEnabled(): boolean {
@@ -92,6 +92,13 @@ export async function resolveWhatsAppSenderForPhoneNumberId(
       status: 409,
       code: 'whatsapp_number_not_ready',
       error: 'This WhatsApp number is not verified and connected for the Cloud API. An owner must complete its setup before sending.',
+      details: {
+        phoneNumberId: number.phoneNumberId,
+        connectionStatus: number.connectionStatus,
+        verificationStatus: number.verificationStatus,
+        cloudApiRegistered: number.cloudApiRegistered,
+        registrationState: number.connectionStatus === 'connected' && number.verificationStatus === 'verified' && number.cloudApiRegistered ? 'ready' : (number.verificationStatus === 'verified' && number.cloudApiRegistered ? 'registered' : number.verificationStatus === 'verified' ? 'verified' : 'local'),
+      },
     };
   }
 
@@ -115,6 +122,12 @@ export async function resolveWhatsAppSenderForPhoneNumberId(
     status: 409,
     code: 'whatsapp_number_token_missing',
     error: 'This WhatsApp number has no access token. An owner must connect the number before sending; the global fallback is unavailable.',
+    details: {
+      phoneNumberId: number.phoneNumberId,
+      connectionStatus: number.connectionStatus,
+      verificationStatus: number.verificationStatus,
+      cloudApiRegistered: number.cloudApiRegistered,
+    },
   };
 }
 

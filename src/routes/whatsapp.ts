@@ -516,10 +516,14 @@ whatsappRouter.get('/messages', requireAdmin, async (req, res, next) => {
     res.json({ messages: redactMessagesForPrincipal(messages as unknown as Record<string, unknown>[], principal) });
   } catch (error) { next(error); }
 });// Owner-only employee WhatsApp number registry (Phase 17B foundation).
-function publicWhatsAppNumber<T extends { metaAccessToken?: string | null } | null | undefined>(n: T) {
+function publicWhatsAppNumber<T extends { metaAccessToken?: string | null; metaAccessTokenStored?: boolean } | null | undefined>(n: T) {
   if (!n || typeof n !== 'object') return n;
-  const { metaAccessToken: _metaAccessToken, ...rest } = n as any;
-  return rest;
+  const { metaAccessToken: _metaAccessToken, metaAccessTokenStored, ...rest } = n as any;
+  return {
+    ...rest,
+    // Boolean only; never expose token material.
+    hasToken: Boolean(metaAccessTokenStored) || (typeof _metaAccessToken === 'string' && _metaAccessToken.trim().length > 0),
+  };
 }
 
 whatsappRouter.get('/numbers', requireAdmin, async (req, res) => {
@@ -713,6 +717,28 @@ whatsappRouter.post('/numbers/:id/register', requireAdmin, async (req, res) => {
   return res.json({ ok: true, number: stateNumber });
 });
 
+whatsappRouter.post('/numbers/:id/token', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can manage WhatsApp number tokens' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const number = await employeeWhatsAppNumbers.get(id);
+  if (!number) return res.status(404).json({ error: 'WhatsApp number not found' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const accessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
+  if (!accessToken) return res.status(400).json({ error: 'accessToken is required' });
+  await employeeWhatsAppNumbers.storeMetaAccessToken(id, accessToken);
+  await activity.log({
+    subjectType: 'whatsapp_number',
+    subjectId: id,
+    actor: 'owner',
+    action: 'whatsapp_number_token_stored',
+    detail: { phoneNumberId: number.phoneNumberId, tokenStored: true },
+  }).catch((logError) => console.error('[WhatsApp] number token audit log failed:', whatsapp.redactWhatsappSecrets(logError)));
+  const updated = await employeeWhatsAppNumbers.get(id);
+  return res.json({ ok: true, number: updated ? { ...publicWhatsAppNumber(updated), registrationState: numberRegistrationState(updated) } : null });
+});
+
 whatsappRouter.post('/numbers/:id/connect', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can connect a WhatsApp number' });
@@ -723,8 +749,14 @@ whatsappRouter.post('/numbers/:id/connect', requireAdmin, async (req, res) => {
   // Connect is the transition from 'registered' to 'ready'; a number must
   // first be verified with Meta and registered for the Cloud API.
   if (numberRegistrationState(number) !== 'registered') return res.status(409).json({ error: 'Register the number for the Cloud API before connecting it' });
+  // Optional owner-supplied per-number token (manual setup). Never logged/returned.
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const accessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
+  if (accessToken) {
+    await employeeWhatsAppNumbers.storeMetaAccessToken(id, accessToken);
+  }
   const updated = await employeeWhatsAppNumbers.markConnected(id);
-  await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_connected', detail: { phoneNumberId: number.phoneNumberId } }).catch((logError) => console.error('[WhatsApp] number connect audit log failed:', (logError as Error).message));
+  await activity.log({ subjectType: 'whatsapp_number', subjectId: id, actor: 'owner', action: 'whatsapp_number_connected', detail: { phoneNumberId: number.phoneNumberId, tokenStored: Boolean(accessToken) } }).catch((logError) => console.error('[WhatsApp] number connect audit log failed:', whatsapp.redactWhatsappSecrets(logError)));
   const stateNumber = updated ? { ...publicWhatsAppNumber(updated), registrationState: numberRegistrationState(updated) } : updated;
   return res.json({ ok: true, number: stateNumber });
 });

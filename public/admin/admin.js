@@ -201,6 +201,8 @@ async function api(url, options = {}) {
             const error = new Error(data.error || 'Request failed');
             error.status = res.status;
             error.data = data;
+            if (data && typeof data.details === 'object' && data.details) error.details = data.details;
+            if (data && data.code) error.code = data.code;
             throw error;
         }
         return data;
@@ -4204,13 +4206,37 @@ async function loadWhatsAppNumbers() {
         list.innerHTML = numbers.length ? numbers.map(n => {
             const id = Number(n.id);
             const state = n.registrationState || (n.connectionStatus === 'connected' ? 'ready' : (n.cloudApiRegistered ? 'registered' : (n.verificationStatus === 'verified' ? 'verified' : 'local')));
+            const verificationStatus = String(n.verificationStatus || (state === 'local' ? 'pending' : 'verified'));
+            const cloudRegistered = !!n.cloudApiRegistered || state === 'registered' || state === 'ready';
+            const connected = String(n.connectionStatus || '') === 'connected' && state === 'ready';
+            const hasToken = !!n.hasToken;
             const actions = [];
-            if (state === 'local') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + id + '">Verify</button>');
+            if (state === 'local') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + id + '">Verify with Meta</button>');
             if (state === 'verified') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-register="' + id + '">Register for Cloud API</button>');
             if (state === 'registered') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-connect="' + id + '">Connect</button>');
             actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-edit-waba="' + id + '">Set WABA</button>');
-            const pillClass = state === 'ready' ? 'status-active' : 'status-pending';
-            return '<div class="list-row"><div class="row-main"><div class="row-title">' + escapeHtml(n.displayNumber || n.phoneNumberId) + '</div><div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? ' - WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? ' - ' + escapeHtml(n.employeeName) : ' - Shared inbox') + '</div></div><div class="row-actions"><span class="status-pill ' + pillClass + '">' + escapeHtml(waStateLabels[state] || state) + '</span>' + actions.join('') + '</div></div>';
+            const statusPill = (ok, label) => '<span class="status-pill ' + (ok ? 'status-active' : 'status-pending') + '">' + escapeHtml(label) + '</span>';
+            return '<div class="list-row" style="align-items:flex-start;gap:10px;flex-wrap:wrap">'
+                + '<div class="row-main" style="min-width:240px">'
+                +   '<div class="row-title">' + escapeHtml(n.displayNumber || n.phoneNumberId) + '</div>'
+                +   '<div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? ' · WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? ' · ' + escapeHtml(n.employeeName) : ' · Shared inbox') + '</div>'
+                +   '<div class="row-meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'
+                +     statusPill(verificationStatus === 'verified', 'Meta verification: ' + (verificationStatus === 'verified' ? 'Verified' : verificationStatus))
+                +     statusPill(cloudRegistered, 'Cloud API: ' + (cloudRegistered ? 'Registered' : 'Not registered'))
+                +     statusPill(connected, 'Connection: ' + (connected ? 'Connected' : (n.connectionStatus || 'disconnected')))
+                +     statusPill(hasToken, 'Token: ' + (hasToken ? 'Available' : 'Missing'))
+                +   '</div>'
+                +   '<div class="muted small" style="margin-top:6px">Overall: ' + escapeHtml(waStateLabels[state] || state) + '. Token value is never shown.</div>'
+                + '</div>'
+                + '<div class="row-actions" style="flex-direction:column;align-items:flex-start;gap:8px;min-width:260px">'
+                +   '<div style="display:flex;gap:6px;flex-wrap:wrap">' + actions.join('') + '</div>'
+                +   '<div style="display:flex;gap:6px;flex-wrap:wrap;width:100%">'
+                +     '<input type="password" autocomplete="off" spellcheck="false" data-wa-token-input="' + id + '" placeholder="Per-number access token" aria-label="Per-number access token" style="flex:1;min-width:180px">'
+                +     '<button type="button" class="btn-primary btn-sm" data-wa-number-save-token="' + id + '">' + (hasToken ? 'Update Token' : 'Save Token') + '</button>'
+                +   '</div>'
+                +   '<div class="muted small">Owner only. Token is stored securely and never displayed.</div>'
+                + '</div>'
+                + '</div>';
         }).join('') : '<span class="settings-status">No WhatsApp numbers registered yet.</span>';
     } catch (err) {
         list.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load WhatsApp numbers') + '</span>';
@@ -4457,7 +4483,8 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
             await loadWhatsAppNumbers();
             await loadWhatsAppInbox();
         } catch (err) {
-            showToast(err.message || 'Could not verify WhatsApp number', 'error');
+            const details = err?.details && typeof err.details === 'object' ? ' (' + Object.entries(err.details).map(([k,v]) => k + ': ' + String(v)).join(', ') + ')' : '';
+            showToast((err.message || 'Could not verify WhatsApp number') + details, 'error');
         } finally {
             button.disabled = false;
         }
@@ -4477,7 +4504,10 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
             showToast('Number registered for the Cloud API.');
             await loadWhatsAppNumbers();
             await loadWhatsAppInbox();
-        } catch (err) { showToast(err.message || 'Could not register number for the Cloud API', 'error'); }
+        } catch (err) {
+            const details = err?.details && typeof err.details === 'object' ? ' (' + Object.entries(err.details).map(([k,v]) => k + ': ' + String(v)).join(', ') + ')' : '';
+            showToast((err.message || 'Could not register number for the Cloud API') + details, 'error');
+        }
         finally { registerBtn.disabled = false; }
         return;
     }
@@ -4491,8 +4521,31 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
             showToast('Number connected and ready.');
             await loadWhatsAppNumbers();
             await loadWhatsAppInbox();
-        } catch (err) { showToast(err.message || 'Could not connect WhatsApp number', 'error'); }
+        } catch (err) {
+            const details = err?.details && typeof err.details === 'object' ? ' (' + Object.entries(err.details).map(([k,v]) => k + ': ' + String(v)).join(', ') + ')' : '';
+            showToast((err.message || 'Could not connect WhatsApp number') + details, 'error');
+        }
         finally { connectBtn.disabled = false; }
+        return;
+    }
+    const saveTokenBtn = event.target.closest('[data-wa-number-save-token]');
+    if (saveTokenBtn) {
+        const id = Number(saveTokenBtn.dataset.waNumberSaveToken);
+        if (!Number.isSafeInteger(id) || id <= 0) return;
+        const row = saveTokenBtn.closest('.list-row');
+        const input = row?.querySelector('[data-wa-token-input="' + id + '"]');
+        const accessToken = String(input?.value || '').trim();
+        if (!accessToken) { showToast('Enter the per-number access token first.', 'error'); input?.focus(); return; }
+        saveTokenBtn.disabled = true;
+        try {
+            await api('/api/whatsapp/numbers/' + id + '/token', { method: 'POST', body: JSON.stringify({ accessToken }) });
+            if (input) input.value = '';
+            showToast('Access token saved securely.');
+            await loadWhatsAppNumbers();
+        } catch (err) {
+            const details = err?.details && typeof err.details === 'object' ? ' (' + Object.entries(err.details).map(([k,v]) => k + ': ' + String(v)).join(', ') + ')' : '';
+            showToast((err.message || 'Could not save token') + details, 'error');
+        } finally { saveTokenBtn.disabled = false; }
         return;
     }
     const editBtn = event.target.closest('[data-wa-number-edit-waba]');

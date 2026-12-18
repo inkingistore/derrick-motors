@@ -144,4 +144,30 @@ describe('Phase 2 WhatsApp security', () => {
     await otherAgent.post('/api/admin/employee-login').send({ email: 'other-media@example.com', password: 'a-long-test-password-123' }).expect(200);
     await otherAgent.get(`/api/whatsapp/media/${msgId}`).expect(404);
   });
+
+  it('exposes hasToken boolean only and supports owner-only token updates without leaking token', async () => {
+    process.env.WA_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('hex');
+    process.env.WA_TOKEN_ENCRYPTION_KEY_ID = 'test';
+    const owner = await ownerAgent();
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-token-ui', displayNumber: '+250700009999' });
+
+    const before = await owner.get('/api/whatsapp/numbers').expect(200);
+    const rowBefore = before.body.numbers.find((n: any) => n.phoneNumberId === 'meta-token-ui');
+    expect(rowBefore.hasToken).toBe(false);
+    expect(rowBefore.metaAccessToken).toBeUndefined();
+    expect(JSON.stringify(before.body)).not.toContain('per-number-secret');
+
+    await owner.post(`/api/whatsapp/numbers/${number.id}/token`).send({ accessToken: 'per-number-secret' }).expect(200);
+
+    const after = await owner.get('/api/whatsapp/numbers').expect(200);
+    const rowAfter = after.body.numbers.find((n: any) => n.phoneNumberId === 'meta-token-ui');
+    expect(rowAfter.hasToken).toBe(true);
+    expect(rowAfter.metaAccessToken).toBeUndefined();
+    expect(JSON.stringify(after.body)).not.toContain('per-number-secret');
+
+    const sales = await employees.create({ fullName: 'Sales Token', email: 'sales-token@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const salesAgent = request.agent(app);
+    await salesAgent.post('/api/admin/employee-login').send({ email: 'sales-token@example.com', password: 'a-long-test-password-123' }).expect(200);
+    await salesAgent.post(`/api/whatsapp/numbers/${number.id}/token`).send({ accessToken: 'x' }).expect(403);
+  });
 });

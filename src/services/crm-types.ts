@@ -275,6 +275,7 @@ export const ACTIVITY_ACTIONS = [
   'whatsapp_number_verified',
   'whatsapp_number_cloud_api_registered',
   'whatsapp_number_connected',
+  'whatsapp_number_token_stored',
   'whatsapp_account_partner_added',
   'whatsapp_account_partner_removed',
   'whatsapp_global_token_fallback',

@@ -8,6 +8,7 @@ import request from 'supertest';
 import { createApp } from '../app';
 import { sql } from '../db/connection';
 import { employees } from '../db/employees';
+import { customers } from '../db/customers';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
 
 let app: ReturnType<typeof createApp>;
@@ -63,9 +64,10 @@ describe('WhatsApp multi-number routing and security', () => {
     }).expect(403);
   });
 
-  it('shares the team inbox while keeping conversations separated by WhatsApp number', async () => {
+  it('enforces D10 conversation visibility (owner/admin, original source seller, support redacted; other sales hidden)', async () => {
     const employeeA = await employees.create({ fullName: 'Agent A', email: 'a@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const employeeB = await employees.create({ fullName: 'Agent B', email: 'b@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const support = await employees.create({ fullName: 'Support Agent', email: 'support@example.com', role: 'support', password: 'a-long-test-password-123' });
     await employeeWhatsAppNumbers.create({ employeeId: employeeA.id, phoneNumberId: 'num-a', displayNumber: '+250700000001' });
     await employeeWhatsAppNumbers.create({ employeeId: employeeB.id, phoneNumberId: 'num-b', displayNumber: '+250700000002' });
 
@@ -73,8 +75,10 @@ describe('WhatsApp multi-number routing and security', () => {
     await agentA.post('/api/admin/employee-login').send({ email: 'a@example.com', password: 'a-long-test-password-123' }).expect(200);
     const agentB = request.agent(app);
     await agentB.post('/api/admin/employee-login').send({ email: 'b@example.com', password: 'a-long-test-password-123' }).expect(200);
+    const supportAgent = request.agent(app);
+    await supportAgent.post('/api/admin/employee-login').send({ email: 'support@example.com', password: 'a-long-test-password-123' }).expect(200);
 
-    await agentA.post('/api/whatsapp/webhook').send({
+    await request(app).post('/api/whatsapp/webhook').send({
       entry: [{ changes: [{ value: { metadata: { phone_number_id: 'num-a' }, messages: [{ id: 'm-a', type: 'text', from: '250700000001', text: { body: 'hello a' } }] } }] }],
     }).expect(200);
 
@@ -85,9 +89,35 @@ describe('WhatsApp multi-number routing and security', () => {
     })();
     const allConversations = await owner.get('/api/whatsapp/conversations').expect(200);
     expect(allConversations.body.conversations.length).toBeGreaterThan(0);
+    const conversation = allConversations.body.conversations[0];
+    const conversationId = conversation.id;
 
-    const conversationId = allConversations.body.conversations[0].id;
-    await agentB.get(`/api/whatsapp/conversations/${conversationId}`).expect(200);
+    // Make original source seller explicit/deterministic for this test (Phase 2 D10).
+    // The policy uses the linked customer's original source seller; ensure the conversation is linked.
+    let customerId = conversation.customerId;
+    if (!customerId) {
+      const created = await customers.create({ name: 'Inbound A', phone: '+250700000001', whatsapp: '+250700000001' });
+      customerId = created.id;
+      await sql.run('UPDATE whatsapp_conversations SET customer_id = ? WHERE id = ?', [customerId, conversationId]);
+    }
+    expect(customerId).toBeTruthy();
+    await customers.setOriginalSourceSeller(Number(customerId), employeeA.id, 'owner');
+
+    // Owner/Admin can access.
+    const ownerView = await owner.get(`/api/whatsapp/conversations/${conversationId}`).expect(200);
+    expect(ownerView.body.conversation.id).toBe(conversationId);
+
+    // Original source seller can access.
+    const sourceSellerView = await agentA.get(`/api/whatsapp/conversations/${conversationId}`).expect(200);
+    expect(sourceSellerView.body.conversation.id).toBe(conversationId);
+
+    // Support can access but receives redacted view (no phoneNumberId).
+    const supportView = await supportAgent.get(`/api/whatsapp/conversations/${conversationId}`).expect(200);
+    expect(supportView.body.conversation.id).toBe(conversationId);
+    expect(supportView.body.conversation.phoneNumberId).toBeUndefined();
+
+    // Different sales employee cannot access another seller's conversation (hidden as 404).
+    await agentB.get(`/api/whatsapp/conversations/${conversationId}`).expect(404);
   });
 
   it('rejects an invalid webhook signature when configured', async () => {
