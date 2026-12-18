@@ -3632,10 +3632,13 @@ let waThreadRefreshToken = 0;
 let waReplyToMessage = null; // {id, wamid, preview, direction, messageType}
 let waPendingAttachment = null; // {file, url, kind}
 let waLabelsCache = [];
+const WA_CACHE_TTL_MS = 60000; // 60s: fresh enough for admin state; manual refresh/mutations bypass.
 let waNumbersCache = null; // { numbers, employees, fetchedAt }
 let waNumbersInflight = null;
+let waNumbersRequestToken = 0;
 let waTemplatesCache = null; // { templates, fetchedAt }
 let waTemplatesInflight = null;
+let waTemplatesRequestToken = 0;
 let waLabelFilterId = '';
 const WA_SELECTED_CONVERSATION_KEY = 'waSelectedConversation';
 
@@ -4240,20 +4243,24 @@ function renderWhatsAppTemplates(templates) {
 async function loadWhatsAppTemplates(options = {}) {
     const list = $('#waTemplateList');
     const force = options.force === true;
-    if (waTemplatesInflight) return waTemplatesInflight;
-    if (!force && waTemplatesCache?.templates) {
+    const cacheFresh = !!(waTemplatesCache?.templates && (Date.now() - (waTemplatesCache.fetchedAt || 0) < WA_CACHE_TTL_MS));
+    if (!force && cacheFresh) {
         renderWhatsAppTemplates(waTemplatesCache.templates);
         return waTemplatesCache;
     }
+    if (waTemplatesInflight) return waTemplatesInflight; // in-flight request is already a network fetch (dedupe)
     const previous = waTemplatesCache?.templates || null;
-    waTemplatesInflight = (async () => {
+    const requestToken = ++waTemplatesRequestToken;
+    const run = (async () => {
         try {
             const data = await api('/api/whatsapp/templates');
             const templates = data.templates || [];
+            if (requestToken !== waTemplatesRequestToken) return null; // stale response; newer request owns state
             waTemplatesCache = { templates, fetchedAt: Date.now() };
             renderWhatsAppTemplates(templates);
             return waTemplatesCache;
         } catch (err) {
+            if (requestToken !== waTemplatesRequestToken) return null; // stale error; newer request owns state
             const message = err?.code === 'request_timeout'
                 ? 'Templates are taking too long to load. Showing the last loaded templates if available.'
                 : (err?.message || 'Could not load templates');
@@ -4271,9 +4278,10 @@ async function loadWhatsAppTemplates(options = {}) {
             }
             return null;
         } finally {
-            waTemplatesInflight = null;
+            if (requestToken === waTemplatesRequestToken) waTemplatesInflight = null;
         }
     })();
+    waTemplatesInflight = run;
     return waTemplatesInflight;
 }
 
@@ -4334,21 +4342,25 @@ async function loadWhatsAppNumbers(options = {}) {
     const list = $('#waNumberList');
     if (!list || !currentSession?.isAdmin) return;
     const force = options.force === true;
-    if (waNumbersInflight) return waNumbersInflight;
-    if (!force && waNumbersCache?.numbers) {
+    const cacheFresh = !!(waNumbersCache?.numbers && (Date.now() - (waNumbersCache.fetchedAt || 0) < WA_CACHE_TTL_MS));
+    if (!force && cacheFresh) {
         renderWhatsAppNumbers(waNumbersCache.numbers, waNumbersCache.employees || []);
         return waNumbersCache;
     }
+    if (waNumbersInflight) return waNumbersInflight; // in-flight request is already a network fetch (dedupe)
     const previous = waNumbersCache;
-    waNumbersInflight = (async () => {
+    const requestToken = ++waNumbersRequestToken;
+    const run = (async () => {
         try {
             const [numberData, employeeData] = await Promise.all([api('/api/whatsapp/numbers'), api('/api/admin/employees')]);
             const employees = employeeData.employees || employeeData || [];
             const numbers = numberData.numbers || [];
+            if (requestToken !== waNumbersRequestToken) return null; // stale response; newer request owns state
             waNumbersCache = { numbers, employees, fetchedAt: Date.now() };
             renderWhatsAppNumbers(numbers, employees);
             return waNumbersCache;
         } catch (err) {
+            if (requestToken !== waNumbersRequestToken) return null; // stale error; newer request owns state
             const message = err?.code === 'request_timeout'
                 ? 'WhatsApp numbers are taking too long to load. Showing the last loaded numbers if available.'
                 : (err?.message || 'Could not load WhatsApp numbers');
@@ -4366,9 +4378,10 @@ async function loadWhatsAppNumbers(options = {}) {
             }
             return null;
         } finally {
-            waNumbersInflight = null;
+            if (requestToken === waNumbersRequestToken) waNumbersInflight = null;
         }
     })();
+    waNumbersInflight = run;
     return waNumbersInflight;
 }
 
@@ -4383,7 +4396,8 @@ $('#waTakeoverBtn')?.addEventListener('click', () => setWhatsAppHandling('human'
 $('#waResumeAiBtn')?.addEventListener('click', () => setWhatsAppHandling('ai'));
 
 const originalLoadWhatsAppInbox = loadWhatsAppInbox;
-loadWhatsAppInbox = async function () {
+loadWhatsAppInbox = async function (options = {}) {
+    const force = options.force === true;
     // Start realtime first so a slow legacy status/messages request cannot
     // delay updates to the shared conversation list.
     ensureWhatsAppRealtime();
@@ -4395,13 +4409,13 @@ loadWhatsAppInbox = async function () {
     await Promise.allSettled([
         listPromise,
         originalLoadWhatsAppInbox(),
-        loadWhatsAppTemplates(),
-        loadWhatsAppNumbers(),
+        loadWhatsAppTemplates({ force }),
+        loadWhatsAppNumbers({ force }),
         loadWhatsAppLabels(),
     ]);
 };
 
-$('#waRefreshBtn')?.addEventListener('click', loadWhatsAppInbox);
+$('#waRefreshBtn')?.addEventListener('click', () => loadWhatsAppInbox({ force: true }));
 const waDiagnostics = $('#waDiagnostics');
 const waDiagnosticsToggle = $('#waDiagnosticsToggle');
 if (waDiagnostics && waDiagnosticsToggle) {
