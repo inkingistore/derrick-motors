@@ -48,6 +48,10 @@ export interface Customer {
   sourceName: string | null;
   referrerName: string | null;
   referrerPhone: string | null;
+  /** Immutable original source seller. NULL means unattributed, never inferred. */
+  originalSourceSellerEmployeeId: number | null;
+  /** Operational follow-up owner only; never changes source or commission. */
+  currentRelationshipOwnerEmployeeId: number | null;
   vehicleInterest: string | null;
   budgetMin: number | null;
   budgetMax: number | null;

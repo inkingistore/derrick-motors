@@ -7,7 +7,7 @@ import { whatsappWebhookEvents } from '../db/whatsapp-webhook-events';
 import { whatsappManualSends } from '../db/whatsapp-manual-sends';
 import { requireAdmin } from '../middleware/require-admin';
 import { whatsappInbox } from '../db/whatsapp-inbox';
-import { employeeWhatsAppNumbers, isNumberReadyForCloudApi, numberRegistrationState } from '../db/employee-whatsapp-numbers';
+import { employeeWhatsAppNumbers, numberRegistrationState } from '../db/employee-whatsapp-numbers';
 import { employees } from '../db/employees';
 import { whatsappConversations, whatsappConversationNotes } from '../db/whatsapp-conversations';
 import { activity } from '../db/activity';
@@ -22,6 +22,16 @@ import { publishWhatsAppInboxEvent } from '../lib/whatsapp-broadcast';
 import { whatsappLabels } from '../db/whatsapp-labels';
 import { detectMediaKind, storeMediaBuffer, readStoredMedia, validateOutboundMedia } from '../services/whatsapp-media-store';
 import { hasPermission } from '../services/employee-access';
+import { resolvePrincipal, isOwner, type AuthPrincipal } from '../services/auth-principal';
+import { canAccessCentralInbox, canViewConversation } from '../services/access-policy';
+import {
+  redactConversationForPrincipal,
+  redactConversationListForPrincipal,
+  redactMessageForPrincipal,
+  redactMessagesForPrincipal,
+} from '../services/redaction';
+import { resolveWhatsAppSenderForPhoneNumberId } from '../services/whatsapp-sender';
+import { canDeliverInboxEvent, redactInboxEventForPrincipal } from '../services/whatsapp-event-scope';
 
 export const whatsappRouter = Router();
 
@@ -59,11 +69,37 @@ async function resolveReplyTarget(conversationId: number, raw: unknown) {
 
 type WhatsAppSenderNumber = NonNullable<Awaited<ReturnType<typeof employeeWhatsAppNumbers.get>>>;
 
+function principalFor(req: Request): AuthPrincipal | null {
+  return resolvePrincipal((req as any).session);
+}
+
+function denyFor(decision: { status: 403 | 404; reason: string }, res: any) {
+  return res.status(decision.status).json({ error: decision.reason });
+}
+
+/** Read access to the central inbox: owner or support; sales are scoped below. */
+function canReadInbox(principal: AuthPrincipal | null): boolean {
+  return canAccessCentralInbox(principal) || (principal?.type === 'employee' && principal.role === 'sales');
+}
+
+/**
+ * Mutations require the owner or the employee explicitly attributed as the
+ * customer's original source seller. Support and operations are read-only; an
+ * operational assignment/transfer never grants conversation authority.
+ */
+function canManageConversation(principal: AuthPrincipal | null, conversation: WhatsAppSenderConversation): boolean {
+  if (isOwner(principal)) return true;
+  if (!principal || principal.type !== 'employee' || principal.role !== 'sales') return false;
+  const source = conversation.originalSourceSellerEmployeeId;
+  return Number.isSafeInteger(source) && source === principal.employeeId;
+}
+
+type WhatsAppSenderConversation = NonNullable<Awaited<ReturnType<typeof whatsappConversations.get>>>;
+
 /**
  * The 24-hour policy is a property of the customer thread, not of whichever
- * Phone Number ID happens to be stored on the conversation. Looking it up by
- * `conversation_id` keeps the check correct after a sender repair and prevents
- * a stale/test number from making an open thread look closed.
+ * Phone Number ID happens to be stored on the conversation. The number itself is
+ * never rewritten; a missing/unregistered number fails closed instead.
  */
 async function isWhatsAppServiceWindowOpen(conversation: { id: number; customerPhone: string }): Promise<boolean> {
   const conversationId = Number(conversation?.id);
@@ -88,48 +124,14 @@ async function isWhatsAppServiceWindowOpen(conversation: { id: number; customerP
 }
 
 /**
- * Resolves the number that must actually send this reply.
- *
- * - A registered but disconnected/unverified number is never bypassed: the
- *   owner must reconnect and verify it in Meta first.
- * - A legacy/test Phone Number ID that is not in the registry is repaired to a
- *   connected, verified registered number. This is the mapping repair for the
- *   conversation that was created before the production number was registered.
+ * Resolves the number that must actually send this reply. No silent fallback:
+ * the conversation's exact receiving Phone Number ID is the only candidate.
  */
-async function resolveWhatsAppSender(conversation: NonNullable<Awaited<ReturnType<typeof whatsappConversations.get>>>): Promise<
-  { ok: true; number: WhatsAppSenderNumber; repaired: boolean } |
+async function resolveWhatsAppSender(conversation: WhatsAppSenderConversation): Promise<
+  { ok: true; number: WhatsAppSenderNumber; token: string; tokenSource: 'number' | 'global-fallback' } |
   { ok: false; status: number; error: string; code: string; details?: Record<string, unknown> }
 > {
-  const registered = await employeeWhatsAppNumbers.listAll();
-  // A number can only send through the WhatsApp Cloud API once it is verified
-  // with Meta, registered for the Cloud API and connected.
-  const ready = registered.find((candidate) => isNumberReadyForCloudApi(candidate));
-
-  if (conversation.phoneNumberId) {
-    const assigned = await employeeWhatsAppNumbers.getByPhoneNumberId(conversation.phoneNumberId);
-    if (assigned) {
-      if (!isNumberReadyForCloudApi(assigned)) {
-        return {
-          ok: false,
-          status: 409,
-          code: 'whatsapp_number_unavailable',
-          error: `The WhatsApp number assigned to this conversation (${assigned.displayNumber}) is ${assigned.connectionStatus} and ${assigned.verificationStatus}${assigned.cloudApiRegistered ? ' and not registered for the WhatsApp Cloud API' : ''}. Verify it with Meta and register it for Cloud API, then connect it, before replying.`,
-          details: { phoneNumberId: assigned.phoneNumberId, connectionStatus: assigned.connectionStatus, verificationStatus: assigned.verificationStatus, cloudApiRegistered: assigned.cloudApiRegistered },
-        };
-      }
-      return { ok: true, number: assigned, repaired: false };
-    }
-  }
-
-  if (!ready) {
-    return {
-      ok: false,
-      status: 409,
-      code: 'whatsapp_number_missing',
-      error: 'No verified, Cloud API registered and connected WhatsApp number is available in the CRM. Register the business number, register it for the Cloud API and connect it before replying.',
-    };
-  }
-  return { ok: true, number: ready, repaired: true };
+  return resolveWhatsAppSenderForPhoneNumberId(conversation.phoneNumberId);
 }
 
 // Webhook verification — called once by Meta when you set the webhook URL.
@@ -192,7 +194,7 @@ whatsappRouter.get('/diagnostics/meta', requireAdmin, async (_req, res) => {
   let subscriptionError: string | null = null;
   if (wabaId) {
     try { subscribedApps = await whatsapp.fetchMetaSubscribedApps(wabaId); }
-    catch (err) { subscriptionError = (err as Error).message; }
+    catch (err) { subscriptionError = whatsapp.redactWhatsappSecrets(err); }
   } else {
     subscriptionError = 'No WABA ID is configured';
   }
@@ -218,7 +220,7 @@ whatsappRouter.get('/diagnostics/meta/webhook', requireAdmin, async (req, res) =
   try {
     res.json(await whatsapp.fetchMetaWebhookDiagnostics(wabaId));
   } catch (err) {
-    res.status(502).json({ error: (err as Error).message || 'Meta webhook diagnostics failed' });
+    res.status(502).json({ error: whatsapp.redactWhatsappSecrets(err) || 'Meta webhook diagnostics failed' });
   }
 });
 
@@ -267,6 +269,9 @@ whatsappRouter.post('/webhook-events/:id/review', requireAdmin, async (req, res)
 // `lastEventId` (our manual reconnect) both resume without replaying or
 // skipping messages.
 whatsappRouter.get('/events', requireAdmin, async (req, res) => {
+  const principal = principalFor(req);
+  if (!canReadInbox(principal)) return res.status(403).json({ error: 'This role has no access to the WhatsApp inbox' });
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -305,6 +310,16 @@ whatsappRouter.get('/events', requireAdmin, async (req, res) => {
   write('retry: 3000\n\n');
   write(`id: ${cursor}\nevent: ready\ndata: ${JSON.stringify({ cursor })}\n\n`);
 
+  // Conversations are cached per stream: authorization is decided from the
+  // immutable source seller on the linked Customer, never from event contents.
+  const conversationCache = new Map<number, WhatsAppSenderConversation | null>();
+  const conversationFor = async (id: number): Promise<WhatsAppSenderConversation | null> => {
+    if (conversationCache.has(id)) return conversationCache.get(id) ?? null;
+    const conversation = await whatsappConversations.get(id);
+    conversationCache.set(id, conversation);
+    return conversation;
+  };
+
   const poll = async () => {
     if (closed) return;
     try {
@@ -315,7 +330,13 @@ whatsappRouter.get('/events', requireAdmin, async (req, res) => {
         const payload = event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
           ? event.payload as Record<string, unknown>
           : {};
-        if (!write(`id: ${event.id}\ndata: ${JSON.stringify({ ...payload, id: event.id, eventType: event.eventType, reason: event.reason, conversationId: event.conversationId, createdAt: event.createdAt })}\n\n`)) return;
+        const conversation = event.conversationId != null ? await conversationFor(Number(event.conversationId)) : null;
+        if (!canDeliverInboxEvent(principal, { conversationId: event.conversationId ?? null, payload }, conversation)) continue;
+        const scoped = redactInboxEventForPrincipal(
+          { ...payload, id: event.id, eventType: event.eventType, reason: event.reason, conversationId: event.conversationId, createdAt: event.createdAt },
+          principal,
+        );
+        if (!write(`id: ${event.id}\ndata: ${JSON.stringify(scoped)}\n\n`)) return;
       }
     } catch (err) {
       // Keep the connection alive and let the client's polling fallback cover
@@ -483,10 +504,16 @@ whatsappRouter.patch('/templates/:id', requireAdmin, async (req, res) => {
 
 whatsappRouter.get('/messages', requireAdmin, async (req, res, next) => {
   try {
+    const principal = principalFor(req);
+    if (!canReadInbox(principal)) return res.status(403).json({ error: 'This role has no access to the WhatsApp inbox' });
     const phone = typeof req.query.phone === 'string' ? req.query.phone.trim() : undefined;
     const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 300) return res.status(400).json({ error: 'Invalid limit' });
-    res.json({ messages: await whatsappInbox.list({ phone, limit }) });
+    const conversationIds = principal?.type === 'employee' && principal.role === 'sales'
+      ? (await whatsappConversations.listAll(300, 0, principal.employeeId)).map((conversation) => conversation.id)
+      : undefined;
+    const messages = await whatsappInbox.list({ phone, limit, conversationIds });
+    res.json({ messages: redactMessagesForPrincipal(messages as unknown as Record<string, unknown>[], principal) });
   } catch (error) { next(error); }
 });// Owner-only employee WhatsApp number registry (Phase 17B foundation).
 function publicWhatsAppNumber<T extends { metaAccessToken?: string | null } | null | undefined>(n: T) {
@@ -765,22 +792,23 @@ whatsappRouter.delete('/numbers/:id', requireAdmin, async (req, res) => {
 });
 // Conversation routing and internal notes (Phase 17C).
 whatsappRouter.get('/conversations', requireAdmin, async (req, res) => {
-  const session = (req as any).session || {};
   const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
   const offset = typeof req.query.offset === 'string' ? Number(req.query.offset) : 0;
   const labelId = typeof req.query.labelId === 'string' ? Number(req.query.labelId) : undefined;
   const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 300) : 100;
   const safeOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
-  // Sales and operations roles have whatsapp.read and share one team inbox.
-  // Customer assignment remains an ownership/follow-up field, not a privacy wall.
-  if (!(session.isAdmin || session.employeeId)) return res.status(403).json({ error: 'Forbidden' });
-  const conversations = await whatsappConversations.listAll(safeLimit, safeOffset);
+  const principal = principalFor(req);
+  if (!canReadInbox(principal)) return res.status(403).json({ error: 'This role has no access to the WhatsApp inbox' });
+  // Sales see only customers explicitly attributed to them as original source.
+  // Support sees the central inbox redacted; the owner sees everything.
+  const sourceSellerId = principal?.type === 'employee' && principal.role === 'sales' ? principal.employeeId : undefined;
+  const conversations = await whatsappConversations.listAll(safeLimit, safeOffset, sourceSellerId);
   const labelMap = await whatsappLabels.listForConversations(conversations.map((c) => c.id));
   let enriched = conversations.map((c) => ({ ...c, labels: labelMap.get(c.id) || [] }));
   if (Number.isSafeInteger(labelId) && (labelId as number) > 0) {
     enriched = enriched.filter((c) => (c.labels || []).some((l: any) => Number(l.id) === Number(labelId)));
   }
-  return res.json({ conversations: enriched });
+  return res.json({ conversations: redactConversationListForPrincipal(enriched, principal) });
 });
 
 whatsappRouter.get('/labels', requireAdmin, async (_req, res) => {
@@ -847,6 +875,9 @@ whatsappRouter.post('/conversations/:id/labels', requireAdmin, async (req, res) 
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  const decision = canViewConversation(principalFor(req), conversation, { hideExistence: true, legacyFallback: false });
+  if (!decision.allowed) return denyFor(decision, res);
+  if (!canManageConversation(principalFor(req), conversation)) return res.status(404).json({ error: 'Conversation not found' });
   const body = (req.body ?? {}) as Record<string, unknown>;
   const labelId = Number(body.labelId);
   if (!Number.isSafeInteger(labelId) || labelId <= 0) return res.status(400).json({ error: 'labelId is required' });
@@ -867,33 +898,43 @@ whatsappRouter.delete('/conversations/:id/labels/:labelId', requireAdmin, async 
   if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(labelId) || labelId <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  if (!canManageConversation(principalFor(req), conversation)) return res.status(404).json({ error: 'Conversation not found' });
   await whatsappLabels.unassign(id, labelId);
   await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'label', conversationId: id });
   res.json({ ok: true, labels: await whatsappLabels.listForConversation(id) });
 });
 
 whatsappRouter.post('/conversations/:id/read', requireAdmin, async (req, res) => {
-  const session = (req as any).session || {};
-  if (!session.isAdmin && !session.employeeId) return res.status(403).json({ error: 'Forbidden' });
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const existing = await whatsappConversations.get(id);
+  if (!existing) return res.status(404).json({ error: 'Conversation not found' });
+  if (!canManageConversation(principalFor(req), existing)) return res.status(404).json({ error: 'Conversation not found' });
   const conversation = await whatsappConversations.markRead(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
   await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'read', conversationId: id });
-  res.json({ conversation });
+  res.json({ conversation: redactConversationForPrincipal(conversation as unknown as Record<string, unknown>, principalFor(req)) });
 });
 
 whatsappRouter.get('/conversations/:id', requireAdmin, async (req, res) => {
-  const session = (req as any).session || {};
+  const principal = principalFor(req);
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  const decision = canViewConversation(principal, conversation, { hideExistence: true, legacyFallback: false });
+  if (!decision.allowed) return denyFor(decision, res);
   const notes = await whatsappConversationNotes.list(id);
   const activityEvents = await activity.list({ subjectType: 'whatsapp_conversation', subjectId: id, limit: 100 });
   const customer = conversation.customerId ? await customers.get(conversation.customerId) : null;
   const labels = await whatsappLabels.listForConversation(id);
-  res.json({ conversation: { ...conversation, labels }, notes, activity: activityEvents, customer, labels });
+  res.json({
+    conversation: redactConversationForPrincipal({ ...conversation, labels }, principal),
+    notes,
+    activity: activityEvents,
+    customer: customer ? redactConversationForPrincipal(customer as unknown as Record<string, unknown>, principal) : null,
+    labels,
+  });
 });
 
 whatsappRouter.post('/conversations/:id/transfer', requireAdmin, async (req, res) => {
@@ -916,6 +957,7 @@ whatsappRouter.post('/conversations/:id/notes', requireAdmin, async (req, res) =
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  if (!canManageConversation(principalFor(req), conversation)) return res.status(404).json({ error: 'Conversation not found' });
   const body = (req.body ?? {}) as Record<string, unknown>;
   const note = String(body.body || '').trim();
   if (!note) return res.status(400).json({ error: 'Note body is required' });
@@ -926,17 +968,20 @@ whatsappRouter.post('/conversations/:id/notes', requireAdmin, async (req, res) =
 });
 // Conversation thread messages.
 whatsappRouter.get('/conversations/:id/messages', requireAdmin, async (req, res) => {
-  const session = (req as any).session || {};
+  const principal = principalFor(req);
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
-  // The thread is the conversation, not a phone/number pair. Using the
-  // conversation id keeps every message visible after a sender-number repair
-  // and avoids mixing threads that happen to share a customer number. Legacy
-  // rows saved before `conversation_id` existed are still included.
+  const decision = canViewConversation(principal, conversation, { hideExistence: true, legacyFallback: false });
+  if (!decision.allowed) return denyFor(decision, res);
+  // The thread is the conversation, not a phone/number pair. Legacy rows saved
+  // before `conversation_id` existed are included only for authorized readers.
   const messages = await whatsappInbox.listForConversation(conversation.id, conversation.customerPhone, 300);
-  res.json({ conversation, messages: messages.reverse() });
+  res.json({
+    conversation: redactConversationForPrincipal(conversation as unknown as Record<string, unknown>, principal),
+    messages: redactMessagesForPrincipal(messages.reverse() as unknown as Record<string, unknown>[], principal),
+  });
 });
 
 async function sendManualWhatsAppReply(req: Request, res: any, input: {
@@ -946,8 +991,6 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
   body: string;
   payload: Record<string, unknown>;
   send: () => Promise<any>;
-  /** The conversation carried a stale/test Phone Number ID and was resolved to a registered one. */
-  repairSender?: boolean;
   replyToWamid?: string | null;
   replyToMessageId?: number | null;
   replyToPreview?: string | null;
@@ -961,7 +1004,7 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
     mediaStatus?: string | null;
   } | null;
 }) {
-  const { conversation, session, messageType, body, payload, send, repairSender } = input;
+  const { conversation, session, messageType, body, payload, send } = input;
   const idempotencyKey = String(req.header('Idempotency-Key') || '').trim();
   if (!/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) return res.status(400).json({ error: 'A valid Idempotency-Key header is required' });
   const storedPayload = { messageType, body, ...payload };
@@ -987,7 +1030,7 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
   try {
     sent = await send();
   } catch (err) {
-    const message = (err as Error)?.message || 'WhatsApp send failed';
+    const message = whatsapp.redactWhatsappSecrets(err);
     if (err instanceof whatsapp.WhatsAppApiError) {
       await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
       return res.status(502).json({
@@ -1052,10 +1095,6 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
     historySaved = false;
     console.error('[WhatsApp] Meta accepted a manual reply but inbox persistence failed:', (err as Error).message);
   }
-  if (repairSender && conversation.phoneNumberId) {
-    await whatsappConversations.updatePhoneNumberId(conversation.id, conversation.phoneNumberId)
-      .catch((err) => console.error('[WhatsApp] could not repair conversation sender number:', (err as Error).message));
-  }
   await whatsappConversations.setHandlingMode(conversation.id, 'human', session.isAdmin ? 'admin' : `employee:${session.employeeId}`).catch((err) => console.error('[WhatsApp] could not set human handling mode:', (err as Error).message));
   await activity.log({ subjectType: 'whatsapp_conversation', subjectId: conversation.id, actor: session.isAdmin ? 'owner' : `employee:${session.employeeId}`, action: messageType === 'template' ? 'manual_whatsapp_template_sent' : 'manual_whatsapp_reply_sent', detail: { phoneNumberId: conversation.phoneNumberId, wamid, historySaved } }).catch((err) => console.error('[WhatsApp] could not log manual send activity:', (err as Error).message));
   // Wake every other tab/employee immediately, including the sender's own tab.
@@ -1064,10 +1103,20 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
 }
 
 whatsappRouter.get('/media/:messageId', requireAdmin, async (req, res) => {
+  const principal = principalFor(req);
   const messageId = Number(req.params.messageId);
   if (!Number.isSafeInteger(messageId) || messageId <= 0) return res.status(400).json({ error: 'Invalid message id' });
   const message = await whatsappInbox.getById(messageId);
   if (!message) return res.status(404).json({ error: 'Message not found' });
+  // Media lives in the same authorization boundary as its conversation. Legacy
+  // messages with no conversation id are central-inbox only (owner/support).
+  if (message.conversationId != null) {
+    const conversation = await whatsappConversations.get(Number(message.conversationId));
+    const decision = canViewConversation(principal, conversation ?? { originalSourceSellerEmployeeId: null }, { hideExistence: true, legacyFallback: false });
+    if (!decision.allowed || !conversation) return res.status(404).json({ error: 'Message not found' });
+  } else if (!canAccessCentralInbox(principal)) {
+    return res.status(404).json({ error: 'Message not found' });
+  }
   if (!message.mediaStoragePath || message.mediaStatus !== 'downloaded') {
     return res.status(404).json({ error: 'Media is not available for this message' });
   }
@@ -1093,10 +1142,10 @@ whatsappRouter.post('/conversations/:id/media', requireAdmin, waUpload.single('f
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  if (!canManageConversation(principalFor(req), conversation)) return res.status(404).json({ error: 'Conversation not found' });
   const resolved = await resolveWhatsAppSender(conversation);
   if (!resolved.ok) return res.status(resolved.status).json({ error: resolved.error, code: resolved.code, ...resolved.details });
   const senderPhoneNumberId = resolved.number.phoneNumberId;
-  const conversationWithSender = senderPhoneNumberId === conversation.phoneNumberId ? conversation : { ...conversation, phoneNumberId: senderPhoneNumberId };
 
   const file = (req as any).file as { originalname?: string; mimetype?: string; size?: number; buffer?: Buffer } | undefined;
   if (!file || !file.buffer) return res.status(400).json({ error: 'A media file is required' });
@@ -1143,11 +1192,11 @@ whatsappRouter.post('/conversations/:id/media', requireAdmin, waUpload.single('f
   let uploadId: string;
   let sent: any;
   try {
-    const upload = await whatsapp.uploadMedia({ phoneNumberId: senderPhoneNumberId, buffer: file.buffer as Buffer, mimeType: validation.mime, filename });
+    const upload = await whatsapp.uploadMedia({ phoneNumberId: senderPhoneNumberId, buffer: file.buffer as Buffer, mimeType: validation.mime, filename, accessToken: resolved.token });
     uploadId = upload.id;
-    sent = await whatsapp.sendMedia({ to: conversation.customerPhone, phoneNumberId: senderPhoneNumberId, mediaType: kind, mediaId: uploadId, caption: caption || undefined, filename, replyToWamid: reply.value?.replyToWamid ?? null });
+    sent = await whatsapp.sendMedia({ to: conversation.customerPhone, phoneNumberId: senderPhoneNumberId, mediaType: kind, mediaId: uploadId, caption: caption || undefined, filename, replyToWamid: reply.value?.replyToWamid ?? null, accessToken: resolved.token });
   } catch (err) {
-    const message = (err as Error)?.message || 'WhatsApp send failed';
+    const message = whatsapp.redactWhatsappSecrets(err);
     if (err instanceof whatsapp.WhatsAppApiError) {
       await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
       return res.status(502).json({ error: message, definiteFailure: true, code: 'meta_rejected', metaStatus: err.status, retryable: err.retryable });
@@ -1197,17 +1246,14 @@ whatsappRouter.post('/conversations/:id/media', requireAdmin, waUpload.single('f
     console.error('[WhatsApp] Meta accepted a manual media send but inbox persistence failed:', (err as Error).message);
   }
 
-  if (resolved.repaired && senderPhoneNumberId) {
-    await whatsappConversations.updatePhoneNumberId(conversation.id, senderPhoneNumberId).catch((err) => console.error('[WhatsApp] could not repair conversation sender number:', (err as Error).message));
-  }
   await whatsappConversations.setHandlingMode(conversation.id, 'human', actorLabel(session)).catch((err) => console.error('[WhatsApp] could not set human handling mode:', (err as Error).message));
   await activity.log({ subjectType: 'whatsapp_conversation', subjectId: conversation.id, actor: session.isAdmin ? 'owner' : `employee:${session.employeeId}`, action: 'manual_whatsapp_media_sent', detail: { phoneNumberId: senderPhoneNumberId, wamid, historySaved, kind, filename } }).catch(() => {});
   await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'manual-send', conversationId: conversation.id });
   return res.status(201).json({ ok: true, message: recorded, sent, wamid, historySaved, idempotencyKey });
 });
 
-// Manual reply through the conversation's selected WhatsApp number. Any
-// authorized sales/operations employee can work the shared inbox.
+// Manual reply through the conversation's exact receiving WhatsApp number.
+// Only the owner or the customer's original source seller may reply.
 whatsappRouter.post('/conversations/:id/reply', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   if (!canWriteWhatsApp(session)) return res.status(403).json({ error: 'Forbidden' });
@@ -1215,10 +1261,10 @@ whatsappRouter.post('/conversations/:id/reply', requireAdmin, async (req, res) =
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  if (!canManageConversation(principalFor(req), conversation)) return res.status(404).json({ error: 'Conversation not found' });
   const resolved = await resolveWhatsAppSender(conversation);
   if (!resolved.ok) return res.status(resolved.status).json({ error: resolved.error, code: resolved.code, ...resolved.details });
   const senderPhoneNumberId = resolved.number.phoneNumberId;
-  const conversationWithSender = senderPhoneNumberId === conversation.phoneNumberId ? conversation : { ...conversation, phoneNumberId: senderPhoneNumberId };
   const body = (req.body ?? {}) as Record<string, unknown>;
   const text = String(body.body || '').trim();
   if (!text) return res.status(400).json({ error: 'Message body is required' });
@@ -1228,13 +1274,12 @@ whatsappRouter.post('/conversations/:id/reply', requireAdmin, async (req, res) =
     return res.status(409).json({ error: 'The 24-hour WhatsApp service window is closed. Send an approved template instead.', code: 'whatsapp_template_required' });
   }
   return sendManualWhatsAppReply(req, res, {
-    conversation: conversationWithSender, session, messageType: 'text', body: text,
+    conversation, session, messageType: 'text', body: text,
     payload: { body: text, replyToMessageId: replyTarget.value?.replyToMessageId ?? null, replyToWamid: replyTarget.value?.replyToWamid ?? null },
-    repairSender: resolved.repaired,
     replyToWamid: replyTarget.value?.replyToWamid ?? null,
     replyToMessageId: replyTarget.value?.replyToMessageId ?? null,
     replyToPreview: replyTarget.value?.replyToPreview ?? null,
-    send: () => whatsapp.sendText(conversation.customerPhone, text, senderPhoneNumberId, replyTarget.value?.replyToWamid ?? null),
+    send: () => whatsapp.sendText(conversation.customerPhone, text, senderPhoneNumberId, replyTarget.value?.replyToWamid ?? null, resolved.token),
   });
 });
 
@@ -1246,10 +1291,10 @@ whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  if (!canManageConversation(principalFor(req), conversation)) return res.status(404).json({ error: 'Conversation not found' });
   const resolved = await resolveWhatsAppSender(conversation);
   if (!resolved.ok) return res.status(resolved.status).json({ error: resolved.error, code: resolved.code, ...resolved.details });
   const senderPhoneNumberId = resolved.number.phoneNumberId;
-  const conversationWithSender = senderPhoneNumberId === conversation.phoneNumberId ? conversation : { ...conversation, phoneNumberId: senderPhoneNumberId };
   const body = (req.body ?? {}) as Record<string, unknown>;
   const name = String(body.name || '').trim();
   const language = String(body.language || 'en').trim() || 'en';
@@ -1264,13 +1309,12 @@ whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res
   if (parameters.length !== Number(template.parameter_count || 0)) return res.status(400).json({ error: `Template requires exactly ${Number(template.parameter_count || 0)} body parameter(s)` });
   const summary = `Template ${name} (${language})${parameters.length ? ` — ${parameters.join(' | ')}` : ''}`;
   return sendManualWhatsAppReply(req, res, {
-    conversation: conversationWithSender, session, messageType: 'template', body: summary,
+    conversation, session, messageType: 'template', body: summary,
     payload: { name, language, parameters, replyToMessageId: replyTarget.value?.replyToMessageId ?? null, replyToWamid: replyTarget.value?.replyToWamid ?? null },
-    repairSender: resolved.repaired,
     replyToWamid: replyTarget.value?.replyToWamid ?? null,
     replyToMessageId: replyTarget.value?.replyToMessageId ?? null,
     replyToPreview: replyTarget.value?.replyToPreview ?? null,
-    send: () => whatsapp.sendTemplate(conversation.customerPhone, name, language, parameters, senderPhoneNumberId, replyTarget.value?.replyToWamid ?? null),
+    send: () => whatsapp.sendTemplate(conversation.customerPhone, name, language, parameters, senderPhoneNumberId, replyTarget.value?.replyToWamid ?? null, resolved.token),
   });
 });
 
@@ -1281,6 +1325,7 @@ whatsappRouter.patch('/conversations/:id/handling', requireAdmin, async (req, re
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const conversation = await whatsappConversations.get(id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  if (!canManageConversation(principalFor(req), conversation)) return res.status(404).json({ error: 'Conversation not found' });
   const body = (req.body ?? {}) as Record<string, unknown>;
   const mode = String(body.mode || '').trim();
   if (mode !== 'ai' && mode !== 'human') return res.status(400).json({ error: "mode must be 'ai' or 'human'" });

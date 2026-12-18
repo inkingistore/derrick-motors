@@ -6,6 +6,7 @@ import { CUSTOMER_SETTABLE_STATUSES, CUSTOMER_SOURCES, CUSTOMER_STATUSES } from 
 import { work } from '../db/work';
 import { sql } from '../db/connection';
 import { activity } from '../db/activity';
+import { employees } from '../db/employees';
 
 /** Private Customer 360 endpoints. Every route is protected by the admin session. */
 export const customersRouter = Router();
@@ -176,6 +177,59 @@ customersRouter.patch('/:id/owner-approval', requireAdmin, handle(async (req, re
     await activity.log({ subjectType: 'customer', subjectId: id, actor, action: 'customer_showroom_help_owner_decided', toState: showroomHelpRequired ? 'required' : 'not_required', detail: { note: optionalText(body.note, 'note', 1000) } });
   }
   res.json({ approval: await sql.get('SELECT id,source_review_status,source_approved_by,source_approved_at,showroom_help_required,showroom_help_approved_by,showroom_help_approved_at FROM customers WHERE id=?', [id]) });
+}));
+
+/**
+ * Owner-only source attribution. Original source is immutable once set and is
+ * never inferred from who created the customer or who is currently assigned.
+ * The relationship owner is operational only and cannot change source/commission.
+ */
+customersRouter.patch('/:id/ownership', requireAdmin, handle(async (req, res) => {
+  const session = (req as any).session || {};
+  if (!session.isAdmin) return void res.status(403).json({ error: 'Only the owner can change customer ownership attribution' });
+  const id = positiveId(req.params.id);
+  if (!id) return void res.status(400).json({ error: 'Invalid customer id' });
+  const body = bodyOf(req.body);
+  rejectUnknownFields(body, ['originalSourceSellerEmployeeId', 'currentRelationshipOwnerEmployeeId', 'note']);
+  if (body.originalSourceSellerEmployeeId === undefined && body.currentRelationshipOwnerEmployeeId === undefined) {
+    throw new ValidationError('At least one ownership field is required');
+  }
+  const customer = await customers.get(id);
+  if (!customer) return void res.status(404).json({ error: 'Customer not found' });
+
+  const resolveEmployee = async (value: unknown, field: string): Promise<number | null> => {
+    if (value === null || value === undefined) return null;
+    const employeeId = positiveId(value);
+    if (!employeeId) throw new ValidationError('A valid employee id is required', field);
+    const employee = await employees.getById(employeeId);
+    if (!employee || employee.status !== 'active') throw new ValidationError('Select an active employee', field);
+    return employeeId;
+  };
+
+  try {
+    if (body.originalSourceSellerEmployeeId !== undefined) {
+      const sourceSellerId = await resolveEmployee(body.originalSourceSellerEmployeeId, 'originalSourceSellerEmployeeId');
+      if (sourceSellerId === null) throw new ValidationError('Original source seller cannot be null', 'originalSourceSellerEmployeeId');
+      await customers.setOriginalSourceSeller(id, sourceSellerId, 'owner');
+    }
+    if (body.currentRelationshipOwnerEmployeeId !== undefined) {
+      const ownerId = await resolveEmployee(body.currentRelationshipOwnerEmployeeId, 'currentRelationshipOwnerEmployeeId');
+      await customers.setCurrentRelationshipOwner(id, ownerId, 'owner');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'ORIGINAL_SOURCE_SELLER_IMMUTABLE') {
+      return void res.status(409).json({ error: 'Original source seller is immutable once assigned' });
+    }
+    throw err;
+  }
+  const updated = await customers.get(id);
+  res.json({
+    customer: updated,
+    ownership: {
+      originalSourceSellerEmployeeId: updated?.originalSourceSellerEmployeeId ?? null,
+      currentRelationshipOwnerEmployeeId: updated?.currentRelationshipOwnerEmployeeId ?? null,
+    },
+  });
 }));
 
 customersRouter.get('/:id/assignment', requireAdmin, handle(async (req, res) => {

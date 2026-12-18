@@ -1,10 +1,13 @@
 import type { Request, Response, NextFunction } from 'express';
 import { employees } from '../db/employees';
 import { hasPermission } from '../services/employee-access';
+import { resolvePrincipal } from '../services/auth-principal';
 
 /** Owner keeps full access. Employee sessions are scoped to an explicit allowlist. */
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   const session = (req as any).session || {};
+  const principal = resolvePrincipal(session);
+  if (principal) (req as any).authPrincipal = principal;
   if (session.isAdmin) return next();
   if (!session.employeeId || !session.employeeRole || !Number.isSafeInteger(session.authVersion)) {
     res.status(401).json({ error: 'Unauthorized' });
@@ -16,6 +19,9 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
       res.status(401).json({ error: 'Session expired or employee account disabled' });
       return;
     }
+    // Refresh resolved principal after validation (defensive).
+    const validatedPrincipal = resolvePrincipal((req as any).session || session);
+    if (validatedPrincipal) (req as any).authPrincipal = validatedPrincipal;
     const base = req.baseUrl || '';
     // Appearance is personal to every authenticated employee, including roles
     // without an explicit admin-area permission.

@@ -1,10 +1,13 @@
-export const EMPLOYEE_ROLES = ['sales', 'finance', 'operations', 'viewer'] as const;
+export const EMPLOYEE_ROLES = ['sales', 'finance', 'operations', 'support', 'viewer'] as const;
 export type EmployeeRole = (typeof EMPLOYEE_ROLES)[number];
 
 export const ROLE_PERMISSIONS: Record<EmployeeRole, string[]> = {
   sales: ['customers.read', 'customers.write', 'tasks.read', 'tasks.write', 'leads.read', 'leads.write', 'whatsapp.read', 'whatsapp.write', 'cars.read', 'vehicle-requests.read', 'vehicle-requests.write'],
   finance: ['customers.read', 'finance.read', 'finance.write', 'tasks.read', 'tasks.write', 'loans.read', 'loans.write', 'reports.read', 'contracts.read', 'contracts.write'],
   operations: ['customers.read', 'crm.read', 'crm.write', 'tasks.read', 'tasks.write', 'whatsapp.read', 'whatsapp.write', 'charging.read', 'charging.write', 'discovery.read', 'discovery.write', 'showroom.read', 'showroom.write'],
+  // Phase 2: support can read the central WhatsApp inbox (server-side redaction
+  // and route scoping enforce no sales/private fields and no mutations).
+  support: ['whatsapp.read'],
   viewer: ['reports.read'],
 };
 

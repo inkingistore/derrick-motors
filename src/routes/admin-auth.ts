@@ -66,9 +66,13 @@ adminAuthRouter.post('/login', async (req, res) => {
       return res.status(500).json({ error: 'Admin password not configured' });
     }
     if (safeEqual(String(password || ''), config.adminPassword)) {
-      (req as any).__setStatelessSession?.({ isAdmin: true });
-      if (!(req as any).session?.isAdmin) req.session = { isAdmin: true } as any;
-      return res.json({ ok: true, theme: await themeForSession((req as any).session) });
+      (req as any).__setStatelessSession?.({ isAdmin: true, principalType: 'owner', principalId: 'owner' });
+      if (!(req as any).session?.isAdmin) req.session = { isAdmin: true, principalType: 'owner', principalId: 'owner' } as any;
+      return res.json({
+        ok: true,
+        principal: { type: 'owner', id: 'owner', role: 'owner' },
+        theme: await themeForSession((req as any).session),
+      });
     }
     res.status(401).json({ error: 'Wrong password' });
   } catch (err) {
@@ -85,12 +89,21 @@ adminAuthRouter.post('/logout', (req, res) => {
 
 adminAuthRouter.get('/me', async (req, res) => {
   const session = (req as any).session || {};
-  if (session.isAdmin) return res.json({ isAdmin: true, employee: null, theme: await themeForSession(session) });
-  if (!session.employeeId || !Number.isSafeInteger(session.authVersion)) return res.json({ isAdmin: false, employee: null });
+  if (session.isAdmin) {
+    const principal = { type: 'owner' as const, id: String(session.principalId || 'owner'), role: 'owner' as const };
+    return res.json({ isAdmin: true, employee: null, principal, theme: await themeForSession(session) });
+  }
+  if (!session.employeeId || !Number.isSafeInteger(session.authVersion)) return res.json({ isAdmin: false, employee: null, principal: null });
   try {
     const valid = await employees.sessionIsValid(session.employeeId, session.authVersion);
-    if (!valid) { (req as any).__clearStatelessSession?.(); return res.json({ isAdmin: false, employee: null }); }
-    return res.json({ isAdmin: false, employee: { id: session.employeeId, role: session.employeeRole }, theme: await themeForSession(session) });
+    if (!valid) { (req as any).__clearStatelessSession?.(); return res.json({ isAdmin: false, employee: null, principal: null }); }
+    const principal = {
+      type: 'employee' as const,
+      id: String(session.principalId || session.employeeId),
+      employeeId: Number(session.employeeId),
+      role: String(session.employeeRole || ''),
+    };
+    return res.json({ isAdmin: false, employee: { id: session.employeeId, role: session.employeeRole }, principal, theme: await themeForSession(session) });
   } catch (err) {
     console.error('[admin.me]', (err as Error).message);
     return res.status(500).json({ error: 'Could not verify session' });
@@ -135,10 +148,18 @@ adminAuthRouter.post('/employee-login', async (req, res) => {
     if (!email || !password || email.length > 200 || password.length > 200) return res.status(400).json({ error: 'Email and password are required' });
     const employee = await employees.authenticate(email, password);
     if (!employee) return res.status(401).json({ error: 'Invalid employee credentials' });
-    (req as any).__setStatelessSession?.({ isAdmin: false, employeeId: employee.id, employeeRole: employee.role, authVersion: employee.authVersion });
+    (req as any).__setStatelessSession?.({
+      isAdmin: false,
+      employeeId: employee.id,
+      employeeRole: employee.role,
+      authVersion: employee.authVersion,
+      principalType: 'employee',
+      principalId: String(employee.id),
+    });
     return res.json({
       ok: true,
       employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, role: employee.role },
+      principal: { type: 'employee', id: String(employee.id), employeeId: employee.id, role: employee.role },
       theme: await themeForSession((req as any).session),
     });
   } catch (err) {

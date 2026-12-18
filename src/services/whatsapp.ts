@@ -2,7 +2,7 @@
 // Reuses the same AI brain as the website chat widget, but over WhatsApp.
 
 import crypto from 'node:crypto';
-import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
+import { employeeWhatsAppNumbers, isNumberReadyForCloudApi } from '../db/employee-whatsapp-numbers';
 import { whatsappConversations } from '../db/whatsapp-conversations';
 import { whatsappInbox } from '../db/whatsapp-inbox';
 import { whatsappManualSends } from '../db/whatsapp-manual-sends';
@@ -12,12 +12,45 @@ import { normalizeWhatsAppPhone } from '../lib/whatsapp-phone';
 
 // eslint-disable-next-line prefer-const
 const WA_VERSION = (process.env.WA_API_VERSION || '').trim() || 'v26.0';
-const NUMBER_ID = (process.env.WA_PHONE_NUMBER_ID || '').trim();
-const ACCESS_TOKEN = (process.env.WA_ACCESS_TOKEN || '').trim();
-const VERIFY_TOKEN = (process.env.WA_VERIFY_TOKEN || '').trim();
+function readNumberId(): string { return (process.env.WA_PHONE_NUMBER_ID || '').trim(); }
+function readAccessToken(): string { return (process.env.WA_ACCESS_TOKEN || '').trim(); }
+function readVerifyToken(): string { return (process.env.WA_VERIFY_TOKEN || '').trim(); }
 /** Meta app secret, used only to authenticate inbound webhook deliveries. */
 function appSecret(): string {
   return (process.env.WA_APP_SECRET || '').trim();
+}
+
+/** True when the legacy single-token setup is available for controlled migration fallback. */
+export function globalAccessTokenConfigured(): boolean {
+  return readAccessToken().length > 0;
+}
+
+/** Backend-only compatibility token for D8 fallback. Never log or return it. */
+export function compatibilityAccessToken(): string {
+  return readAccessToken();
+}
+
+/** Configured single-number fallback ID. Never used to rewrite a conversation's number. */
+export function globalPhoneNumberId(): string {
+  return readNumberId();
+}
+
+/**
+ * Last line of defence against secrets leaking into logs or API responses.
+ * Both the global token and the per-number token passed to a call are scrubbed,
+ * along with the app secret and common `access_token`/`client_secret` patterns.
+ */
+export function redactWhatsappSecrets(value: unknown, token?: string | null): string {
+  let out = value instanceof Error ? (value.message || value.name) : String(value ?? '');
+  const secrets = [readAccessToken(), token, appSecret()].filter(
+    (secret): secret is string => typeof secret === 'string' && secret.trim().length >= 6,
+  );
+  for (const secret of secrets) out = out.split(secret).join('[REDACTED]');
+  out = out.replace(
+    /(access_token|client_secret|appsecret_proof|authorization\s*[:=]\s*bearer)\s*[=:]\s*[^\s&,"'}]+/gi,
+    '$1=[REDACTED]',
+  );
+  return out;
 }
 
 /** A request may have reached Meta even though no response was received. */
@@ -94,14 +127,14 @@ export interface MetaWhatsAppPhoneNumber {
 
 /** Verify a registered Phone Number ID against the Meta account token. */
 export async function verifyMetaPhoneNumber(phoneNumberId: string): Promise<MetaWhatsAppPhoneNumber> {
-  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!readAccessToken()) throw new Error('WA_ACCESS_TOKEN is not configured');
   if (!/^\d{5,30}$/.test(String(phoneNumberId || ''))) throw new Error('Invalid Meta Phone Number ID');
   const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${phoneNumberId}`);
   url.searchParams.set('fields', 'id,display_phone_number,verified_name,quality_rating,platform_type');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
   try {
-    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${readAccessToken()}` }, signal: controller.signal });
     let data: any;
     try { data = await response.json(); } catch { throw new Error(`Meta phone verification returned unreadable JSON (HTTP ${response.status})`); }
     if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta phone verification failed (HTTP ${response.status})`);
@@ -117,14 +150,14 @@ export async function verifyMetaPhoneNumber(phoneNumberId: string): Promise<Meta
 
 /** Read-only Meta lookup for the WABA that owns a Phone Number ID. */
 export async function fetchMetaWabaId(phoneNumberId: string): Promise<string> {
-  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!readAccessToken()) throw new Error('WA_ACCESS_TOKEN is not configured');
   if (!/^\d{5,30}$/.test(String(phoneNumberId || ''))) throw new Error('Invalid Meta Phone Number ID');
   const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${phoneNumberId}`);
   url.searchParams.set('fields', 'whatsapp_business_account');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
   try {
-    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${readAccessToken()}` }, signal: controller.signal });
     let data: any;
     try { data = await response.json(); } catch { throw new Error(`Meta WABA lookup returned unreadable JSON (HTTP ${response.status})`); }
     if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta WABA lookup failed (HTTP ${response.status})`);
@@ -148,7 +181,7 @@ export async function fetchMetaWabaId(phoneNumberId: string): Promise<string> {
  * `employeeWhatsAppNumbers.markCloudApiRegistered`.
  */
 export async function registerWhatsAppNumber(input: { phoneNumberId: string; pin: string; accessToken?: string }): Promise<void> {
-  const token = String(input.accessToken || ACCESS_TOKEN || '').trim();
+  const token = String(input.accessToken || readAccessToken() || '').trim();
   if (!token) throw new Error('WA_ACCESS_TOKEN is not configured');
   if (!/^\d{5,30}$/.test(String(input.phoneNumberId || ''))) throw new Error('Invalid Meta Phone Number ID');
   if (!/^\d{6}$/.test(String(input.pin || ''))) throw new Error('A 6-digit registration PIN is required');
@@ -260,13 +293,13 @@ export function parseWhatsAppAccountUpdateWebhook(payload: any): WhatsAppAccount
 
 /** Read-only check of apps subscribed to a WABA. */
 export async function fetchMetaSubscribedApps(wabaId: string): Promise<any> {
-  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!readAccessToken()) throw new Error('WA_ACCESS_TOKEN is not configured');
   if (!/^\d{5,30}$/.test(String(wabaId || ''))) throw new Error('Invalid WhatsApp Business Account ID');
   const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${wabaId}/subscribed_apps`);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
   try {
-    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${readAccessToken()}` }, signal: controller.signal });
     let data: any;
     try { data = await response.json(); } catch { throw new Error(`Meta subscribed apps returned unreadable JSON (HTTP ${response.status})`); }
     if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta subscribed apps lookup failed (HTTP ${response.status})`);
@@ -305,10 +338,10 @@ async function metaGetJson(path: string, authorization: string): Promise<any> {
  * result for each, and the token's own app. It never returns the token or secret.
  */
 export async function fetchMetaWebhookDiagnostics(wabaId: string | null): Promise<any> {
-  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!readAccessToken()) throw new Error('WA_ACCESS_TOKEN is not configured');
   const errors: Record<string, string> = {};
   let tokenApp: any = null;
-  try { tokenApp = await metaGetJson('/app?fields=id,name,link,app_type', ACCESS_TOKEN); }
+  try { tokenApp = await metaGetJson('/app?fields=id,name,link,app_type', readAccessToken()); }
   catch (err) { errors.tokenApp = (err as Error).message; }
 
   let subscribedApps: any = null;
@@ -343,7 +376,7 @@ export async function fetchMetaWebhookDiagnostics(wabaId: string | null): Promis
       tokenDebugAttempts.push({
         appId,
         ok: true,
-        data: await metaGetJson(`/debug_token?input_token=${encodeURIComponent(ACCESS_TOKEN)}`, `${appId}|${secret}`)
+        data: await metaGetJson(`/debug_token?input_token=${encodeURIComponent(readAccessToken())}`, `${appId}|${secret}`)
       });
     } catch (err) {
       tokenDebugAttempts.push({ appId, ok: false, error: (err as Error).message });
@@ -364,7 +397,7 @@ export async function fetchMetaWebhookDiagnostics(wabaId: string | null): Promis
 }
 
 export async function fetchMetaMessageTemplates(wabaId: string): Promise<MetaWhatsAppTemplate[]> {
-  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+  if (!readAccessToken()) throw new Error('WA_ACCESS_TOKEN is not configured');
   if (!/^\d{5,30}$/.test(String(wabaId || ''))) throw new Error('Invalid WhatsApp Business Account ID');
   let url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${wabaId}/message_templates`);
   url.searchParams.set('fields', 'name,language,status,category,components');
@@ -378,7 +411,7 @@ export async function fetchMetaMessageTemplates(wabaId: string): Promise<MetaWha
     const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
     let data: any;
     try {
-      const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+      const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${readAccessToken()}` }, signal: controller.signal });
       try { data = await response.json(); } catch { throw new Error(`Meta template sync returned unreadable JSON (HTTP ${response.status})`); }
       if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta template sync failed (HTTP ${response.status})`);
     } catch (err) {
@@ -402,7 +435,8 @@ export async function fetchMetaMessageTemplates(wabaId: string): Promise<MetaWha
   return templates;
 }
 
-async function postWhatsAppMessage(senderId: string, payload: Record<string, unknown>): Promise<any> {
+async function postWhatsAppMessage(senderId: string, payload: Record<string, unknown>, accessToken?: string): Promise<any> {
+  const token = accessToken || readAccessToken();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
   try {
@@ -412,13 +446,15 @@ async function postWhatsAppMessage(senderId: string, payload: Record<string, unk
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${ACCESS_TOKEN}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
     } catch (err) {
-      const reason = controller.signal.aborted ? 'Meta WhatsApp API request timed out' : `Meta WhatsApp API network failure: ${(err as Error)?.message || 'unknown network error'}`;
+      const reason = controller.signal.aborted
+        ? 'Meta WhatsApp API request timed out'
+        : redactWhatsappSecrets(`Meta WhatsApp API network failure: ${(err as Error)?.message || 'unknown network error'}`, token);
       throw new WhatsAppDeliveryOutcomeUnknownError(reason);
     }
 
@@ -429,7 +465,7 @@ async function postWhatsAppMessage(senderId: string, payload: Record<string, unk
       }
     }
     if (!res.ok || (data && data.error)) {
-      const message = data?.error?.message || `HTTP ${res.status}`;
+      const message = redactWhatsappSecrets(data?.error?.message || `HTTP ${res.status}`, token);
       if (res.status >= 500) {
         throw new WhatsAppDeliveryOutcomeUnknownError(`Meta server response may have an uncertain delivery outcome: ${message}`);
       }
@@ -446,14 +482,14 @@ async function postWhatsAppMessage(senderId: string, payload: Record<string, unk
 
 export function isConfigured(): boolean {
   // Multi-number deployments resolve the sender from phone_number_id on each
-  // conversation/request. WA_PHONE_NUMBER_ID is only a single-number fallback.
-  return Boolean(ACCESS_TOKEN && VERIFY_TOKEN);
+  // conversation/request. WA_PHONE_readNumberId() is only a single-number fallback.
+  return Boolean(readAccessToken() && readVerifyToken());
 }
 
 export function missingConfig(): string[] {
   const missing: string[] = [];
-  if (!ACCESS_TOKEN) missing.push('WA_ACCESS_TOKEN');
-  if (!VERIFY_TOKEN) missing.push('WA_VERIFY_TOKEN');
+  if (!readAccessToken()) missing.push('WA_ACCESS_TOKEN');
+  if (!readVerifyToken()) missing.push('WA_readVerifyToken()');
   if (!appSecret()) missing.push('WA_APP_SECRET');
   return missing;
 }
@@ -483,7 +519,7 @@ export function verifySignature(rawBody: Buffer | undefined, header: unknown): b
 
 // Meta's webhook verification: GET /webhook?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...
 export function handleVerification(query: Record<string, unknown>): string | null {
-  if (query['hub.mode'] === 'subscribe' && query['hub.verify_token'] === VERIFY_TOKEN) {
+  if (query['hub.mode'] === 'subscribe' && query['hub.verify_token'] === readVerifyToken()) {
     return String(query['hub.challenge'] || '');
   }
   return null;
@@ -505,10 +541,11 @@ export async function sendTemplate(
   parameters: string[] = [],
   phoneNumberId?: string,
   replyToWamid?: string | null,
+  accessToken?: string,
 ): Promise<any> {
-  const senderId = (phoneNumberId || NUMBER_ID || '').trim();
+  const senderId = (phoneNumberId || readNumberId() || '').trim();
   const recipient = normalizeWhatsAppPhone(to);
-  if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
+  if (!senderId || !(accessToken || readAccessToken())) throw new Error('WhatsApp not configured');
   if (!recipient) throw new Error('A valid WhatsApp recipient number is required');
   const name = String(templateName || '').trim();
   if (!name) throw new Error('WhatsApp template name is required');
@@ -525,7 +562,7 @@ export async function sendTemplate(
     template,
   };
   if (replyToWamid) payload.context = { message_id: String(replyToWamid) };
-  return postWhatsAppMessage(senderId, payload);
+  return postWhatsAppMessage(senderId, payload, accessToken);
 }
 export interface WhatsAppResult {
   from: string;
@@ -548,12 +585,13 @@ export interface WhatsAppMediaMeta {
   fileSize?: number;
 }
 
-function assertConfiguredSender(senderId: string) {
-  if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
+function assertConfiguredSender(senderId: string, token?: string) {
+  if (!senderId || !(token || readAccessToken())) throw new Error('WhatsApp not configured');
 }
 
-export async function getMediaMetadata(mediaId: string): Promise<WhatsAppMediaMeta> {
-  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+export async function getMediaMetadata(mediaId: string, accessToken?: string): Promise<WhatsAppMediaMeta> {
+  const token = accessToken || readAccessToken();
+  if (!token) throw new Error('WA_ACCESS_TOKEN is not configured');
   const id = String(mediaId || '').trim();
   if (!/^[A-Za-z0-9._-]{5,200}$/.test(id)) throw new Error('Invalid media id');
   const url = new URL(`${metaGraphBaseUrl()}/${WA_VERSION}/${id}`);
@@ -561,10 +599,10 @@ export async function getMediaMetadata(mediaId: string): Promise<WhatsAppMediaMe
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), apiTimeoutMs());
   try {
-    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
     let data: any;
     try { data = await response.json(); } catch { throw new Error(`Meta media lookup returned unreadable JSON (HTTP ${response.status})`); }
-    if (!response.ok || data?.error) throw new Error(data?.error?.message || `Meta media lookup failed (HTTP ${response.status})`);
+    if (!response.ok || data?.error) throw new Error(redactWhatsappSecrets(data?.error?.message || `Meta media lookup failed (HTTP ${response.status})`, token));
     if (!data?.url) throw new Error('Meta media lookup did not return a download URL');
     return {
       id: String(data.id || id),
@@ -581,8 +619,9 @@ export async function getMediaMetadata(mediaId: string): Promise<WhatsAppMediaMe
   }
 }
 
-export async function downloadMedia(mediaUrl: string): Promise<Buffer> {
-  if (!ACCESS_TOKEN) throw new Error('WA_ACCESS_TOKEN is not configured');
+export async function downloadMedia(mediaUrl: string, accessToken?: string): Promise<Buffer> {
+  const token = accessToken || readAccessToken();
+  if (!token) throw new Error('WA_ACCESS_TOKEN is not configured');
   const parsed = new URL(String(mediaUrl || ''));
   const base = new URL(metaGraphBaseUrl());
   const allowedHost = parsed.protocol === base.protocol && (parsed.hostname === base.hostname || parsed.hostname.endsWith('.whatsapp.net') || parsed.hostname.endsWith('.facebook.com'));
@@ -590,7 +629,7 @@ export async function downloadMedia(mediaUrl: string): Promise<Buffer> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), Math.max(apiTimeoutMs(), 30000));
   try {
-    const response = await fetch(parsed.toString(), { headers: { Authorization: `Bearer ${ACCESS_TOKEN}` }, signal: controller.signal });
+    const response = await fetch(parsed.toString(), { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
     if (!response.ok) throw new Error(`Media download failed (HTTP ${response.status})`);
     const arrayBuffer = await response.arrayBuffer();
     return Buffer.from(arrayBuffer);
@@ -602,9 +641,10 @@ export async function downloadMedia(mediaUrl: string): Promise<Buffer> {
   }
 }
 
-export async function uploadMedia(input: { phoneNumberId?: string; buffer: Buffer; mimeType: string; filename: string }): Promise<{ id: string }> {
-  const senderId = (input.phoneNumberId || NUMBER_ID || '').trim();
-  assertConfiguredSender(senderId);
+export async function uploadMedia(input: { phoneNumberId?: string; buffer: Buffer; mimeType: string; filename: string; accessToken?: string }): Promise<{ id: string }> {
+  const senderId = (input.phoneNumberId || readNumberId() || '').trim();
+  const token = input.accessToken || readAccessToken();
+  assertConfiguredSender(senderId, token);
   const form = new FormData();
   form.append('messaging_product', 'whatsapp');
   form.append('type', input.mimeType);
@@ -616,21 +656,21 @@ export async function uploadMedia(input: { phoneNumberId?: string; buffer: Buffe
   try {
     const response = await fetch(`${metaGraphBaseUrl()}/${WA_VERSION}/${senderId}/media`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${ACCESS_TOKEN}` },
+      headers: { Authorization: `Bearer ${token}` },
       body: form,
       signal: controller.signal,
     });
     let data: any;
     try { data = await response.json(); } catch { throw new Error(`Meta media upload returned unreadable JSON (HTTP ${response.status})`); }
     if (!response.ok || data?.error || !data?.id) {
-      throw new WhatsAppApiError(data?.error?.message || `Meta media upload failed (HTTP ${response.status})`, response.status, response.status === 429);
+      throw new WhatsAppApiError(redactWhatsappSecrets(data?.error?.message || `Meta media upload failed (HTTP ${response.status})`, token), response.status, response.status === 429);
     }
     return { id: String(data.id) };
   } catch (err) {
     if (controller.signal.aborted) throw new WhatsAppDeliveryOutcomeUnknownError('Meta media upload timed out');
     if (err instanceof WhatsAppApiError) throw err;
     if (err instanceof WhatsAppDeliveryOutcomeUnknownError) throw err;
-    throw new WhatsAppDeliveryOutcomeUnknownError(`Meta media upload failed: ${(err as Error).message}`);
+    throw new WhatsAppDeliveryOutcomeUnknownError(redactWhatsappSecrets(`Meta media upload failed: ${(err as Error).message}`, token));
   } finally {
     clearTimeout(timeout);
   }
@@ -644,10 +684,11 @@ export async function sendMedia(input: {
   caption?: string;
   filename?: string;
   replyToWamid?: string | null;
+  accessToken?: string;
 }): Promise<any> {
-  const senderId = (input.phoneNumberId || NUMBER_ID || '').trim();
+  const senderId = (input.phoneNumberId || readNumberId() || '').trim();
   const recipient = normalizeWhatsAppPhone(input.to);
-  if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
+  if (!senderId || !(input.accessToken || readAccessToken())) throw new Error('WhatsApp not configured');
   if (!recipient) throw new Error('A valid WhatsApp recipient number is required');
   const mediaId = String(input.mediaId || '').trim();
   if (!mediaId) throw new Error('A WhatsApp media id is required');
@@ -664,13 +705,13 @@ export async function sendMedia(input: {
   } else {
     payload.document = { id: mediaId, ...(input.caption ? { caption: String(input.caption) } : {}), ...(input.filename ? { filename: String(input.filename) } : {}) };
   }
-  return postWhatsAppMessage(senderId, payload);
+  return postWhatsAppMessage(senderId, payload, input.accessToken);
 }
 
-export async function sendText(to: string, text: string, phoneNumberId?: string, replyToWamid?: string | null): Promise<any> {
-  const senderId = (phoneNumberId || NUMBER_ID || '').trim();
+export async function sendText(to: string, text: string, phoneNumberId?: string, replyToWamid?: string | null, accessToken?: string): Promise<any> {
+  const senderId = (phoneNumberId || readNumberId() || '').trim();
   const recipient = normalizeWhatsAppPhone(to);
-  if (!senderId || !ACCESS_TOKEN) throw new Error('WhatsApp not configured');
+  if (!senderId || !(accessToken || readAccessToken())) throw new Error('WhatsApp not configured');
   if (!recipient) throw new Error('A valid WhatsApp recipient number is required');
   const payload: Record<string, unknown> = {
     messaging_product: 'whatsapp',
@@ -679,7 +720,7 @@ export async function sendText(to: string, text: string, phoneNumberId?: string,
     text: { body: text, preview_url: false },
   };
   if (replyToWamid) payload.context = { message_id: String(replyToWamid) };
-  return postWhatsAppMessage(senderId, payload);
+  return postWhatsAppMessage(senderId, payload, accessToken);
 }
 
 export async function handleStatusUpdates(body: unknown): Promise<void> {
@@ -734,7 +775,8 @@ export async function handleStatusUpdates(body: unknown): Promise<void> {
 export async function handleWebhook(
   body: unknown,
   replyFn: (from: string, text: string, phoneNumberId?: any) => Promise<string>,
-  intercept?: (from: string, text: string, phoneNumberId?: any) => Promise<string | null | undefined>
+  intercept?: (from: string, text: string, phoneNumberId?: any) => Promise<string | null | undefined>,
+  tokenFn?: (phoneNumberId?: any) => Promise<string | null>
 ): Promise<WhatsAppResult[]> {
   const results: WhatsAppResult[] = [];
   const payload = body as { entry?: Array<{ changes?: Array<{ value?: { messages?: unknown[]; metadata?: { phone_number_id?: string } } }> }> };
@@ -744,7 +786,7 @@ export async function handleWebhook(
       const messages = value?.messages;
       const phoneNumberId = (value?.metadata?.phone_number_id ? String(value.metadata.phone_number_id) : null) as any;
       const number = phoneNumberId ? await employeeWhatsAppNumbers.getByPhoneNumberId(phoneNumberId) : null;
-      const numberActive = number ? number.connectionStatus === 'connected' && number.verificationStatus === 'verified' : Boolean(process.env.WA_PHONE_NUMBER_ID && process.env.WA_PHONE_NUMBER_ID === phoneNumberId);
+      const numberActive = number ? isNumberReadyForCloudApi(number) : false;
       // Look up the conversation early so AI can be paused for human takeover.
       const conversation = await (async () => {
         if (!messages || !Array.isArray(messages) || !messages.length) return null;
@@ -778,15 +820,17 @@ export async function handleWebhook(
             } else {
               if (!reply) reply = await replyFn(from, text, phoneNumberId);
               if (reply) {
-                const sent = await sendText(from, reply, phoneNumberId ?? undefined);
+                const token = tokenFn ? await tokenFn(phoneNumberId) : null;
+                if (!token) throw new Error('This WhatsApp number has no access token');
+                const sent = await sendText(from, reply, phoneNumberId ?? undefined, null, token);
                 result.reply = reply;
                 const sentMessage = sent && Array.isArray(sent.messages) ? sent.messages[0] : null;
                 if (sentMessage?.id) result.replyMessageId = String(sentMessage.id);
               }
             }
           } catch (err) {
-            console.error('[WhatsApp] message error:', (err as Error).message);
-            result.error = (err as Error).message;
+            console.error('[WhatsApp] message error:', redactWhatsappSecrets(err));
+            result.error = redactWhatsappSecrets(err);
           }
           results.push(result);
         }

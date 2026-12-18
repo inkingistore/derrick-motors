@@ -48,6 +48,12 @@ export const CUSTOMER_DDL = `
       source_name       TEXT,
       referrer_name     TEXT,
       referrer_phone    TEXT,
+      -- Immutable original attribution. NULL until the owner explicitly assigns
+      -- it; never inferred from assignment history or activity_events.
+      original_source_seller_employee_id INTEGER,
+      -- Operational follow-up owner only. Changing this never changes the
+      -- original source seller or the default commission beneficiary.
+      current_relationship_owner_employee_id INTEGER,
       vehicle_interest  TEXT,
       budget_min        INTEGER,
       budget_max        INTEGER,
@@ -70,6 +76,8 @@ export const CUSTOMER_DDL = `
     CREATE INDEX IF NOT EXISTS idx_customers_name ON customers (name);
     CREATE INDEX IF NOT EXISTS idx_customers_name_key ON customers (name_key);
     CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers (phone);
+    CREATE INDEX IF NOT EXISTS idx_customers_original_source_seller ON customers (original_source_seller_employee_id);
+    CREATE INDEX IF NOT EXISTS idx_customers_current_relationship_owner ON customers (current_relationship_owner_employee_id);
     -- NO UNIQUE INDEX ON (phone) OR (name_key). Deliberate: a shared name or even
     -- a shared phone number is a reason to review, never proof of identity (C24-C26).
 
@@ -130,6 +138,9 @@ export const CUSTOMER_ADDITIONS: Array<[string, string, string]> = [
   ['customers', 'source_name', 'TEXT'],
   ['customers', 'referrer_name', 'TEXT'],
   ['customers', 'referrer_phone', 'TEXT'],
+  // Phase 2 additive, nullable, no default: existing rows stay unattributed.
+  ['customers', 'original_source_seller_employee_id', 'INTEGER'],
+  ['customers', 'current_relationship_owner_employee_id', 'INTEGER'],
   ['customers', 'vehicle_interest', 'TEXT'],
   ['customers', 'budget_min', 'INTEGER'],
   ['customers', 'budget_max', 'INTEGER'],

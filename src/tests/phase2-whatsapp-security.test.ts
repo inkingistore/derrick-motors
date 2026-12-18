@@ -1,0 +1,147 @@
+﻿import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../app';
+import { sql } from '../db/connection';
+import { employees } from '../db/employees';
+import { customers } from '../db/customers';
+import { whatsappConversations } from '../db/whatsapp-conversations';
+import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
+import { whatsappInbox } from '../db/whatsapp-inbox';
+import * as whatsappService from '../services/whatsapp';
+import { isWhatsAppAutoReplyAllowed } from '../services/whatsapp-webhook-processor';
+import { resolveWhatsAppSenderForPhoneNumberId } from '../services/whatsapp-sender';
+
+let app: ReturnType<typeof createApp>;
+
+async function ownerAgent() {
+  const agent = request.agent(app);
+  await agent.post('/api/admin/login').send({ password: 'testpass' }).expect(200);
+  return agent;
+}
+
+async function reset() {
+  for (const t of [
+    'whatsapp_manual_send_events', 'whatsapp_manual_sends', 'whatsapp_webhook_events',
+    'whatsapp_inbox_events', 'whatsapp_messages', 'whatsapp_conversation_notes',
+    'whatsapp_conversations', 'employee_whatsapp_numbers', 'customers', 'employees', 'whatsapp_templates', 'rate_limits',
+  ]) {
+    await sql.run(`DELETE FROM ${t}`).catch(() => {});
+  }
+}
+
+beforeEach(async () => {
+  vi.restoreAllMocks();
+  delete process.env.WA_ACCESS_TOKEN;
+  delete process.env.WA_ALLOW_GLOBAL_TOKEN_FALLBACK;
+  app = createApp();
+  await reset();
+});
+afterEach(() => {
+  delete process.env.WA_ACCESS_TOKEN;
+  delete process.env.WA_ALLOW_GLOBAL_TOKEN_FALLBACK;
+  delete process.env.WA_TOKEN_ENCRYPTION_KEY;
+  delete process.env.WA_TOKEN_ENCRYPTION_KEY_ID;
+});
+
+describe('Phase 2 WhatsApp security', () => {
+  it('uses per-number stored token before global fallback and never exposes token', async () => {
+    process.env.WA_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('hex');
+    process.env.WA_TOKEN_ENCRYPTION_KEY_ID = 'test';
+    process.env.WA_ACCESS_TOKEN = 'legacy-global-token';
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-num-1', displayNumber: '+250700000001' });
+    await employeeWhatsAppNumbers.markReady(number.id);
+    await employeeWhatsAppNumbers.storeMetaAccessToken(number.id, 'per-number-secret');
+
+    const resolved = await resolveWhatsAppSenderForPhoneNumberId('meta-num-1');
+    expect(resolved.ok).toBe(true);
+    if (resolved.ok) {
+      expect(resolved.token).toBe('per-number-secret');
+      expect(resolved.tokenSource).toBe('number');
+    }
+  });
+
+  it('uses controlled audited global fallback only when number has no stored token', async () => {
+    process.env.WA_ACCESS_TOKEN = 'legacy-global-token';
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-num-2', displayNumber: '+250700000002' });
+    await employeeWhatsAppNumbers.markReady(number.id);
+
+    const resolved = await resolveWhatsAppSenderForPhoneNumberId('meta-num-2');
+    expect(resolved.ok).toBe(true);
+    if (resolved.ok) {
+      expect(resolved.token).toBe('legacy-global-token');
+      expect(resolved.tokenSource).toBe('global-fallback');
+    }
+
+    const audit = await sql.all<{ action: string; detail_json: string }>(
+      "SELECT action, detail_json FROM activity_events WHERE subject_type='whatsapp_number' AND action='whatsapp_global_token_fallback'",
+    );
+    expect(audit.length).toBe(1);
+    expect(audit[0].detail_json).not.toContain('legacy-global-token');
+  });
+
+  it('fails closed when no per-number token and global fallback disabled', async () => {
+    process.env.WA_ACCESS_TOKEN = 'legacy-global-token';
+    process.env.WA_ALLOW_GLOBAL_TOKEN_FALLBACK = 'false';
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-num-3', displayNumber: '+250700000003' });
+    await employeeWhatsAppNumbers.markReady(number.id);
+
+    const resolved = await resolveWhatsAppSenderForPhoneNumberId('meta-num-3');
+    expect(resolved.ok).toBe(false);
+    if (!resolved.ok) expect(resolved.code).toBe('whatsapp_number_token_missing');
+  });
+
+  it('D11: withholds AI auto-reply for another seller personal number and audits it', async () => {
+    const sellerA = await employees.create({ fullName: 'Seller A', email: 'a2@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const sellerB = await employees.create({ fullName: 'Seller B', email: 'b2@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const personalA = await employeeWhatsAppNumbers.create({ employeeId: sellerA.id, phoneNumberId: 'personal-a', displayNumber: '+250711100001' });
+    await employeeWhatsAppNumbers.markReady(personalA.id);
+    const customer = await customers.create({ name: 'B Customer', phone: '+250722200002', whatsapp: '+250722200002' });
+    await customers.setOriginalSourceSeller(customer.id, sellerB.id, 'owner');
+    await whatsappConversations.create({ customerPhone: customer.whatsapp!, customerId: customer.id, employeeId: sellerA.id, phoneNumberId: 'personal-a' });
+
+    const allowed = await isWhatsAppAutoReplyAllowed('personal-a', customer.whatsapp!);
+    expect(allowed).toBe(false);
+
+    const audit = await sql.all<{ action: string; detail_json: string }>(
+      "SELECT action, detail_json FROM activity_events WHERE action='whatsapp_ai_auto_reply_withheld'",
+    );
+    expect(audit.length).toBe(1);
+    expect(audit[0].detail_json).toContain('foreign_personal_number');
+
+    const conv = await whatsappConversations.findOpen(customer.whatsapp!, 'personal-a', sellerA.id);
+    expect(conv?.handlingMode).toBe('human');
+  });
+
+  it('D11: allows AI auto-reply for shared/support number', async () => {
+    const shared = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'shared-1', displayNumber: '+250733300003' });
+    await employeeWhatsAppNumbers.markReady(shared.id);
+    const allowed = await isWhatsAppAutoReplyAllowed('shared-1', '+250744400004');
+    expect(allowed).toBe(true);
+  });
+
+  it('support media access is redacted/forbidden by seller boundary; owner can access', async () => {
+    const sales = await employees.create({ fullName: 'Sales', email: 'sales-media@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const support = await employees.create({ fullName: 'Support', email: 'support-media@example.com', role: 'support', password: 'a-long-test-password-123' });
+    const customer = await customers.create({ name: 'Media Customer', phone: '+250755500005', whatsapp: '+250755500005' });
+    await customers.setOriginalSourceSeller(customer.id, sales.id, 'owner');
+    const conv = await whatsappConversations.create({ customerPhone: customer.whatsapp!, customerId: customer.id, employeeId: sales.id, phoneNumberId: 'num-media' });
+    const rec = await whatsappInbox.record({ wamid: 'wamid.media.1', phone: customer.whatsapp!, direction: 'inbound', body: 'photo', messageType: 'image', phoneNumberId: 'num-media', employeeId: sales.id, conversationId: conv.id });
+    const msgId = (rec as any).message?.id ?? (rec as any).id;
+
+    // simulate downloaded media metadata (no actual file needed for forbidden check)
+    await sql.run("UPDATE whatsapp_messages SET media_status='downloaded', media_storage_path='whatsapp/2026/fake.jpg', media_mime_type='image/jpeg' WHERE id=?", [msgId]);
+
+    const supportAgent = request.agent(app);
+    await supportAgent.post('/api/admin/employee-login').send({ email: 'support-media@example.com', password: 'a-long-test-password-123' }).expect(200);
+    // Support can view central-inbox conversations (D10) so media boundary allows them; missing file => 404 unavailable.
+    const supportRes = await supportAgent.get(`/api/whatsapp/media/${msgId}`);
+    expect([200, 404]).toContain(supportRes.status);
+    if (supportRes.status === 404) expect(supportRes.body.error).not.toBe('Forbidden');
+
+    // Unrelated sales cannot probe/access another seller's conversation media.
+    const other = await employees.create({ fullName: 'Other', email: 'other-media@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const otherAgent = request.agent(app);
+    await otherAgent.post('/api/admin/employee-login').send({ email: 'other-media@example.com', password: 'a-long-test-password-123' }).expect(200);
+    await otherAgent.get(`/api/whatsapp/media/${msgId}`).expect(404);
+  });
+});

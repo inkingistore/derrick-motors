@@ -19,8 +19,44 @@ import { publishWhatsAppInboxEvent } from '../lib/whatsapp-broadcast';
 import { whatsappConversations } from '../db/whatsapp-conversations';
 import * as whatsapp from './whatsapp';
 import { storeMediaBuffer, detectMediaKind } from './whatsapp-media-store';
+import { resolveWhatsAppTokenForPhoneNumberId } from './whatsapp-sender';
 
 const WA_HISTORY_MAX = 40;
+
+/**
+ * D11: AI auto-reply is permitted for a shared/support number (no employeeId)
+ * or for the customer's own original source seller on that seller's personal
+ * number. It is withheld, with an audit record and human handling, whenever a
+ * customer contacts another seller's personal number or has no explicit source.
+ */
+export async function isWhatsAppAutoReplyAllowed(
+  phoneNumberId: string | null | undefined,
+  customerPhone: string,
+): Promise<boolean> {
+  const number = phoneNumberId ? await employeeWhatsAppNumbers.getByPhoneNumberId(phoneNumberId) : null;
+  if (!number) return false;
+  if (number.employeeId === null) return true; // shared/support number
+  const customer = await customers.findByWhatsAppPhone(customerPhone);
+  if (customer?.originalSourceSellerEmployeeId === number.employeeId) return true;
+  await activity.log({
+    subjectType: 'whatsapp_number',
+    subjectId: number.id,
+    actor: 'system',
+    action: 'whatsapp_ai_auto_reply_withheld',
+    detail: {
+      reason: customer ? 'foreign_personal_number' : 'unattributed_customer',
+      phoneNumberId: number.phoneNumberId,
+      employeeId: number.employeeId,
+      originalSourceSellerEmployeeId: customer?.originalSourceSellerEmployeeId ?? null,
+    },
+  }).catch((err: unknown) => console.warn('[WhatsApp AI] could not audit withheld auto-reply:', whatsapp.redactWhatsappSecrets(err)));
+  const conversation = await whatsappConversations.findOpenByExactNumber(customerPhone, number.phoneNumberId);
+  if (conversation && conversation.handlingMode !== 'human') {
+    await whatsappConversations.setHandlingMode(conversation.id, 'human', 'system:routing-policy').catch(() => {});
+    await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'ai-withheld', conversationId: conversation.id });
+  }
+  return false;
+}
 
 type InboundMessage = {
   id?: string;
@@ -113,10 +149,12 @@ async function resolveReplyPreview(conversationId: number, replyToWamid: string 
   return { replyToMessageId: target.id, replyToWamid: wamid, replyToPreview: preview };
 }
 
-async function downloadAndStoreInboundMedia(messageId: number, conversationId: number, mediaId: string, filename?: string | null) {
+async function downloadAndStoreInboundMedia(messageId: number, conversationId: number, mediaId: string, phoneNumberId: string | null, filename?: string | null) {
   try {
-    const meta = await whatsapp.getMediaMetadata(mediaId);
-    const buffer = await whatsapp.downloadMedia(meta.url);
+    const resolved = await resolveWhatsAppTokenForPhoneNumberId(phoneNumberId);
+    if (!resolved) throw new Error('No access token for the receiving WhatsApp number');
+    const meta = await whatsapp.getMediaMetadata(mediaId, resolved.token);
+    const buffer = await whatsapp.downloadMedia(meta.url, resolved.token);
     const mime = meta.mimeType || 'application/octet-stream';
     const stored = await storeMediaBuffer({
       conversationId,
@@ -134,7 +172,7 @@ async function downloadAndStoreInboundMedia(messageId: number, conversationId: n
       mediaStatus: 'downloaded',
     });
   } catch (err) {
-    console.error('[WhatsApp] inbound media download failed:', (err as Error).message);
+    console.error('[WhatsApp] inbound media download failed:', whatsapp.redactWhatsappSecrets(err));
     await whatsappInbox.updateMedia(messageId, { mediaStatus: 'failed' }).catch(() => {});
   }
 }
@@ -314,7 +352,7 @@ export async function processWhatsAppWebhookEvent(eventId: number): Promise<'COM
           });
 
           if (reserved.inserted && described.mediaId) {
-            await downloadAndStoreInboundMedia(reserved.message.id, conversation.id, described.mediaId, described.mediaFilename);
+            await downloadAndStoreInboundMedia(reserved.message.id, conversation.id, described.mediaId, phoneNumberId, described.mediaFilename);
           }
 
           // Only fresh text can trigger an AI or keyword reply. Media is still
@@ -325,7 +363,16 @@ export async function processWhatsAppWebhookEvent(eventId: number): Promise<'COM
       }
     }
 
-    const results = await whatsapp.handleWebhook(payload, waAgentReply, interceptBrokerAndConsent);
+    const gatedAiReply = async (from: string, textMessage: string, pid?: string | null): Promise<string> => {
+      if (!await isWhatsAppAutoReplyAllowed(pid ?? null, from)) return '';
+      return waAgentReply(from, textMessage, pid);
+    };
+    const results = await whatsapp.handleWebhook(
+      payload,
+      gatedAiReply,
+      interceptBrokerAndConsent,
+      (pid) => resolveWhatsAppTokenForPhoneNumberId(pid ?? null).then((r) => r?.token ?? null),
+    );
     for (const result of results) {
       await whatsappInbox.record({ wamid: result.messageId, phone: result.from, direction: 'inbound', body: result.text, phoneNumberId: result.phoneNumberId, employeeId: result.employeeId });
       if (result.reply) {
@@ -351,7 +398,7 @@ export async function processWhatsAppWebhookEvent(eventId: number): Promise<'COM
     await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'incoming' });
     return 'COMPLETED';
   } catch (err) {
-    const message = (err as Error)?.message || 'Unknown webhook processing error';
+    const message = whatsapp.redactWhatsappSecrets(err);
     await whatsappWebhookEvents.ambiguous(eventId, workerId, message).catch(() => {});
     console.error('[WhatsApp] durable webhook processing failed:', message);
     await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'incoming-ambiguous' });

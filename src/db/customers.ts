@@ -66,6 +66,8 @@ interface Row {
   source_name: string | null;
   referrer_name: string | null;
   referrer_phone: string | null;
+  original_source_seller_employee_id: number | null;
+  current_relationship_owner_employee_id: number | null;
   vehicle_interest: string | null;
   budget_min: number | null;
   budget_max: number | null;
@@ -107,6 +109,8 @@ function parse(row: Row): Customer {
     sourceName: toText(row.source_name),
     referrerName: toText(row.referrer_name),
     referrerPhone: toText(row.referrer_phone),
+    originalSourceSellerEmployeeId: toNumber(row.original_source_seller_employee_id),
+    currentRelationshipOwnerEmployeeId: toNumber(row.current_relationship_owner_employee_id),
     vehicleInterest: toText(row.vehicle_interest),
     budgetMin: toNumber(row.budget_min),
     budgetMax: toNumber(row.budget_max),
@@ -162,6 +166,9 @@ export interface CustomerInput {
   sourceName?: string | null;
   referrerName?: string | null;
   referrerPhone?: string | null;
+  /** Only an explicit, authorized attribution; never inferred from creator/assignment. */
+  originalSourceSellerEmployeeId?: number | null;
+  currentRelationshipOwnerEmployeeId?: number | null;
   vehicleInterest?: string | null;
   budgetMin?: number | null;
   budgetMax?: number | null;
@@ -194,9 +201,11 @@ export const customers = {
     const id = await sql.insert(
       `INSERT INTO customers
          (public_id, name, phone, email, whatsapp, location, city, country, company,
-          source_type, source_name, referrer_name, referrer_phone, vehicle_interest, budget_min, budget_max,
+          source_type, source_name, referrer_name, referrer_phone,
+          original_source_seller_employee_id, current_relationship_owner_employee_id,
+          vehicle_interest, budget_min, budget_max,
           status, notes, name_key)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         publicId,
         input.name,
@@ -211,6 +220,8 @@ export const customers = {
         input.sourceName ?? null,
         input.referrerName ?? null,
         input.referrerPhone ?? null,
+        input.originalSourceSellerEmployeeId ?? null,
+        input.currentRelationshipOwnerEmployeeId ?? null,
         input.vehicleInterest ?? null,
         input.budgetMin ?? null,
         input.budgetMax ?? null,
@@ -254,6 +265,46 @@ export const customers = {
       [...variants, ...variants],
     );
     return row ? parse(row) : null;
+  },
+
+  /**
+   * Assigns the immutable original source seller. Explicit and owner-authorized
+   * only: NULL stays unattributed and is never inferred from creation, assignment
+   * history or activity events. A second assignment is rejected unless it is the
+   * same value, so operational transfers can never rewrite original source.
+   */
+  async setOriginalSourceSeller(id: number, employeeId: number, actor = DEFAULT_ACTOR): Promise<Customer | null> {
+    if (!Number.isSafeInteger(employeeId) || employeeId <= 0) throw new Error('INVALID_SOURCE_SELLER');
+    const current = await this.get(id);
+    if (!current) return null;
+    if (current.originalSourceSellerEmployeeId !== null) {
+      if (current.originalSourceSellerEmployeeId === employeeId) return current;
+      throw new Error('ORIGINAL_SOURCE_SELLER_IMMUTABLE');
+    }
+    await sql.run(`UPDATE customers SET original_source_seller_employee_id=?, updated_at=${NOW} WHERE id=? AND original_source_seller_employee_id IS NULL`, [employeeId, id]);
+    await activity.log({
+      subjectType: 'customer', subjectId: id, actor,
+      action: 'customer_original_source_seller_assigned',
+      toState: String(employeeId), detail: { immutable: true },
+    });
+    return this.get(id);
+  },
+
+  /** Operational follow-up owner only; never changes original source or commission. */
+  async setCurrentRelationshipOwner(id: number, employeeId: number | null, actor = DEFAULT_ACTOR): Promise<Customer | null> {
+    if (employeeId !== null && (!Number.isSafeInteger(employeeId) || employeeId <= 0)) throw new Error('INVALID_RELATIONSHIP_OWNER');
+    const current = await this.get(id);
+    if (!current) return null;
+    if (current.currentRelationshipOwnerEmployeeId === employeeId) return current;
+    await sql.run(`UPDATE customers SET current_relationship_owner_employee_id=?, updated_at=${NOW} WHERE id=?`, [employeeId, id]);
+    await activity.log({
+      subjectType: 'customer', subjectId: id, actor,
+      action: 'customer_relationship_owner_changed',
+      fromState: current.currentRelationshipOwnerEmployeeId === null ? null : String(current.currentRelationshipOwnerEmployeeId),
+      toState: employeeId === null ? null : String(employeeId),
+      detail: { originalSourceSellerEmployeeId: current.originalSourceSellerEmployeeId },
+    });
+    return this.get(id);
   },
 
   /**

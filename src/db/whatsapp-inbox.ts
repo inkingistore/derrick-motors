@@ -211,7 +211,7 @@ export const whatsappInbox = {
     );
     return rows.map(shape);
   },
-  async list(filters: { phone?: string; phoneNumberId?: string | null; conversationId?: number; limit?: number } = {}) {
+  async list(filters: { phone?: string; phoneNumberId?: string | null; conversationId?: number; conversationIds?: number[]; limit?: number } = {}) {
     const limit = Math.min(Math.max(filters.limit ?? 100, 1), 300);
     const variants = filters.phone ? whatsappPhoneVariants(filters.phone) : [];
     const compactPhone = compactPhoneSql();
@@ -219,6 +219,13 @@ export const whatsappInbox = {
     const params: SqlParam[] = [];
     if (filters.conversationId !== undefined && filters.conversationId !== null) {
       where.push('conversation_id=?'); params.push(filters.conversationId);
+    }
+    if (filters.conversationIds) {
+      // An empty scope returns no rows. NULL conversation_id is excluded too:
+      // legacy unattributed messages are never guessed to belong to a seller.
+      if (!filters.conversationIds.length) where.push('1=0');
+      else where.push(`conversation_id IN (${filters.conversationIds.map(() => '?').join(',')})`);
+      params.push(...filters.conversationIds);
     }
     if (variants.length) { where.push(`${compactPhone} IN (${variants.map(() => '?').join(',')})`); params.push(...variants); }
     if (filters.phoneNumberId !== undefined) {

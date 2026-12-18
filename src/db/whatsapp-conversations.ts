@@ -1,5 +1,6 @@
 import { sql } from './connection';
 import { newPublicId } from '../services/crm-identity';
+import { whatsappPhoneVariants as phoneVariants } from '../lib/whatsapp-phone';
 
 export interface WhatsAppConversation {
   id: number;
@@ -8,6 +9,8 @@ export interface WhatsAppConversation {
   customerName: string | null;
   employeeId: number | null;
   assignedEmployeeName: string | null;
+  /** Immutable source attribution from the linked customer, never from assignment. */
+  originalSourceSellerEmployeeId: number | null;
   phoneNumberId: string | null;
   customerPhone: string;
   status: 'open' | 'closed' | 'transferred';
@@ -23,10 +26,21 @@ export interface WhatsAppConversation {
 }
 
 type Row = {
-  id: number; public_id: string; customer_id: number | null; customer_name?: string | null; employee_id: number | null; assigned_employee_name?: string | null; phone_number_id: string | null;
+  id: number; public_id: string; customer_id: number | null; customer_name?: string | null; employee_id: number | null; assigned_employee_name?: string | null; original_source_seller_employee_id?: number | null; phone_number_id: string | null;
   customer_phone: string; status: string; handling_mode: string; handling_changed_by: string | null; handling_changed_at: string | null; last_read_at: string | null; unread_count?: number; last_message_preview?: string | null;
   created_at: string; updated_at: string; archived_at: string | null;
 };
+
+/**
+ * Enriched columns shared by every conversation read. `original_source_seller_employee_id`
+ * comes only from the linked Customer's immutable attribution — never from the
+ * conversation's operational `employee_id`, assignment history, or activity events.
+ */
+const ENRICHED_COLUMNS = `c.*,
+  (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
+  (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
+  (SELECT cust.original_source_seller_employee_id FROM customers cust WHERE cust.id = c.customer_id) AS original_source_seller_employee_id,
+  (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name`;
 
 function shape(r: Row): WhatsAppConversation {
   return {
@@ -36,6 +50,9 @@ function shape(r: Row): WhatsAppConversation {
     customerName: r.customer_name ?? null,
     employeeId: r.employee_id === null ? null : Number(r.employee_id),
     assignedEmployeeName: r.assigned_employee_name ?? null,
+    originalSourceSellerEmployeeId: r.original_source_seller_employee_id === null || r.original_source_seller_employee_id === undefined
+      ? null
+      : Number(r.original_source_seller_employee_id),
     phoneNumberId: r.phone_number_id,
     customerPhone: r.customer_phone,
     status: r.status as WhatsAppConversation['status'],
@@ -53,71 +70,84 @@ function shape(r: Row): WhatsAppConversation {
 
 export const whatsappConversations = {
   async get(id: number) {
-    const row = await sql.get<Row>(`SELECT c.*,
-      (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
-      (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
-      (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name
+    const row = await sql.get<Row>(`SELECT ${ENRICHED_COLUMNS}
       FROM whatsapp_conversations c WHERE c.id=?`, [id]);
     return row ? shape(row) : null;
   },
+  /**
+   * Exact-number routing only. A conversation is reused only when the receiving
+   * Phone Number ID and the operational employee both match. We deliberately do
+   * NOT fall back to another number for the same phone: that would silently
+   * rewrite where a customer contacted us and could cross seller boundaries.
+   */
   async findOpen(customerPhone: string, phoneNumberId: string | null, employeeId: number | null) {
-    const select = `SELECT c.*,
-      (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
-      (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
-      (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name
-      FROM whatsapp_conversations c`;
-    const exact = await sql.get<Row>(`${select} WHERE c.customer_phone=? AND COALESCE(c.phone_number_id,'')=COALESCE(?, '') AND COALESCE(c.employee_id,0)=COALESCE(?,0) AND c.archived_at IS NULL AND c.status IN ('open','transferred') ORDER BY c.updated_at DESC, c.id DESC LIMIT 1`,
-      [customerPhone, phoneNumberId, employeeId]
+    const variants = phoneVariants(customerPhone);
+    const raw = String(customerPhone || '').trim();
+    if (raw && !variants.includes(raw)) variants.push(raw);
+    if (raw.replace(/^\+/, '') && !variants.includes(raw.replace(/^\+/, ''))) variants.push(raw.replace(/^\+/, ''));
+    if (!variants.length) return null;
+    const placeholders = variants.map(() => '?').join(',');
+    const row = await sql.get<Row>(`SELECT ${ENRICHED_COLUMNS}
+      FROM whatsapp_conversations c
+      WHERE c.customer_phone IN (${placeholders})
+        AND COALESCE(c.phone_number_id,'')=COALESCE(?, '')
+        AND COALESCE(c.employee_id,0)=COALESCE(?,0)
+        AND c.archived_at IS NULL AND c.status IN ('open','transferred')
+      ORDER BY c.updated_at DESC, c.id DESC LIMIT 1`,
+      [...variants, phoneNumberId, employeeId]
     );
-    if (exact) return shape(exact);
-    // A conversation created before its number was registered, or whose stored
-    // number was stale, still belongs to the same customer and inbox owner.
-    // Reuse that thread instead of forking a duplicate one. Scoping by
-    // employee keeps two employees' numbers on separate conversations.
-    if (!phoneNumberId) return null;
-    const fallback = await sql.get<Row>(`${select} WHERE c.customer_phone=? AND COALESCE(c.employee_id,0)=COALESCE(?,0) AND c.archived_at IS NULL AND c.status IN ('open','transferred') ORDER BY c.updated_at DESC, c.id DESC LIMIT 1`,
-      [customerPhone, employeeId]
+    return row ? shape(row) : null;
+  },
+
+  async findOpenByExactNumber(customerPhone: string, phoneNumberId: string | null) {
+    const variants = phoneVariants(customerPhone);
+    const raw = String(customerPhone || '').trim();
+    if (raw && !variants.includes(raw)) variants.push(raw);
+    if (raw.replace(/^\+/, '') && !variants.includes(raw.replace(/^\+/, ''))) variants.push(raw.replace(/^\+/, ''));
+    if (!variants.length) return null;
+    const placeholders = variants.map(() => '?').join(',');
+    const row = await sql.get<Row>(`SELECT ${ENRICHED_COLUMNS}
+      FROM whatsapp_conversations c
+      WHERE c.customer_phone IN (${placeholders})
+        AND COALESCE(c.phone_number_id,'')=COALESCE(?, '')
+        AND c.archived_at IS NULL AND c.status IN ('open','transferred')
+      ORDER BY c.updated_at DESC, c.id DESC LIMIT 1`,
+      [...variants, phoneNumberId]
     );
-    return fallback ? shape(fallback) : null;
+    return row ? shape(row) : null;
   },
   async create(input: { customerPhone: string; customerId?: number | null; employeeId?: number | null; phoneNumberId?: string | null }) {
     const id = await sql.insert(`INSERT INTO whatsapp_conversations (public_id, customer_id, employee_id, phone_number_id, customer_phone, status)
       VALUES (?,?,?,?,?,'open')`, [newPublicId('waconv'), input.customerId ?? null, input.employeeId ?? null, input.phoneNumberId ?? null, input.customerPhone]);
-    const row = await sql.get<Row>('SELECT * FROM whatsapp_conversations WHERE id=?', [id]);
-    if (!row) throw new Error('WHATSAPP_CONVERSATION_NOT_CREATED');
-    return shape(row);
+    const created = await this.get(id);
+    if (!created) throw new Error('WHATSAPP_CONVERSATION_NOT_CREATED');
+    return created;
   },
   async getOrCreate(input: { customerPhone: string; customerId?: number | null; employeeId?: number | null; phoneNumberId?: string | null }) {
     const existing = await this.findOpen(input.customerPhone, input.phoneNumberId ?? null, input.employeeId ?? null);
-    if (existing) {
-      const nextPhoneNumberId = input.phoneNumberId ?? null;
-      if (nextPhoneNumberId && existing.phoneNumberId !== nextPhoneNumberId) {
-        // The thread was found by phone because its number was stale or saved
-        // before the number was registered. Point it at the number that is
-        // actually receiving messages so the header and sender resolution stay
-        // correct.
-        return (await this.updatePhoneNumberId(existing.id, nextPhoneNumberId)) ?? existing;
-      }
-      return existing;
-    }
+    if (existing) return existing;
     return this.create(input);
   },
   async listForEmployee(employeeId: number, limit = 100) {
-    const rows = await sql.all<Row>(`SELECT c.*,
-      (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
-      (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
-      (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name
+    const rows = await sql.all<Row>(`SELECT ${ENRICHED_COLUMNS}
       FROM whatsapp_conversations c WHERE c.employee_id=? AND c.archived_at IS NULL ORDER BY c.updated_at DESC LIMIT ?`, [employeeId, Math.min(Math.max(limit, 1), 300)]);
     return rows.map(shape);
   },
-  async listAll(limit = 100, offset = 0) {
+  /**
+   * Optional `originalSourceSellerEmployeeId` restricts results to conversations
+   * whose linked Customer was explicitly attributed to that seller. Unattributed
+   * customers are excluded, so no sales user ever sees them as "theirs" by guess.
+   */
+  async listAll(limit = 100, offset = 0, originalSourceSellerEmployeeId?: number) {
     const safeLimit = Math.min(Math.max(limit, 1), 300);
     const safeOffset = Math.max(offset, 0);
-    const rows = await sql.all<Row>(`SELECT c.*, (SELECT COUNT(*) FROM whatsapp_messages m WHERE m.conversation_id = c.id AND m.direction = 'inbound' AND (c.last_read_at IS NULL OR m.created_at > c.last_read_at)) AS unread_count,
-      (SELECT m.body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
-      (SELECT cust.name FROM customers cust WHERE cust.id = c.customer_id) AS customer_name,
-      (SELECT e.full_name FROM employees e WHERE e.id = c.employee_id) AS assigned_employee_name
-      FROM whatsapp_conversations c WHERE c.archived_at IS NULL ORDER BY c.updated_at DESC LIMIT ? OFFSET ?`, [safeLimit, safeOffset]);
+    const restrictSource = Number.isSafeInteger(originalSourceSellerEmployeeId) && (originalSourceSellerEmployeeId as number) > 0;
+    const rows = await sql.all<Row>(`SELECT (SELECT COUNT(*) FROM whatsapp_messages m WHERE m.conversation_id = c.id AND m.direction = 'inbound' AND (c.last_read_at IS NULL OR m.created_at > c.last_read_at)) AS unread_count, ${ENRICHED_COLUMNS}
+      FROM whatsapp_conversations c
+      WHERE c.archived_at IS NULL
+        ${restrictSource ? 'AND c.customer_id IN (SELECT cust.id FROM customers cust WHERE cust.original_source_seller_employee_id=?)' : ''}
+      ORDER BY c.updated_at DESC LIMIT ? OFFSET ?`,
+      restrictSource ? [originalSourceSellerEmployeeId, safeLimit, safeOffset] : [safeLimit, safeOffset]);
     return rows.map(shape);
   },
   async markRead(id: number) {
@@ -136,10 +166,10 @@ export const whatsappConversations = {
     await sql.run(`UPDATE whatsapp_conversations SET updated_at=${sql.nowExpr} WHERE id=?`, [id]);
   },
   /**
-   * Repairs a conversation that was created against a stale or test Phone
-   * Number ID. Only the reply/template path calls this after Meta accepted a
-   * message from the verified registered sender, so the header, thread and
-   * future service-window checks all point at the number that actually sent.
+   * Explicit administrative repair only. Phase 2 never calls this from a send,
+   * reply or inbound path: the receiving Phone Number ID is preserved exactly
+   * and a missing/unregistered number is surfaced for review instead of silently
+   * rewritten to another seller's number.
    */
   async updatePhoneNumberId(id: number, phoneNumberId: string) {
     await sql.run(`UPDATE whatsapp_conversations SET phone_number_id=?, updated_at=${sql.nowExpr} WHERE id=?`, [phoneNumberId, id]);

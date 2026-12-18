@@ -34,13 +34,33 @@ export function ensureCustomerSchema(): void {
   if (registered) return;
   registered = true;
   sql.addInit(async () => {
-    await sql.exec(engineSql(sql.engine, CUSTOMER_DDL));
-    for (const [table, column, ddl] of CUSTOMER_ADDITIONS) {
-      const columns = await sql.columns(table);
-      if (!columns.includes(column)) {
-        await sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+    // DDL first for a fresh database. On a legacy database the new indexes in
+    // CUSTOMER_DDL reference columns that only exist as additions, so the first
+    // pass can fail. PostgreSQL wraps that pass in a savepoint (a failed DDL
+    // statement otherwise aborts the whole init transaction); SQLite applies
+    // the additions and reruns the idempotent DDL to create the indexes.
+    const runDdl = () => sql.exec(engineSql(sql.engine, CUSTOMER_DDL));
+    const applyAdditions = async () => {
+      for (const [table, column, ddl] of CUSTOMER_ADDITIONS) {
+        const columns = await sql.columns(table);
+        if (!columns.includes(column)) {
+          await sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+        }
       }
+    };
+
+    try {
+      if (sql.engine === 'postgres') await sql.exec('SAVEPOINT customer_ddl');
+      await runDdl();
+      if (sql.engine === 'postgres') await sql.exec('RELEASE SAVEPOINT customer_ddl');
+    } catch (err) {
+      if (sql.engine === 'postgres') {
+        try { await sql.exec('ROLLBACK TO SAVEPOINT customer_ddl'); } catch { /* tx already unusable */ }
+      }
+      console.warn('[Customer schema] initial DDL pass failed, applying column additions then retrying:', (err as Error).message);
     }
+    await applyAdditions();
+    await runDdl();
   });
 }
 
