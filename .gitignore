@@ -62,3 +62,10 @@ tmp_*.*
 
 # Test artifacts
 test-results/
+
+# Local databases and runtime data (customer/lead data must never be committed)
+data/*.sqlite
+data/*.sqlite-*
+data/*.db
+data/leads.json
+tmp/

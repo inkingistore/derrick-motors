@@ -91,6 +91,16 @@
     // never substitute an unrelated car image when a record has no art.
     var NO_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E';
 
+    // Image fallback. Inline onerror attributes are blocked by the site's CSP
+    // (script-src-attr 'none'), so broken images are handled here instead.
+    // Mark an <img> with data-fallback="noimg" to opt in.
+    document.addEventListener('error', function (e) {
+        var img = e.target;
+        if (!img || img.tagName !== 'IMG' || img.dataset.fallback !== 'noimg' || img.dataset.fallbackDone) return;
+        img.dataset.fallbackDone = '1';
+        img.src = NO_IMAGE;
+    }, true);
+
     function primaryImage(car) {
         return (car && (car.image || (Array.isArray(car.gallery) && car.gallery[0]))) || NO_IMAGE;
     }

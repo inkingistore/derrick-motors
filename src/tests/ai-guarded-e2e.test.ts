@@ -319,7 +319,7 @@ describe('Stage 4.3 guarded AI end-to-end (real agentReply pipeline)', () => {
     vi.doMock('../services/ai-agent', () => ({ classifyAiError: (e: any) => String((e && e.message) || '').includes('timeout') ? 'timeout' : 'unknown_error', isConfigured: () => true }));
     vi.doMock('../db/whatsapp-inbox', () => ({ whatsappInbox: { recordIfNew: vi.fn(async () => ({ inserted: true, row: { id: 1 } })), record: vi.fn(async () => ({ id: 2 })), list: vi.fn(async () => []) } }));
     vi.doMock('../db/broker-applications', () => ({ brokerApplications: { findPendingByPhone: vi.fn(async () => null) } }));
-    vi.doMock('../db/employee-whatsapp-numbers', () => ({ employeeWhatsAppNumbers: { getByPhoneNumberId: vi.fn(async () => null) } }));
+    vi.doMock('../db/employee-whatsapp-numbers', () => ({ employeeWhatsAppNumbers: { getByPhoneNumberId: vi.fn(async () => ({ id: 1, phoneNumberId: 'pn1', employeeId: null })) } }));
     vi.doMock('../db/customers', () => ({ customers: { get: vi.fn(async () => null), findByWhatsAppPhone: vi.fn(async () => null) } }));
     vi.doMock('../db/activity', () => ({ activity: { log: vi.fn(async () => ({})) } }));
     vi.doMock('../db/connection', () => ({ sql: vi.fn(async () => []) }));

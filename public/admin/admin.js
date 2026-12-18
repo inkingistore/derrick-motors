@@ -168,6 +168,23 @@ function initThemeControls() {
 
 // Neutral placeholder for records that have no vehicle image (never an actual car).
 const NO_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E';
+const NO_IMAGE_SMALL = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Crect width=%2296%22 height=%2296%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2212%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENo image%3C/text%3E%3C/svg%3E';
+
+// Image fallback. Inline onerror attributes are blocked by the admin CSP
+// (script-src-attr 'none'), so <img data-fallback="..."> is handled here:
+// noimg = large placeholder, thumb = small placeholder, hide = hide the image,
+// car-icon = replace the image with a car-icon tile.
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || !img.dataset.fallback || img.dataset.fallbackDone) return;
+  img.dataset.fallbackDone = '1';
+  switch (img.dataset.fallback) {
+    case 'noimg': img.src = NO_IMAGE; break;
+    case 'thumb': img.src = NO_IMAGE_SMALL; break;
+    case 'hide': img.style.display = 'none'; break;
+    case 'car-icon': img.outerHTML = '<div class="car-thumb placeholder"><i class="fas fa-car"></i></div>'; break;
+  }
+}, true);
 
 /* ===== Helpers ===== */
 async function api(url, options = {}) {
@@ -858,7 +875,7 @@ function renderCarRows(list) {
         const tr = document.createElement('tr');
 
         const thumb = car.image
-            ? `<img class="car-thumb" src="${car.image}" alt="${car.name}" onerror="this.outerHTML='<div class=&quot;car-thumb placeholder&quot;><i class=&quot;fas fa-car&quot;></i></div>'">`
+            ? `<img class="car-thumb" src="${car.image}" alt="${car.name}" data-fallback="car-icon">`
             : `<div class="car-thumb placeholder"><i class="fas fa-car"></i></div>`;
         const badge = car.badge ? `<span class="car-badge-pill">${escapeHtml(car.badge)}</span>` : '';
         const yearBadge = car.year ? `<span class="year-pill">${car.year}</span>` : '';
@@ -1272,7 +1289,7 @@ function renderGalleryThumbs() {
     }
     const done = tempGallery.map((src, i) => `
         <div class="gallery-thumb">
-            <img src="${escapeHtml(src)}" alt="Gallery photo ${i + 1}" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Crect width=%2296%22 height=%2296%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2212%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENo image%3C/text%3E%3C/svg%3E'">
+            <img src="${escapeHtml(src)}" alt="Gallery photo ${i + 1}" data-fallback="thumb">
             <button type="button" class="gallery-replace" data-index="${i}" aria-label="Replace photo" title="Replace photo"><i class="fas fa-arrows-rotate"></i></button>
             <button type="button" class="gallery-remove" data-index="${i}" aria-label="Remove photo" title="Remove photo"><i class="fas fa-times"></i></button>
         </div>
@@ -1630,7 +1647,7 @@ function initAiTools() {
                 : '';
             row.innerHTML = `
                 <input type="checkbox" data-sidx="${idx}" ${selectedScrapeIds.has(idx) ? 'checked' : ''} style="accent-color:var(--color-primary)">
-                <img src="${c.image || NO_IMAGE}" alt="" style="width:64px;height:44px;object-fit:cover;border-radius:6px" onerror="this.style.display='none'">
+                <img src="${c.image || NO_IMAGE}" alt="" style="width:64px;height:44px;object-fit:cover;border-radius:6px" data-fallback="hide">
                 <div style="flex:1;min-width:0">
                     <div style="font-weight:600;font-size:13px">${c.name || '(no title)'}</div>
                     <div style="font-size:12px;color:var(--text-muted)">${c.year || '?'} · ${c.fuel || c.body || 'car'} · ${c.mileage ? c.mileage + ' km' : ''}</div>
@@ -2271,7 +2288,7 @@ function discDraftCard(v) {
     return `<div class="disc-card">
         <div class="disc-card-head">
             <div class="disc-card-title">
-                <img class="disc-thumb" src="${escapeHtml(discThumb(v))}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${NO_IMAGE}'">
+                <img class="disc-thumb" src="${escapeHtml(discThumb(v))}" alt="" loading="lazy" data-fallback="noimg">
                 <span>${escapeHtml(discTitle(v))}</span>
                 ${v.model_year ? `<span class="disc-pill muted">${escapeHtml(v.model_year)}</span>` : ''}
             </div>
@@ -2525,7 +2542,7 @@ function discImageSection(v) {
     const grid = imgs.length
         ? `<div class="disc-image-grid">${imgs.map((url, i) => `
             <div class="disc-image-card">
-                <img src="${escapeHtml(url)}" alt="Photo ${i + 1}" loading="lazy" onerror="this.onerror=null;this.src='${NO_IMAGE}'">
+                <img src="${escapeHtml(url)}" alt="Photo ${i + 1}" loading="lazy" data-fallback="noimg">
                 ${locked ? '' : `<div class="disc-image-actions">
                     <button type="button" class="btn-ghost" data-disc-image-replace="${i}" title="Replace this photo"><i class="fas fa-arrows-rotate"></i> Replace</button>
                     <button type="button" class="btn-danger" data-disc-image-remove="${i}" title="Delete this photo"><i class="fas fa-trash"></i> Delete</button>
@@ -2960,7 +2977,7 @@ function discSearchResultCard(item, index) {
         <div class="disc-card-head">
             <div class="disc-card-title">
                 <input type="checkbox" data-disc-search-pick="${index}" ${item.alreadyImported ? 'disabled' : ''} title="Select this listing">
-                <img class="disc-thumb" src="${escapeHtml(item.image || NO_IMAGE)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${NO_IMAGE}'">
+                <img class="disc-thumb" src="${escapeHtml(item.image || NO_IMAGE)}" alt="" loading="lazy" data-fallback="noimg">
                 <span>${escapeHtml(discSearchItemTitle(item))}</span>
                 ${item.modelYear ? `<span class="disc-pill muted">${escapeHtml(item.modelYear)}</span>` : ''}
                 ${discSearchModePill(item.origin)}
@@ -7758,8 +7775,11 @@ setTimeout(() => { try { initContracts(); } catch (e) {} }, 0);
 function updateBreadcrumb(name) {
     const el = document.getElementById('breadcrumb');
     if (!el) return;
-    const meta = (window.VIEWS && VIEWS[name]) ? VIEWS[name] : { title: name };
-    el.innerHTML = `<a href="#/dashboard">Home</a><span class="sep">/</span><span>${escapeHtml(meta.title || name)}</span>`;
+    const meta = (window.VIEWS && VIEWS[name]) ? VIEWS[name] : {};
+    // Prefer the human label from the sidebar ("Dashboard") over the raw route slug ("dashboard").
+    const navLabel = document.querySelector('.nav-item[data-view="' + String(name).replace(/["\\]/g, '') + '"] span');
+    const title = meta.title || (navLabel && navLabel.textContent.trim()) || name;
+    el.innerHTML = `<a href="#/dashboard">Home</a><span class="sep">/</span><span>${escapeHtml(title)}</span>`;
 }
 
 const _origSwitchView2 = switchView;
