@@ -45,11 +45,11 @@ export function classifyWhatsAppError(err: unknown, statusCode?: number): WhatsA
   }
   if (status === 401 || status === 403 || code.includes('auth') || message.includes('unauthorized') || message.includes('forbidden')) return 'auth';
   if (status === 400 || status === 422 || code.includes('validation')) return 'validation';
-  if (status === 404) return 'not_found';
+  if (status === 404 || code.includes('not_found')) return 'not_found';
   if (status === 409) return 'conflict';
   if (status === 429) return 'rate_limit';
   if (status && status >= 502 && status <= 504) return 'upstream';
-  if (code.startsWith('pg') || code === '23505' || message.includes('database') || message.includes('sql')) return 'db';
+  if (code.startsWith('pg') || code === '23505' || code.includes('db_error') || message.includes('database') || message.includes('sql')) return 'db';
   if (message.includes('aborted') || message.includes('econnreset')) return 'aborted';
   if (status && status >= 500) return 'upstream';
   return 'unknown';
@@ -78,4 +78,40 @@ export function logWhatsAppDiagnostic(event: WhatsAppDiagnosticEvent): void {
   if (typeof event.dbMs === 'number') payload.dbMs = Math.round(event.dbMs);
   if (event.errorCategory) payload.errorCategory = event.errorCategory;
   console.info('[WhatsAppAPI]', JSON.stringify(payload));
+}
+
+export type WhatsAppTokenSavePhase =
+  | 'received'
+  | 'authorized'
+  | 'number_loaded'
+  | 'encrypted'
+  | 'updated'
+  | 'responded'
+  | 'aborted'
+  | 'failed';
+
+export interface WhatsAppTokenSaveDiagnosticEvent {
+  phase: WhatsAppTokenSavePhase;
+  durationMs: number;
+  phaseDurationMs?: number;
+  result?: 'ok' | 'error' | 'aborted';
+  status?: number;
+  errorCategory?: WhatsAppErrorCategory;
+}
+
+/**
+ * Token-save lifecycle log. Carries only phase/timing/status/category so it can
+ * never leak the access token, its encrypted form, request bodies or PII.
+ */
+export function logWhatsAppTokenSaveDiagnostic(event: WhatsAppTokenSaveDiagnosticEvent): void {
+  const payload: Record<string, unknown> = {
+    scope: 'whatsapp_token_save',
+    phase: event.phase,
+    durationMs: Math.round(event.durationMs),
+  };
+  if (typeof event.phaseDurationMs === 'number') payload.phaseDurationMs = Math.round(event.phaseDurationMs);
+  if (event.result) payload.result = event.result;
+  if (typeof event.status === 'number') payload.status = event.status;
+  if (event.errorCategory) payload.errorCategory = event.errorCategory;
+  console.info('[WhatsAppTokenSave]', JSON.stringify(payload));
 }

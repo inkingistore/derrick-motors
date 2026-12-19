@@ -1,4 +1,4 @@
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response, type NextFunction } from 'express';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import * as whatsapp from '../services/whatsapp';
@@ -32,7 +32,13 @@ import {
 } from '../services/redaction';
 import { resolveWhatsAppSenderForPhoneNumberId } from '../services/whatsapp-sender';
 import { canDeliverInboxEvent, redactInboxEventForPrincipal } from '../services/whatsapp-event-scope';
-import { classifyWhatsAppError, logWhatsAppDiagnostic } from '../lib/whatsapp-diagnostics';
+import {
+  classifyWhatsAppError,
+  logWhatsAppDiagnostic,
+  logWhatsAppTokenSaveDiagnostic,
+  type WhatsAppTokenSaveDiagnosticEvent,
+  type WhatsAppTokenSavePhase,
+} from '../lib/whatsapp-diagnostics';
 
 export const whatsappRouter = Router();
 
@@ -757,18 +763,94 @@ whatsappRouter.post('/numbers/:id/register', requireAdmin, async (req, res) => {
   return res.json({ ok: true, number: stateNumber });
 });
 
-whatsappRouter.post('/numbers/:id/token', requireAdmin, async (req, res) => {
+type TokenSaveLog = (
+  phase: WhatsAppTokenSavePhase,
+  extra?: Partial<Pick<WhatsAppTokenSaveDiagnosticEvent, 'phaseDurationMs' | 'result' | 'status' | 'errorCategory'>>,
+) => void;
+
+/** Lifecycle diagnostics for token saves; attached before auth so aborts are visible too. */
+function attachTokenSaveLifecycle(_req: Request, res: Response, next: NextFunction): void {
+  const startedAt = Date.now();
+  let responseFinished = false;
+  const log: TokenSaveLog = (phase, extra = {}) => {
+    logWhatsAppTokenSaveDiagnostic({ phase, durationMs: Date.now() - startedAt, ...extra });
+  };
+  (res.locals as any).waTokenSave = { log };
+  log('received', { result: 'ok' });
+  res.once('finish', () => {
+    responseFinished = true;
+    log('responded', {
+      status: res.statusCode,
+      result: res.statusCode < 400 ? 'ok' : 'error',
+    });
+  });
+  res.once('close', () => {
+    if (!responseFinished && !res.writableEnded) {
+      log('aborted', { result: 'aborted', errorCategory: 'aborted' });
+    }
+  });
+  next();
+}
+
+whatsappRouter.post('/numbers/:id/token', attachTokenSaveLifecycle, requireAdmin, async (req, res) => {
+  const diag = (res.locals as any).waTokenSave as { log: TokenSaveLog };
   const session = (req as any).session || {};
-  if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can manage WhatsApp number tokens' });
+  if (!session.isAdmin) {
+    diag.log('authorized', { result: 'error', status: 403, errorCategory: 'auth' });
+    return res.status(403).json({ error: 'Only the owner can manage WhatsApp number tokens' });
+  }
+  diag.log('authorized', { result: 'ok' });
+
   const id = Number(req.params.id);
-  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
-  const number = await employeeWhatsAppNumbers.get(id);
-  if (!number) return res.status(404).json({ error: 'WhatsApp number not found' });
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    diag.log('failed', { result: 'error', status: 400, errorCategory: 'validation' });
+    return res.status(400).json({ error: 'Invalid id' });
+  }
+
+  const startedDb = Date.now();
+  let number: Awaited<ReturnType<typeof employeeWhatsAppNumbers.get>> = null;
+  const lookupStarted = Date.now();
+  try {
+    number = await employeeWhatsAppNumbers.get(id);
+  } catch (error) {
+    diag.log('failed', {
+      phaseDurationMs: Date.now() - lookupStarted,
+      result: 'error',
+      errorCategory: classifyWhatsAppError(error),
+    });
+    return res.status(500).json({ error: 'Could not look up WhatsApp number', code: 'whatsapp_number_lookup_failed' });
+  }
+  if (!number) {
+    diag.log('failed', {
+      phaseDurationMs: Date.now() - lookupStarted,
+      result: 'error',
+      status: 404,
+      errorCategory: 'not_found',
+    });
+    return res.status(404).json({ error: 'WhatsApp number not found' });
+  }
+  diag.log('number_loaded', { phaseDurationMs: Date.now() - lookupStarted, result: 'ok' });
+
   const body = (req.body ?? {}) as Record<string, unknown>;
   const accessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
-  if (!accessToken) return res.status(400).json({ error: 'accessToken is required' });
-  const startedDb = Date.now();
-  await employeeWhatsAppNumbers.storeMetaAccessToken(id, accessToken);
+  if (!accessToken) {
+    diag.log('failed', { result: 'error', status: 400, errorCategory: 'validation' });
+    return res.status(400).json({ error: 'accessToken is required' });
+  }
+
+  try {
+    await employeeWhatsAppNumbers.storeMetaAccessToken(id, accessToken, (phase, phaseDurationMs) => {
+      diag.log(phase, { phaseDurationMs, result: 'ok' });
+    });
+  } catch (error) {
+    const code = String((error as any)?.code || '');
+    diag.log('failed', { result: 'error', errorCategory: classifyWhatsAppError(error) });
+    if (code === 'WHATSAPP_NUMBER_NOT_FOUND') {
+      return res.status(404).json({ error: 'WhatsApp number not found' });
+    }
+    return res.status(500).json({ error: 'Could not save access token', code: 'whatsapp_token_db_error' });
+  }
+
   (res.locals as any).waDiag?.addDbMs(Date.now() - startedDb);
   // Best-effort audit log; never delay the critical save response on logging.
   void activity.log({

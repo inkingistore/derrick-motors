@@ -20,6 +20,8 @@ export interface EmployeeWhatsAppNumber {
   updatedAt: string;
 }
 
+export type TokenStorePhase = 'encrypted' | 'updated';
+
 /** Registration stages a number can be in (drives the admin UI states). */
 export type WhatsAppNumberRegistrationState = 'local' | 'verified' | 'registered' | 'ready';
 
@@ -126,11 +128,33 @@ export const employeeWhatsAppNumbers = {
     const row = await sql.get<Pick<Row, 'meta_access_token'>>('SELECT meta_access_token FROM employee_whatsapp_numbers WHERE phone_number_id=?', [phoneNumberId]);
     return decryptSecret(row?.meta_access_token ?? null);
   },
-  /** Store encrypted token; fails closed if no encryption key is configured. */
-  async storeMetaAccessToken(id: number, token: string | null) {
+  /**
+   * Store encrypted token; fails closed if no encryption key is configured.
+   * The optional phase callback is diagnostics-only and must never affect
+   * persistence. Callers do not need a read-back: the UPDATE result is the
+   * source of truth and a zero-row update is reported as an error.
+   */
+  async storeMetaAccessToken(
+    id: number,
+    token: string | null,
+    onPhase?: (phase: TokenStorePhase, phaseDurationMs: number) => void,
+  ): Promise<void> {
+    const encryptionStarted = Date.now();
     const stored = token === null || token === '' ? null : encryptSecretForStorage(token);
-    await sql.run(`UPDATE employee_whatsapp_numbers SET meta_access_token=?, updated_at=${sql.nowExpr} WHERE id=?`, [stored, id]);
-    return this.get(id);
+    if (onPhase) {
+      try { onPhase('encrypted', Date.now() - encryptionStarted); } catch { /* diagnostics are best-effort */ }
+    }
+
+    const updateStarted = Date.now();
+    const result = await sql.run(`UPDATE employee_whatsapp_numbers SET meta_access_token=?, updated_at=${sql.nowExpr} WHERE id=?`, [stored, id]);
+    if (result.changes !== 1) {
+      const error: Error & { code?: string } = new Error('WHATSAPP_NUMBER_NOT_FOUND');
+      error.code = 'WHATSAPP_NUMBER_NOT_FOUND';
+      throw error;
+    }
+    if (onPhase) {
+      try { onPhase('updated', Date.now() - updateStarted); } catch { /* diagnostics are best-effort */ }
+    }
   },
   /**
    * One-time migration helper for existing plaintext values; safe/idempotent.

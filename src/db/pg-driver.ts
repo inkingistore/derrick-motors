@@ -58,6 +58,10 @@ export class PgDriver extends BaseDriver {
     this.pool = new Pool({
       connectionString: this.url,
       max: 5,
+      // Bound connection acquisition so a saturated pooler cannot hold a
+      // serverless invocation until the platform timeout. Statements are
+      // intentionally not globally time-limited: cold-start DDL may be slow.
+      connectionTimeoutMillis: 15000,
       ...pgSslFor(this.url),
     });
     this.addInit(async () => {

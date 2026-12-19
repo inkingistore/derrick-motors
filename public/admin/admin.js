@@ -4613,6 +4613,94 @@ $('#waConvNextBtn')?.addEventListener('click', async () => {
         await loadWhatsAppConversations({ append: true });
         if (btn) { btn.dataset.loading = ''; if (btn.textContent === 'Loading...') btn.textContent = 'Load more'; }
     });
+/* Save Token reliability helpers (kept together for focused tests). */
+const waSavingTokenIds = new Set();
+let waTokenStatusCheckInflight = null;
+
+function waTokenSaveErrorMessage(err) {
+    if (err?.status === 401 || err?.category === 'auth' || /Session expired/i.test(String(err?.message || ''))) return 'Session expired — sign in again before saving a token.';
+    if (err?.status === 403) return 'Only the owner can save WhatsApp access tokens.';
+    if (err?.status === 404) return 'That WhatsApp number no longer exists.';
+    if (err?.status === 400 || err?.category === 'validation') return 'The token was rejected. Check the value and try again.';
+    if (err?.code === 'whatsapp_token_db_error' || err?.category === 'db') return 'Could not save the token because of a database error. The token was not cleared.';
+    if ((err?.status || 0) >= 500 || err?.category === 'server_error') return 'Could not save the token because of a server error. The token was not cleared.';
+    return 'Could not save the token. The token was not cleared.';
+}
+
+// Boolean-only status check. Uses a short bound and never re-renders the row,
+// so an uncertain save does not destroy the token still in the input.
+function checkWhatsAppTokenStatus(id) {
+    if (waTokenStatusCheckInflight) return waTokenStatusCheckInflight;
+    waTokenStatusCheckInflight = (async () => {
+        const data = await api('/api/whatsapp/numbers', { timeoutMs: 15000 });
+        const numbers = Array.isArray(data?.numbers) ? data.numbers : [];
+        const number = numbers.find((n) => Number(n?.id) === id);
+        return { found: !!number, hasToken: number?.hasToken === true };
+    })().finally(() => { waTokenStatusCheckInflight = null; });
+    return waTokenStatusCheckInflight;
+}
+
+async function saveWhatsAppNumberToken(saveTokenBtn) {
+    const id = Number(saveTokenBtn.dataset?.waNumberSaveToken);
+    if (!Number.isSafeInteger(id) || id <= 0 || waSavingTokenIds.has(id)) return;
+    const row = saveTokenBtn.closest?.('.list-row');
+    const input = row?.querySelector?.('[data-wa-token-input="' + id + '"]');
+    const accessToken = String(input?.value || '').trim();
+    if (!accessToken) { showToast('Enter the per-number access token first.', 'error'); input?.focus?.(); return; }
+
+    const originalLabel = saveTokenBtn.textContent;
+    waSavingTokenIds.add(id);
+    saveTokenBtn.disabled = true;
+    saveTokenBtn.setAttribute?.('aria-busy', 'true');
+    saveTokenBtn.textContent = 'Saving…';
+    try {
+        await api('/api/whatsapp/numbers/' + id + '/token', { method: 'POST', body: JSON.stringify({ accessToken }) });
+
+        // The POST confirms persistence; a forced reload must independently confirm
+        // token status before clearing the input or claiming Available/Missing.
+        let fresh = null;
+        let refreshError = null;
+        try {
+            fresh = await loadWhatsAppNumbers({ force: true });
+        } catch (err) {
+            refreshError = err;
+        }
+
+        const numbers = !refreshError && Array.isArray(fresh?.numbers) ? fresh.numbers : null;
+        const number = numbers ? numbers.find((n) => Number(n?.id) === id) : null;
+        const confirmedTrue = number?.hasToken === true;
+        const confirmedFalse = numbers !== null && number != null && number?.hasToken !== true;
+
+        if (confirmedTrue) {
+            if (input) input.value = '';
+            showToast('Access token saved securely.', 'success');
+        } else if (confirmedFalse) {
+            showToast('Token save completed, but the server response did not confirm the token is saved. The token was not cleared.', 'error');
+        } else {
+            showToast('Token save succeeded, but its status could not be confirmed. The token was not cleared. Refresh status before re-entering the token.', 'error');
+        }
+    } catch (err) {
+        if (err?.code === 'request_timeout' || err?.category === 'timeout') {
+            let status = null;
+            try { status = await checkWhatsAppTokenStatus(id); } catch (_statusErr) { /* still uncertain */ }
+            if (status?.hasToken === true) {
+                if (input) input.value = '';
+                showToast('The request timed out, but the token is now saved. Token status confirmed.', 'success');
+                void loadWhatsAppNumbers({ force: true }).catch(() => {});
+            } else {
+                showToast('Saving timed out; persistence is uncertain. Check token status before re-entering the token.', 'error');
+            }
+            return;
+        }
+        showToast(waTokenSaveErrorMessage(err), 'error');
+    } finally {
+        waSavingTokenIds.delete(id);
+        saveTokenBtn.disabled = false;
+        saveTokenBtn.textContent = originalLabel;
+        saveTokenBtn.removeAttribute?.('aria-busy');
+    }
+}
+
 $('#waNumbersRefreshBtn')?.addEventListener('click', () => loadWhatsAppNumbers({ force: true }));
 $('#waNumberList')?.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-wa-number-verify]');
@@ -4673,22 +4761,7 @@ $('#waNumberList')?.addEventListener('click', async (event) => {
     }
     const saveTokenBtn = event.target.closest('[data-wa-number-save-token]');
     if (saveTokenBtn) {
-        const id = Number(saveTokenBtn.dataset.waNumberSaveToken);
-        if (!Number.isSafeInteger(id) || id <= 0) return;
-        const row = saveTokenBtn.closest('.list-row');
-        const input = row?.querySelector('[data-wa-token-input="' + id + '"]');
-        const accessToken = String(input?.value || '').trim();
-        if (!accessToken) { showToast('Enter the per-number access token first.', 'error'); input?.focus(); return; }
-        saveTokenBtn.disabled = true;
-        try {
-            await api('/api/whatsapp/numbers/' + id + '/token', { method: 'POST', body: JSON.stringify({ accessToken }) });
-            if (input) input.value = '';
-            showToast('Access token saved securely.');
-            await loadWhatsAppNumbers({ force: true });
-        } catch (err) {
-            const details = err?.details && typeof err.details === 'object' ? ' (' + Object.entries(err.details).map(([k,v]) => k + ': ' + String(v)).join(', ') + ')' : '';
-            showToast((err.message || 'Could not save token') + details, 'error');
-        } finally { saveTokenBtn.disabled = false; }
+        await saveWhatsAppNumberToken(saveTokenBtn);
         return;
     }
     const editBtn = event.target.closest('[data-wa-number-edit-waba]');

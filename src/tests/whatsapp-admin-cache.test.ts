@@ -276,3 +276,211 @@ describe('WhatsApp admin cache (numbers/templates)', () => {
     expect(tplNote.querySelector('[data-wa-templates-retry]')).toBeTruthy();
   });
 });
+
+function loadSaveTokenHarness() {
+  const source = fs.readFileSync(path.resolve(process.cwd(), 'public/admin/admin.js'), 'utf8');
+  const start = source.indexOf('/* Save Token reliability helpers');
+  const end = source.indexOf("$('#waNumbersRefreshBtn')?.addEventListener");
+  if (start < 0 || end < 0) throw new Error('Could not extract Save Token helper block from admin.js');
+  const block = source.slice(start, end);
+
+  const calls: Array<{ url: string; options: any }> = [];
+  const responses = new Map<string, any | Error | Function>();
+  const state = { toasts: [] as any[], reloads: [] as any[] };
+  const api = vi.fn(async (url: string, options: any = {}) => {
+    calls.push({ url, options });
+    const response = responses.get(url);
+    if (response instanceof Error) throw response;
+    if (typeof response === 'function') return await response(url, options);
+    if (response === undefined) throw new Error('unexpected api call: ' + url);
+    return response;
+  });
+  let loadNumbersImpl: ((options: any) => any) | null = null;
+  const loadWhatsAppNumbers = vi.fn(async (options: any = {}) => {
+    state.reloads.push(options);
+    if (typeof loadNumbersImpl === 'function') return await loadNumbersImpl(options);
+    const data = await api('/api/whatsapp/numbers');
+    return { numbers: Array.isArray(data?.numbers) ? data.numbers : [] };
+  });
+
+  const sandbox: any = {
+    api,
+    showToast: (...args: any[]) => state.toasts.push(args),
+    loadWhatsAppNumbers,
+    console,
+    Promise,
+    Set,
+    Number,
+    String,
+    JSON,
+    Array,
+    RegExp,
+    Error,
+    Math,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(block, sandbox);
+  vm.runInContext('this.__save = saveWhatsAppNumberToken; this.__check = checkWhatsAppTokenStatus;', sandbox);
+
+  function button(value: string) {
+    const input: any = { value, focus: vi.fn() };
+    const row: any = {
+      querySelector: (sel: string) => sel === '[data-wa-token-input="1"]' ? input : null,
+    };
+    const el: any = {
+      dataset: { waNumberSaveToken: '1' },
+      textContent: 'Save Token',
+      disabled: false,
+      attrs: {} as Record<string, string>,
+      setAttribute(key: string, value: string) { this.attrs[key] = value; },
+      removeAttribute(key: string) { delete this.attrs[key]; },
+      closest(sel: string) { return sel === '.list-row' ? row : null; },
+    };
+    return { el, input, row };
+  }
+
+  return {
+    sandbox,
+    api,
+    calls,
+    state,
+    loadWhatsAppNumbers,
+    save: sandbox.__save as (btn: any) => Promise<void>,
+    check: sandbox.__check as (id: number) => Promise<any>,
+    setResponse: (url: string, response: any) => responses.set(url, response),
+    setLoadNumbersImpl: (fn: ((options: any) => any) | null) => { loadNumbersImpl = fn; },
+    button,
+  };
+}
+
+describe('WhatsApp admin Save Token reliability', () => {
+  beforeEach(() => { vi.useRealTimers(); });
+
+  it('duplicate clicks do not create duplicate submissions and show a loading state', async () => {
+    const h = loadSaveTokenHarness();
+    let resolvePost!: (v: any) => void;
+    h.setResponse('/api/whatsapp/numbers/1/token', () => new Promise((resolve) => { resolvePost = resolve; }));
+    h.setResponse('/api/whatsapp/numbers', { numbers: [{ id: 1, hasToken: true }] });
+    const { el } = h.button('secret-token');
+
+    const first = h.save(el);
+    const second = h.save(el);
+    expect(h.calls.filter((c) => c.url === '/api/whatsapp/numbers/1/token')).toHaveLength(1);
+    expect(el.disabled).toBe(true);
+    expect(el.textContent).toBe('Saving…');
+    expect(el.attrs['aria-busy']).toBe('true');
+
+    resolvePost({ ok: true });
+    await Promise.all([first, second]);
+    expect(el.disabled).toBe(false);
+    expect(el.textContent).toBe('Save Token');
+    expect(el.attrs['aria-busy']).toBeUndefined();
+  });
+
+  it('does not clear the input on failure and maps database errors safely', async () => {
+    const h = loadSaveTokenHarness();
+    const error: any = new Error('raw database detail');
+    error.status = 500;
+    error.code = 'whatsapp_token_db_error';
+    h.setResponse('/api/whatsapp/numbers/1/token', error);
+    const { el, input } = h.button('keep-this-token');
+
+    await h.save(el);
+
+    expect(input.value).toBe('keep-this-token');
+    expect(el.disabled).toBe(false);
+    expect(h.state.toasts.at(-1)).toEqual([expect.stringContaining('database error'), 'error']);
+  });
+
+  it('successful save force-refreshes numbers and clears the input only after hasToken is true', async () => {
+    const h = loadSaveTokenHarness();
+    h.setResponse('/api/whatsapp/numbers/1/token', { ok: true });
+    h.setResponse('/api/whatsapp/numbers', { numbers: [{ id: 1, hasToken: true }] });
+    const { el, input } = h.button('secret-token');
+
+    await h.save(el);
+
+    expect(h.loadWhatsAppNumbers).toHaveBeenCalledWith({ force: true });
+    expect(input.value).toBe('');
+    expect(h.state.toasts.at(-1)).toEqual([expect.stringContaining('saved securely'), 'success']);
+  });
+
+  it('timeout checks safe hasToken status and clears input only when persistence is confirmed', async () => {
+    const h = loadSaveTokenHarness();
+    const timeout: any = new Error('The request took too long.');
+    timeout.code = 'request_timeout';
+    timeout.category = 'timeout';
+    h.setResponse('/api/whatsapp/numbers/1/token', timeout);
+    h.setResponse('/api/whatsapp/numbers', { numbers: [{ id: 1, hasToken: true }] });
+    const { el, input } = h.button('timeout-token');
+
+    await h.save(el);
+
+    const statusCall = h.calls.find((c) => c.url === '/api/whatsapp/numbers');
+    expect(statusCall?.options.timeoutMs).toBe(15000);
+    expect(input.value).toBe('');
+    expect(h.state.toasts.at(-1)[0]).toContain('timed out');
+    expect(h.state.toasts.at(-1)[0]).toContain('confirmed');
+  });
+
+  it('timeout with hasToken false preserves the input and reports uncertain persistence', async () => {
+    const h = loadSaveTokenHarness();
+    const timeout: any = new Error('The request took too long.');
+    timeout.code = 'request_timeout';
+    h.setResponse('/api/whatsapp/numbers/1/token', timeout);
+    h.setResponse('/api/whatsapp/numbers', { numbers: [{ id: 1, hasToken: false }] });
+    const { el, input } = h.button('uncertain-token');
+
+    await h.save(el);
+
+    expect(input.value).toBe('uncertain-token');
+    expect(h.state.toasts.at(-1)).toEqual([expect.stringContaining('persistence is uncertain'), 'error']);
+    expect(el.disabled).toBe(false);
+  });
+
+  it('successful POST but fresh refresh confirms hasToken false preserves input and does not claim success', async () => {
+    const h = loadSaveTokenHarness();
+    h.setResponse('/api/whatsapp/numbers/1/token', { ok: true });
+    h.setResponse('/api/whatsapp/numbers', { numbers: [{ id: 1, hasToken: false }] });
+    const { el, input } = h.button('keep-me');
+
+    await h.save(el);
+
+    expect(h.loadWhatsAppNumbers).toHaveBeenCalledWith({ force: true });
+    expect(input.value).toBe('keep-me');
+    expect(h.state.toasts.at(-1)?.[1]).toBe('error');
+    expect(h.state.toasts.at(-1)?.[0]).toContain('did not confirm the token is saved');
+    expect(h.state.toasts.at(-1)?.[0]).not.toContain('saved securely');
+  });
+
+  it('successful POST followed by failed refresh preserves input and reports status unconfirmed (no Missing claim)', async () => {
+    const h = loadSaveTokenHarness();
+    h.setResponse('/api/whatsapp/numbers/1/token', { ok: true });
+    h.setLoadNumbersImpl(async () => { throw new Error('network down'); });
+    const { el, input } = h.button('keep-me-too');
+
+    await h.save(el);
+
+    expect(input.value).toBe('keep-me-too');
+    expect(h.state.toasts.at(-1)?.[1]).toBe('error');
+    expect(h.state.toasts.at(-1)?.[0]).toContain('status could not be confirmed');
+    expect(h.state.toasts.at(-1)?.[0]).not.toContain('Missing');
+    expect(el.disabled).toBe(false);
+    expect(el.textContent).toBe('Save Token');
+  });
+
+  it('successful POST followed by stale/null refresh preserves input and allows safe refresh without resubmitting token', async () => {
+    const h = loadSaveTokenHarness();
+    h.setResponse('/api/whatsapp/numbers/1/token', { ok: true });
+    h.setLoadNumbersImpl(async () => null);
+    const { el, input } = h.button('keep-me-null');
+
+    await h.save(el);
+
+    expect(h.calls.filter((c) => c.url === '/api/whatsapp/numbers/1/token')).toHaveLength(1);
+    expect(input.value).toBe('keep-me-null');
+    expect(h.state.toasts.at(-1)?.[0]).toContain('status could not be confirmed');
+    expect(h.state.toasts.at(-1)?.[0]).not.toContain('Missing');
+    expect(el.disabled).toBe(false);
+  });
+});

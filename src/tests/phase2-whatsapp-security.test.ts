@@ -6,6 +6,7 @@ import { employees } from '../db/employees';
 import { customers } from '../db/customers';
 import { whatsappConversations } from '../db/whatsapp-conversations';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
+import { activity } from '../db/activity';
 import { whatsappInbox } from '../db/whatsapp-inbox';
 import * as whatsappService from '../services/whatsapp';
 import { isWhatsAppAutoReplyAllowed } from '../services/whatsapp-webhook-processor';
@@ -169,5 +170,88 @@ describe('Phase 2 WhatsApp security', () => {
     const salesAgent = request.agent(app);
     await salesAgent.post('/api/admin/employee-login').send({ email: 'sales-token@example.com', password: 'a-long-test-password-123' }).expect(200);
     await salesAgent.post(`/api/whatsapp/numbers/${number.id}/token`).send({ accessToken: 'x' }).expect(403);
+  });
+
+  it('token save performs one number lookup and no post-UPDATE read-back', async () => {
+    process.env.WA_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('hex');
+    process.env.WA_TOKEN_ENCRYPTION_KEY_ID = 'test';
+    const owner = await ownerAgent();
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-token-count', displayNumber: '+250700009998' });
+    const getSpy = vi.spyOn(employeeWhatsAppNumbers, 'get');
+
+    const res = await owner.post(`/api/whatsapp/numbers/${number.id}/token`)
+      .send({ accessToken: 'count-check-token' }).expect(200);
+
+    // One lookup for the pre-read; the DB helper no longer calls this after UPDATE.
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(res.body.number.hasToken).toBe(true);
+  });
+
+  it('never logs or returns token material and emits safe lifecycle phases', async () => {
+    process.env.WA_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('hex');
+    process.env.WA_TOKEN_ENCRYPTION_KEY_ID = 'test';
+    const token = 'super-secret-token-log-check';
+    const owner = await ownerAgent();
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-token-logs', displayNumber: '+250700009997' });
+
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await owner.post(`/api/whatsapp/numbers/${number.id}/token`)
+      .send({ accessToken: token }).expect(200);
+
+    const logged = [...info.mock.calls, ...error.mock.calls]
+      .map((call) => call.map(String).join(' ')).join('\n');
+    expect(logged).not.toContain(token);
+    expect(JSON.stringify(res.body)).not.toContain(token);
+
+    const phases = info.mock.calls
+      .map((call) => String(call[1] || ''))
+      .filter((line) => line.includes('"scope":"whatsapp_token_save"'))
+      .map((line) => JSON.parse(line).phase as string);
+    for (const phase of ['received', 'authorized', 'number_loaded', 'encrypted', 'updated', 'responded']) {
+      expect(phases).toContain(phase);
+    }
+    expect(phases.indexOf('encrypted')).toBeLessThan(phases.indexOf('updated'));
+  });
+
+  it('returns a safe error when the token UPDATE fails', async () => {
+    process.env.WA_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('hex');
+    process.env.WA_TOKEN_ENCRYPTION_KEY_ID = 'test';
+    const owner = await ownerAgent();
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-token-db-fail', displayNumber: '+250700009996' });
+    vi.spyOn(sql, 'run').mockRejectedValueOnce(new Error('database unavailable'));
+
+    const res = await owner.post(`/api/whatsapp/numbers/${number.id}/token`)
+      .send({ accessToken: 'db-failure-token' }).expect(500);
+
+    expect(res.body.code).toBe('whatsapp_token_db_error');
+    expect(JSON.stringify(res.body)).not.toContain('db-failure-token');
+  });
+
+  it('does not report success when the UPDATE affects no row', async () => {
+    process.env.WA_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('hex');
+    process.env.WA_TOKEN_ENCRYPTION_KEY_ID = 'test';
+    const owner = await ownerAgent();
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-token-zero-row', displayNumber: '+250700009995' });
+    vi.spyOn(sql, 'run').mockResolvedValueOnce({ changes: 0, lastInsertRowid: 0 } as any);
+
+    const res = await owner.post(`/api/whatsapp/numbers/${number.id}/token`)
+      .send({ accessToken: 'zero-row-token' }).expect(404);
+
+    expect(res.body.error).toBe('WhatsApp number not found');
+    expect(JSON.stringify(res.body)).not.toContain('zero-row-token');
+  });
+
+  it('does not wait for audit logging before responding', async () => {
+    process.env.WA_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('hex');
+    process.env.WA_TOKEN_ENCRYPTION_KEY_ID = 'test';
+    const owner = await ownerAgent();
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-token-audit', displayNumber: '+250700009994' });
+    vi.spyOn(activity, 'log').mockReturnValue(new Promise<never>(() => {}));
+
+    const res = await owner.post(`/api/whatsapp/numbers/${number.id}/token`)
+      .send({ accessToken: 'audit-nonblocking-token' }).expect(200);
+
+    expect(res.body.number.hasToken).toBe(true);
   });
 });
