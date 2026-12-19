@@ -5,7 +5,7 @@ import { sql } from '../db/connection';
 import { employees } from '../db/employees';
 import { customers } from '../db/customers';
 import { whatsappConversations } from '../db/whatsapp-conversations';
-import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
+import { employeeWhatsAppNumbers, isNumberReadyForCloudApi, numberRegistrationState } from '../db/employee-whatsapp-numbers';
 import { activity } from '../db/activity';
 import { whatsappInbox } from '../db/whatsapp-inbox';
 import * as whatsappService from '../services/whatsapp';
@@ -89,6 +89,31 @@ describe('Phase 2 WhatsApp security', () => {
     const resolved = await resolveWhatsAppSenderForPhoneNumberId('meta-num-3');
     expect(resolved.ok).toBe(false);
     if (!resolved.ok) expect(resolved.code).toBe('whatsapp_number_token_missing');
+  });
+
+  it('treats connected+verified but unregistered numbers as not ready (no false ready)', async () => {
+    const number = await employeeWhatsAppNumbers.create({ employeeId: null, phoneNumberId: 'meta-stuck-1', displayNumber: '+250788894441' });
+    await employeeWhatsAppNumbers.markVerified(number.id);
+    await employeeWhatsAppNumbers.markConnected(number.id);
+    // cloud_api_registered remains false (inconsistent/stuck row)
+    const stored = await employeeWhatsAppNumbers.get(number.id);
+    expect(stored).toBeTruthy();
+    expect(isNumberReadyForCloudApi(stored!)).toBe(false);
+    expect(numberRegistrationState(stored!)).toBe('verified');
+
+    const resolved = await resolveWhatsAppSenderForPhoneNumberId('meta-stuck-1');
+    expect(resolved.ok).toBe(false);
+    if (!resolved.ok) {
+      expect(resolved.status).toBe(409);
+      expect(resolved.code).toBe('whatsapp_number_not_ready');
+      expect(resolved.details).toMatchObject({
+        phoneNumberId: 'meta-stuck-1',
+        connectionStatus: 'connected',
+        verificationStatus: 'verified',
+        cloudApiRegistered: false,
+        registrationState: 'verified',
+      });
+    }
   });
 
   it('D11: withholds AI auto-reply for another seller personal number and audits it', async () => {

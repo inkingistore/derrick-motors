@@ -10,6 +10,7 @@
 import {
   employeeWhatsAppNumbers,
   isNumberReadyForCloudApi,
+  numberRegistrationState,
   type EmployeeWhatsAppNumber,
 } from '../db/employee-whatsapp-numbers';
 import { activity } from '../db/activity';
@@ -97,7 +98,7 @@ export async function resolveWhatsAppSenderForPhoneNumberId(
         connectionStatus: number.connectionStatus,
         verificationStatus: number.verificationStatus,
         cloudApiRegistered: number.cloudApiRegistered,
-        registrationState: number.connectionStatus === 'connected' && number.verificationStatus === 'verified' && number.cloudApiRegistered ? 'ready' : (number.verificationStatus === 'verified' && number.cloudApiRegistered ? 'registered' : number.verificationStatus === 'verified' ? 'verified' : 'local'),
+        registrationState: numberRegistrationState(number),
       },
     };
   }

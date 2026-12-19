@@ -744,7 +744,14 @@ whatsappRouter.post('/numbers/:id/register', requireAdmin, async (req, res) => {
   const number = await employeeWhatsAppNumbers.get(id);
   if (!number) return res.status(404).json({ error: 'WhatsApp number not found' });
   // A number can only be registered for the Cloud API after Meta verification.
-  if (numberRegistrationState(number) !== 'verified') return res.status(409).json({ error: 'Verify the number with Meta before registering it for the Cloud API' });
+  // Allow recovery when verified but not Cloud-API-registered (including
+  // inconsistent connected-but-unregistered rows).
+  if (number.verificationStatus !== 'verified') {
+    return res.status(409).json({ error: 'Verify the number with Meta before registering it for the Cloud API' });
+  }
+  if (number.cloudApiRegistered) {
+    return res.status(409).json({ error: 'This number is already registered for the Cloud API. Do not register it again; connect it if needed.' });
+  }
   // Prevent reusing a phoneNumberId that belongs to another row.
   const existing = await employeeWhatsAppNumbers.getByPhoneNumberId(number.phoneNumberId);
   if (existing && existing.id !== id) return res.status(409).json({ error: 'This Meta Phone Number ID is already registered' });

@@ -27,8 +27,12 @@ export type WhatsAppNumberRegistrationState = 'local' | 'verified' | 'registered
 
 /** UI-facing stage label for a number row. */
 export function numberRegistrationState(number: EmployeeWhatsAppNumber): WhatsAppNumberRegistrationState {
-  if (number.connectionStatus === 'connected') return 'ready';
+  // "Ready" means actually sendable via Cloud API (all three required).
+  if (isNumberReadyForCloudApi(number)) return 'ready';
+  // Registered for Cloud API but not yet connected in CRM.
   if (number.cloudApiRegistered) return 'registered';
+  // Verified (including inconsistent connected-but-unregistered rows) so the
+  // owner can complete/recover Cloud API registration without silent substitution.
   if (number.verificationStatus === 'verified') return 'verified';
   return 'local';
 }

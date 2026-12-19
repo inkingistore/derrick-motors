@@ -4095,6 +4095,11 @@ async function loadWhatsAppConversation(id, options = {}) {
         if (meta) {
             const parts = [];
             if (conv.customerPhone) parts.push('<span><i class="fas fa-phone"></i> ' + escapeHtml(conv.customerPhone) + '</span>');
+            if (conv.phoneNumberId) {
+                const waNum = Array.isArray(waNumbersCache?.numbers) ? waNumbersCache.numbers.find((n) => String(n.phoneNumberId || '') === String(conv.phoneNumberId)) : null;
+                const senderLabel = waNum?.displayNumber ? (waNum.displayNumber + ' (ID: ' + String(conv.phoneNumberId) + ')') : ('ID: ' + String(conv.phoneNumberId));
+                parts.push('<span><i class="fas fa-hashtag"></i> Sender WA: ' + escapeHtml(senderLabel) + '</span>');
+            }
             parts.push('<span><i class="fas fa-' + (conv.handlingMode === 'human' ? 'user-check' : 'robot') + '"></i> ' + (conv.handlingMode === 'human' ? 'Human handling' : 'AI handling') + '</span>');
             parts.push('<span><i class="fas fa-user-tag"></i> ' + escapeHtml(conv.assignedEmployeeName || 'Unassigned') + '</span>');
             parts.push('<span><i class="fas fa-clock"></i> 24-hour window</span>');
@@ -4178,7 +4183,18 @@ async function sendWhatsAppReply() {
         await loadWhatsAppConversations({ silent: true });
         loadWhatsAppInbox().catch(()=>{});
     } catch (err) {
-        showToast(err.message || 'Could not send WhatsApp reply', 'error');
+        const code = err?.code || err?.data?.code;
+        if (code === 'whatsapp_number_not_ready') {
+            const d = (err && typeof err.data === 'object' && err.data) ? err.data : err;
+            const missing = [];
+            if (String(d.verificationStatus || '') !== 'verified') missing.push('Meta verification');
+            if (d.cloudApiRegistered !== true) missing.push('Cloud API registration');
+            if (String(d.connectionStatus || '') !== 'connected') missing.push('connection');
+            const id = d.phoneNumberId ? (' (Phone ID: ' + String(d.phoneNumberId) + ')') : '';
+            showToast('Cannot send' + id + ': ' + (missing.length ? 'missing ' + missing.join(', ') : 'number is not ready for Cloud API') + '.', 'error');
+        } else {
+            showToast(err.message || 'Could not send WhatsApp reply', 'error');
+        }
     } finally {
         if (btn) btn.disabled = false;
         input?.focus();
@@ -4204,7 +4220,18 @@ async function sendWhatsAppTemplateReply() {
         await loadWhatsAppConversation(selectedWhatsAppConversation, { silent: true, persist: false });
         await loadWhatsAppConversations({ silent: true });
     } catch (err) {
-        showToast(err.message || 'Could not send template', 'error');
+        const code = err?.code || err?.data?.code;
+        if (code === 'whatsapp_number_not_ready') {
+            const d = (err && typeof err.data === 'object' && err.data) ? err.data : err;
+            const missing = [];
+            if (String(d.verificationStatus || '') !== 'verified') missing.push('Meta verification');
+            if (d.cloudApiRegistered !== true) missing.push('Cloud API registration');
+            if (String(d.connectionStatus || '') !== 'connected') missing.push('connection');
+            const id = d.phoneNumberId ? (' (Phone ID: ' + String(d.phoneNumberId) + ')') : '';
+            showToast('Cannot send template' + id + ': ' + (missing.length ? 'missing ' + missing.join(', ') : 'number is not ready for Cloud API') + '.', 'error');
+        } else {
+            showToast(err.message || 'Could not send template', 'error');
+        }
     } finally {
         if (btn) btn.disabled = false;
     }
@@ -4303,10 +4330,11 @@ function renderWhatsAppNumbers(numbers, employees) {
     const waStateLabels = { local: 'Locally saved', verified: 'Meta verified', registered: 'Cloud API registered', ready: 'Connected and ready' };
     list.innerHTML = numbers.length ? numbers.map(n => {
         const id = Number(n.id);
-        const state = n.registrationState || (n.connectionStatus === 'connected' ? 'ready' : (n.cloudApiRegistered ? 'registered' : (n.verificationStatus === 'verified' ? 'verified' : 'local')));
-        const verificationStatus = String(n.verificationStatus || (state === 'local' ? 'pending' : 'verified'));
-        const cloudRegistered = !!n.cloudApiRegistered || state === 'registered' || state === 'ready';
-        const connected = String(n.connectionStatus || '') === 'connected' && state === 'ready';
+        const verificationStatus = String(n.verificationStatus || 'unverified');
+        const cloudRegistered = n.cloudApiRegistered === true;
+        const connectionStatus = String(n.connectionStatus || 'disconnected');
+        const readyForSending = connectionStatus === 'connected' && verificationStatus === 'verified' && cloudRegistered;
+        const state = n.registrationState || (readyForSending ? 'ready' : (cloudRegistered ? 'registered' : (verificationStatus === 'verified' ? 'verified' : 'local')));
         const hasToken = !!n.hasToken;
         const actions = [];
         if (state === 'local') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + id + '">Verify with Meta</button>');
@@ -4321,7 +4349,7 @@ function renderWhatsAppNumbers(numbers, employees) {
             +   '<div class="row-meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'
             +     statusPill(verificationStatus === 'verified', 'Meta verification: ' + (verificationStatus === 'verified' ? 'Verified' : verificationStatus))
             +     statusPill(cloudRegistered, 'Cloud API: ' + (cloudRegistered ? 'Registered' : 'Not registered'))
-            +     statusPill(connected, 'Connection: ' + (connected ? 'Connected' : (n.connectionStatus || 'disconnected')))
+            +     statusPill(readyForSending, 'Connection: ' + (readyForSending ? 'Connected and ready' : (connectionStatus === 'connected' ? 'Connected (not ready for sending)' : connectionStatus)))
             +     statusPill(hasToken, 'Token: ' + (hasToken ? 'Available' : 'Missing'))
             +   '</div>'
             +   '<div class="muted small" style="margin-top:6px">Overall: ' + escapeHtml(waStateLabels[state] || state) + '. Token value is never shown.</div>'
