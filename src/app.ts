@@ -42,6 +42,8 @@ import { ensureVehicleRequestSchema } from './db/vehicle-request-schema';
 import { ensureContractSchema } from './db/contract-schema';
 import { ownerApprovalsRouter } from './routes/owner-approvals';
 import { showroomPartnershipsRouter } from './routes/showroom-partnerships';
+import { notificationsRouter } from './routes/notifications';
+import { ensureNotificationsSchema } from './db/notifications-schema';
 
 /**
  * The old `.html` addresses are the same content as the clean URLs. A 301 tells
@@ -113,12 +115,16 @@ export function createApp(): Express {
 
   // Parse JSON and URL-encoded bodies. The raw bytes are kept for the WhatsApp
   // webhook, whose `X-Hub-Signature-256` is an HMAC over exactly those bytes.
+  // Meta history chunks can be several MB, so only the webhook route gets a
+  // higher bounded limit; every other JSON route stays at 512kb.
+  const captureRawBody = (req: Request, _res: Response, buf: Buffer) => {
+    (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+  };
+  app.use('/api/whatsapp/webhook', express.json({ limit: '4mb', verify: captureRawBody }));
   app.use(
     express.json({
       limit: '512kb',
-      verify: (req, _res, buf) => {
-        (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-      },
+      verify: captureRawBody,
     })
   );
   app.use(express.urlencoded({ extended: true }));
@@ -219,6 +225,7 @@ export function createApp(): Express {
   // CRM then creates the shared activity_events table before requests are served.
   ensureCustomerSchema();
   ensureEmployeeSchema();
+  ensureNotificationsSchema();
   ensureWorkSchema();
   ensureWhatsAppSchema();
   ensureBrokerApplicationSchema();
@@ -234,6 +241,7 @@ app.use('/api/contracts', contractsRouter);
   app.use('/api/reports', reportsRouter);
   app.use('/api/owner-approvals', ownerApprovalsRouter);
   app.use('/api/showroom-partnerships', showroomPartnershipsRouter);
+  app.use('/api/notifications', notificationsRouter);
   app.use('/api/cron', cronRouter);
   app.use('/api/health', healthRouter);
 

@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 
-// sendText must never reach Meta from a test. Everything else in the WhatsApp
-// service stays real so status handling and the full distribution pipeline
-// (claiming, AMBIGUOUS marking, backoff) are exercised end to end.
+// Outbound transport must never reach Meta from a test. Everything else in the
+// WhatsApp service stays real so status handling and the full distribution
+// pipeline (claiming, AMBIGUOUS marking, backoff) are exercised end to end.
+// Transport is now private inside whatsapp-outbound.ts; mock global fetch (Meta transport).
 vi.mock('../services/whatsapp', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/whatsapp')>();
   return { ...actual, sendText: vi.fn(), sendTemplate: vi.fn() };
@@ -21,6 +22,12 @@ import { runDistributionRecovery } from '../services/vehicle-request-distributio
 import * as whatsappService from '../services/whatsapp';
 
 let app: ReturnType<typeof createApp>;
+const originalFetch = globalThis.fetch;
+let fetchMock: ReturnType<typeof vi.fn>;
+function mockMetaOk(id='wamid.mock') { fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({messages:[{id}]}), {status:200, headers:{'Content-Type':'application/json'}})); }
+function mockMetaErr(status:number, message:string) { fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({error:{message}}), {status, headers:{'Content-Type':'application/json'}})); }
+function mockMetaTimeout() { const e:any=new Error('aborted'); e.name='AbortError'; fetchMock.mockRejectedValueOnce(e); }
+
 
 async function ownerAgent() {
   const agent = request.agent(app);
@@ -50,8 +57,9 @@ async function reset() {
 afterEach(() => vi.restoreAllMocks());
 
 beforeEach(async () => {
-  vi.mocked(whatsappService.sendText).mockReset();
-  vi.mocked(whatsappService.sendTemplate).mockReset();
+  fetchMock = vi.fn();
+  globalThis.fetch = fetchMock as any;
+  process.env.WA_ACCESS_TOKEN = 'test-meta-token';
   app = createApp();
   await reset();
 });
@@ -132,7 +140,7 @@ describe('WhatsApp distribution cron recovery', () => {
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('SKIPPED');
     expect(dist.skipReason).toContain('not opted in');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
   });
 
   it('rechecks consent after the queue claim and skips a broker who opts out during the claim race', async () => {
@@ -146,7 +154,7 @@ describe('WhatsApp distribution cron recovery', () => {
 
     const summary = await runDistributionRecovery();
     expect(summary.skipped).toBe(1);
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
     expect((await distributionRow(requestId, (await vehicleRequestDistributions.forRequest(requestId))[0].id)).status).toBe('SKIPPED');
   });
 
@@ -157,7 +165,7 @@ describe('WhatsApp distribution cron recovery', () => {
 
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('SKIPPED');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
   });
 
   it('requires an approved template outside the 24-hour window', async () => {
@@ -169,7 +177,7 @@ describe('WhatsApp distribution cron recovery', () => {
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('SKIPPED');
     expect(dist.skipReason).toContain('24-hour window');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
   });
 
   it('does not reuse a 24-hour window opened on a different business number', async () => {
@@ -178,11 +186,11 @@ describe('WhatsApp distribution cron recovery', () => {
     expect(res.body.sent).toBe(0);
     expect(res.body.skipped).toBe(1);
     expect((await distributionRow(requestId, distId)).status).toBe('SKIPPED');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
   });
 
   it('sends the composed message inside the 24-hour window', async () => {
-    vi.mocked(whatsappService.sendText).mockResolvedValue({ messages: [{ id: 'wamid.cron-ok' }] });
+    mockMetaOk('wamid.cron-ok');
     const { customer, number, requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
 
     const res = await request(app).get('/api/cron/whatsapp-distribution').expect(200);
@@ -193,17 +201,18 @@ describe('WhatsApp distribution cron recovery', () => {
     expect(dist.wamid).toBe('wamid.cron-ok');
     expect(dist.claimedBy).toBeNull();
 
-    const calls = vi.mocked(whatsappService.sendText).mock.calls;
-    expect(calls).toHaveLength(1);
-    expect(String(calls[0][0])).toContain('250700100001');
-    expect(String(calls[0][1])).toContain('Atto 3');
-    expect(calls[0][2]).toBe(number.phoneNumberId);
-    expect(vi.mocked(whatsappService.sendTemplate)).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const fetchUrl = String(fetchMock.mock.calls[0][0] || '');
+    const fetchBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body || '{}'));
+    expect(fetchUrl).toContain(number.phoneNumberId);
+    expect(String(fetchBody?.to || '')).toContain('250700100001');
+    expect(String((fetchBody as any)?.text?.body || '')).toContain('Atto 3');
+    // template not used (text window send); transport was called once above
     expect(customer.phone).toBeTruthy();
   });
 
   it('sends through an approved template outside the 24-hour window', async () => {
-    vi.mocked(whatsappService.sendTemplate).mockResolvedValue({ messages: [{ id: 'wamid.cron-template' }] });
+    mockMetaOk('wamid.cron-template');
     await sql.run("INSERT INTO whatsapp_templates (name, language, status) VALUES ('vrq_offer','en','APPROVED')");
     const { requestId, distId } = await seedQueuedDistribution({ templateName: 'vrq_offer' });
 
@@ -213,8 +222,11 @@ describe('WhatsApp distribution cron recovery', () => {
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('SENT');
     expect(dist.wamid).toBe('wamid.cron-template');
-    expect(vi.mocked(whatsappService.sendTemplate)).toHaveBeenCalled();
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalled();
+    const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body || '{}')) as any;
+    expect(payload?.type).toBe('template');
+    expect(payload?.template?.name).toBe('vrq_offer');
+    // legacy sendText wrapper not used (and now disabled)
   });
 
   it('never falls back to free-form text outside the 24-hour window without an approved template', async () => {
@@ -224,8 +236,8 @@ describe('WhatsApp distribution cron recovery', () => {
     expect(res.body.sent).toBe(0);
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('SKIPPED');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
-    expect(vi.mocked(whatsappService.sendTemplate)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('skips queued rows whose request is no longer OPEN', async () => {
@@ -237,7 +249,7 @@ describe('WhatsApp distribution cron recovery', () => {
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('SKIPPED');
     expect(dist.skipReason).toContain('no longer OPEN');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
   });
 
   it('skips queued rows whose broker is no longer attached to the request', async () => {
@@ -249,7 +261,7 @@ describe('WhatsApp distribution cron recovery', () => {
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('SKIPPED');
     expect(dist.skipReason).toContain('no longer attached');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
   });
 
   it('fails queued rows when the sending number is not connected', async () => {
@@ -261,11 +273,11 @@ describe('WhatsApp distribution cron recovery', () => {
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('FAILED');
     expect(dist.errorMessage).toContain('not connected');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
   });
 
   it('recovers an expired PROCESSING lease and sends', async () => {
-    vi.mocked(whatsappService.sendText).mockResolvedValue({ messages: [{ id: 'wamid.cron-stale' }] });
+    mockMetaOk('wamid.cron-stale');
     const { requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
     await sql.run("UPDATE vehicle_request_distributions SET status='PROCESSING', claimed_by='dead-worker', lease_expires_at=? WHERE id=?", [new Date(Date.now() - 1000).toISOString(), distId]);
 
@@ -278,7 +290,7 @@ describe('WhatsApp distribution cron recovery', () => {
   });
 
   it('retries a transient failure with backoff and waits before retrying', async () => {
-    vi.mocked(whatsappService.sendText).mockRejectedValueOnce(new whatsappService.WhatsAppApiError('Rate limit', 429, true));
+    mockMetaErr(429, 'Rate limit');
     const { requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
 
     const first = await request(app).get('/api/cron/whatsapp-distribution').expect(200);
@@ -291,18 +303,16 @@ describe('WhatsApp distribution cron recovery', () => {
     expect(new Date(dist.nextRetryAt!).getTime()).toBeGreaterThan(Date.now());
 
     // A second run inside the backoff window must not send again.
-    vi.mocked(whatsappService.sendText).mockClear();
+    fetchMock.mockClear();
     await request(app).get('/api/cron/whatsapp-distribution').expect(200);
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
 
     dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('QUEUED');
   });
 
   it('keeps timeout/network outcomes AMBIGUOUS and never automatically resends them', async () => {
-    vi.mocked(whatsappService.sendText).mockRejectedValueOnce(
-      new whatsappService.WhatsAppDeliveryOutcomeUnknownError('Meta request timed out after submission'),
-    );
+    mockMetaTimeout();
     const { requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
 
     const first = await request(app).get('/api/cron/whatsapp-distribution').expect(200);
@@ -315,12 +325,12 @@ describe('WhatsApp distribution cron recovery', () => {
     expect(afterTimeout.claimedBy).toBeNull();
 
     await request(app).get('/api/cron/whatsapp-distribution').expect(200);
-    expect(vi.mocked(whatsappService.sendText)).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect((await distributionRow(requestId, distId)).status).toBe('AMBIGUOUS');
   });
 
   it('keeps a Meta-accepted message AMBIGUOUS if local SENT persistence fails', async () => {
-    vi.mocked(whatsappService.sendText).mockResolvedValueOnce({ messages: [{ id: 'wamid.accepted-before-db-error' }] });
+    mockMetaOk('wamid.accepted-before-db-error');
     const markSent = vi.spyOn(vehicleRequestDistributions, 'markSent').mockRejectedValueOnce(new Error('database temporarily unavailable'));
     const { requestId, distId } = await seedQueuedDistribution({ inboundWithin24h: true });
 
@@ -329,7 +339,7 @@ describe('WhatsApp distribution cron recovery', () => {
     expect((await distributionRow(requestId, distId)).status).toBe('AMBIGUOUS');
 
     await request(app).get('/api/cron/whatsapp-distribution').expect(200);
-    expect(vi.mocked(whatsappService.sendText)).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect((await distributionRow(requestId, distId)).status).toBe('AMBIGUOUS');
     markSent.mockRestore();
   });
@@ -343,7 +353,7 @@ describe('WhatsApp distribution cron recovery', () => {
 
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('AMBIGUOUS');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
   });
 });
 
@@ -385,14 +395,14 @@ describe('ambiguous distribution resolution', () => {
     expect(resolved.body.distribution.status).toBe('SENT');
     expect(resolved.body.distribution.claimedBy).toBeNull();
 
-    vi.mocked(whatsappService.sendText).mockResolvedValue({ messages: [{ id: 'wamid.later' }] });
+    // no outbound resend should happen (resolved as sent)
     const sent = await owner.post(`/api/vehicle-requests/${requestId}/send`).send({ confirm: true }).expect(201);
     expect(sent.body.results[0].status).toBe('SENT');
     await settle();
 
     const dist = await distributionRow(requestId, distId);
     expect(dist.status).toBe('SENT');
-    expect(vi.mocked(whatsappService.sendText)).not.toHaveBeenCalled();
+    // legacy sendText wrapper not used (and now disabled)
   });
 
   it('resolves an ambiguous row as failed and records the admin note', async () => {

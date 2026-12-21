@@ -3626,6 +3626,10 @@ let waConversationSearch = '';
 let waConversationOffset = 0;
 const waConversationPageSize = 50;
 let waConversationsCache = [];
+let waConversationsHasMore = true;
+let waConversationsLoadingMore = false;
+let waConversationsObserver = null;
+let waConversationsSentinel = null;
 let waLastConversationsSignature = '';
 let waLastThreadSignature = '';
 let waThreadRefreshToken = 0;
@@ -3869,6 +3873,11 @@ function whatsAppConversationRowInner(c) {
 function renderWhatsAppConversations(conversations) {
     const list = $('#waConversationList');
     if (!list) return;
+    // Remove any stale non-conversation nodes except the sentinel (we'll re-append it).
+    for (const child of [...list.children]) {
+        if (child.id === 'waConversationSentinel') continue;
+        if (!child.matches('[data-wa-conversation]')) child.remove();
+    }
     const seen = new Set();
     for (const c of conversations) {
         const id = Number(c.id); seen.add(id);
@@ -3890,11 +3899,21 @@ function renderWhatsAppConversations(conversations) {
         list.appendChild(row);
     }
     for (const child of [...list.children]) {
+        if (child.id === 'waConversationSentinel') continue;
         if (!child.matches('[data-wa-conversation]') || !seen.has(Number(child.dataset.waConversation))) child.remove();
     }
     if (!conversations.length) {
-        list.innerHTML = whatsAppEmptyState('fa-comments', 'No conversations found', waConversationSearch || waConversationFilter !== 'all' ? 'Try a different search or filter.' : 'Conversations appear when a customer messages WhatsApp. Sales users only see customers explicitly attributed to them as original source; owner/support can review unattributed chats.');
+        // Keep the sentinel (hidden) but show a compact empty state.
+        for (const child of [...list.children]) {
+            if (child.id !== 'waConversationSentinel') child.remove();
+        }
+        const empty = document.createElement('div');
+        empty.className = 'wa-list-empty';
+        const filtering = !!(waConversationSearch || waConversationFilter !== 'all' || waLabelFilterId);
+        empty.innerHTML = '<i class="fas fa-comments" aria-hidden="true"></i><span>' + escapeHtml(filtering ? 'No conversations match this filter.' : 'No conversations yet.') + '</span>';
+        list.appendChild(empty);
     }
+    if (waConversationsSentinel) list.appendChild(waConversationsSentinel);
     list.dataset.waRendered = '1';
 }
 function renderWhatsAppConversationView() {
@@ -3912,44 +3931,120 @@ function renderWhatsAppConversationView() {
     list.scrollTop = previousScroll;
     return true;
 }
+function waSetConversationLoading(loading) {
+    const el = $('#waConvLoading');
+    if (el) {
+        el.hidden = !loading;
+        el.textContent = loading ? 'Loading conversations...' : '';
+    }
+}
+
+function waEnsureConversationObserver() {
+    const list = $('#waConversationList');
+    if (!list) return;
+    if (waConversationsSentinel && waConversationsSentinel.isConnected) return;
+    waConversationsSentinel = document.createElement('div');
+    waConversationsSentinel.id = 'waConversationSentinel';
+    waConversationsSentinel.className = 'wa-conversation-sentinel';
+    waConversationsSentinel.setAttribute('aria-hidden', 'true');
+    list.appendChild(waConversationsSentinel);
+    if (waConversationsObserver) { try { waConversationsObserver.disconnect(); } catch (_) {} }
+    if (typeof IntersectionObserver === 'undefined') return;
+    waConversationsObserver = new IntersectionObserver((entries) => {
+        const entry = entries[0];
+        if (!entry || !entry.isIntersecting) return;
+        if (waConversationsLoadingMore || !waConversationsHasMore) return;
+        void waLoadMoreConversations();
+    }, { root: list, rootMargin: '180px 0px', threshold: 0 });
+    waConversationsObserver.observe(waConversationsSentinel);
+}
+
+function waMaybeFillConversationViewport() {
+    const list = $('#waConversationList');
+    if (!list || waConversationsLoadingMore || !waConversationsHasMore) return;
+    // If the list has no scrollbar yet (e.g. filters reduced visible rows), load the next page.
+    const scrollable = list.scrollHeight - list.clientHeight > 40;
+    if (!scrollable) void waLoadMoreConversations();
+}
+
+async function waLoadMoreConversations() {
+    if (waConversationsLoadingMore || !waConversationsHasMore) return;
+    waConversationsLoadingMore = true;
+    waSetConversationLoading(true);
+    waConversationOffset += waConversationPageSize;
+    try {
+        await loadWhatsAppConversations({ append: true });
+    } finally {
+        waConversationsLoadingMore = false;
+        waSetConversationLoading(false);
+    }
+}
+
 async function loadWhatsAppConversations(options = {}) {
     const list = $('#waConversationList');
     if (!list) return;
     const silent = options.silent === true;
     const append = options.append === true;
-    const loadToken = ++waConversationListToken;
+    const reset = options.reset === true;
+    // Don't let background refreshes race with an in-flight infinite-scroll append.
+    if (waConversationsLoadingMore && !append && !reset) return;
     const hasRendered = list.dataset.waRendered === '1';
-    if (!hasRendered) list.innerHTML = '<span class="settings-status">Loading conversations...</span>';
+    if (reset) {
+        waConversationOffset = 0;
+        waConversationsHasMore = true;
+        waConversationsCache = [];
+        waLastConversationsSignature = '';
+    }
+    const loadToken = ++waConversationListToken;
+    if (!hasRendered && !append) list.innerHTML = '<span class="settings-status">Loading conversations...</span>';
     try {
         const params = new URLSearchParams();
-        params.set('limit', String(waConversationPageSize));
-        params.set('offset', String(waConversationOffset));
+        if (append) {
+            params.set('limit', String(waConversationPageSize));
+            params.set('offset', String(waConversationOffset));
+        } else {
+            const loadedCount = Math.max(waConversationPageSize, waConversationOffset + waConversationPageSize);
+            params.set('limit', String(Math.min(300, loadedCount)));
+            params.set('offset', '0');
+        }
         const data = await api('/api/whatsapp/conversations?' + params.toString());
         if (loadToken !== waConversationListToken && list.dataset.waRendered === '1') return;
         const incoming = data.conversations || [];
-        if (append && waConversationOffset > 0) {
+        if (append) {
             const seen = new Set(waConversationsCache.map((c) => Number(c.id)));
             for (const c of incoming) { if (!seen.has(Number(c.id))) waConversationsCache.push(c); }
+            if (incoming.length < waConversationPageSize) waConversationsHasMore = false;
+            // If API returned nothing, don't advance offset again on next attempt.
+            if (incoming.length === 0) waConversationsHasMore = false;
         } else {
             waConversationsCache = incoming;
+            // When reloading all loaded-so-far pages, keep hasMore only if we filled the requested window.
+            const requested = Number(params.get('limit') || waConversationPageSize);
+            waConversationsHasMore = incoming.length >= requested && requested < 300;
+            // If we had not loaded more pages yet, normal first page rule.
+            if (waConversationOffset === 0) waConversationsHasMore = incoming.length >= waConversationPageSize;
+            // Ensure offset represents loaded pages boundary for next append.
+            if (waConversationOffset === 0) {
+                // keep at 0; next append will increment
+            } else {
+                // align offset to actual loaded cache size boundary (page-sized)
+                waConversationOffset = Math.max(0, (Math.ceil(waConversationsCache.length / waConversationPageSize) - 1) * waConversationPageSize);
+            }
         }
         renderWhatsAppConversationView();
+        waEnsureConversationObserver();
         selectStoredOrFirstWhatsAppConversation();
-        const prevBtn = $('#waConvPrevBtn');
-        const nextBtn = $('#waConvNextBtn');
         const pageInfo = $('#waConvPageInfo');
-        if (prevBtn) { prevBtn.disabled = waConversationOffset === 0; prevBtn.style.display = 'none'; }
-        if (nextBtn) {
-            nextBtn.disabled = incoming.length < waConversationPageSize;
-            nextBtn.textContent = nextBtn.disabled ? 'No more' : 'Load more';
-        }
         if (pageInfo) pageInfo.textContent = waConversationsCache.length ? ('Showing ' + waConversationsCache.length) : '';
+        waSetConversationLoading(false);
+        waMaybeFillConversationViewport();
     } catch (err) {
         if (append) waConversationOffset = Math.max(0, waConversationOffset - waConversationPageSize);
         if (loadToken !== waConversationListToken) return;
-        if (hasRendered) { if (!silent) showToast(err.message || 'Could not refresh conversations', 'error'); return; }
+        waSetConversationLoading(false);
+        if (hasRendered || append) { if (!silent) showToast(err.message || 'Could not refresh conversations', 'error'); return; }
         list.innerHTML = '<span class="settings-status error">' + escapeHtml(err.message || 'Could not load conversations') + '</span> <button type="button" class="btn-ghost btn-sm" data-wa-conv-retry>Retry</button>';
-        list.querySelector('[data-wa-conv-retry]')?.addEventListener('click', () => loadWhatsAppConversations());
+        list.querySelector('[data-wa-conv-retry]')?.addEventListener('click', () => loadWhatsAppConversations({ reset: true }));
     }
 }
 
@@ -4328,18 +4423,40 @@ function renderWhatsAppNumbers(numbers, employees) {
     }
     if (!list) return;
     const waStateLabels = { local: 'Locally saved', verified: 'Meta verified', registered: 'Cloud API registered', ready: 'Connected and ready' };
+    const waOnboardingLabels = {
+        standalone_cloud_api: 'Standalone Cloud API',
+        business_app_active: 'Business App active',
+        coexistence_onboarding_pending: 'Coexistence pending',
+        coexistence_active: 'Coexistence active',
+        migration_registration_required: 'Registration required',
+        disconnected: 'Disconnected / offboarded',
+        error_needs_owner_action: 'Needs owner review',
+    };
     list.innerHTML = numbers.length ? numbers.map(n => {
         const id = Number(n.id);
         const verificationStatus = String(n.verificationStatus || 'unverified');
         const cloudRegistered = n.cloudApiRegistered === true;
         const connectionStatus = String(n.connectionStatus || 'disconnected');
-        const readyForSending = connectionStatus === 'connected' && verificationStatus === 'verified' && cloudRegistered;
+        const onboardingState = String(n.onboardingState || 'standalone_cloud_api');
+        const standalone = onboardingState === 'standalone_cloud_api';
+        const readyForSending = n.readyForSending === undefined
+            ? (connectionStatus === 'connected' && verificationStatus === 'verified' && cloudRegistered)
+            : n.readyForSending === true;
         const state = n.registrationState || (readyForSending ? 'ready' : (cloudRegistered ? 'registered' : (verificationStatus === 'verified' ? 'verified' : 'local')));
         const hasToken = !!n.hasToken;
+        const waSyncStatus = String(n.coexistenceSyncStatus || 'not_requested');
+        const waSyncLabels = {
+            in_progress: 'History sync in progress',
+            complete: 'History sync complete',
+            declined: 'History sharing declined',
+            needs_owner_action: 'History sync needs review',
+        };
         const actions = [];
-        if (state === 'local') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + id + '">Verify with Meta</button>');
-        if (state === 'verified') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-register="' + id + '">Register for Cloud API</button>');
-        if (state === 'registered') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-connect="' + id + '">Connect</button>');
+        if (standalone) {
+            if (state === 'local') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-verify="' + id + '">Verify with Meta</button>');
+            if (state === 'verified') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-register="' + id + '">Register for Cloud API</button>');
+            if (state === 'registered') actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-connect="' + id + '">Connect</button>');
+        }
         actions.push('<button type="button" class="btn-ghost btn-sm" data-wa-number-edit-waba="' + id + '">Set WABA</button>');
         const statusPill = (ok, label) => '<span class="status-pill ' + (ok ? 'status-active' : 'status-pending') + '">' + escapeHtml(label) + '</span>';
         return '<div class="list-row" style="align-items:flex-start;gap:10px;flex-wrap:wrap">'
@@ -4351,8 +4468,12 @@ function renderWhatsAppNumbers(numbers, employees) {
             +     statusPill(cloudRegistered, 'Cloud API: ' + (cloudRegistered ? 'Registered' : 'Not registered'))
             +     statusPill(readyForSending, 'Connection: ' + (readyForSending ? 'Connected and ready' : (connectionStatus === 'connected' ? 'Connected (not ready for sending)' : connectionStatus)))
             +     statusPill(hasToken, 'Token: ' + (hasToken ? 'Available' : 'Missing'))
+            +     (waSyncStatus !== 'not_requested' ? statusPill(waSyncStatus === 'complete', 'Sync: ' + (waSyncLabels[waSyncStatus] || waSyncStatus)) : '')
+            +     statusPill(onboardingState === 'coexistence_active' || onboardingState === 'standalone_cloud_api', 'Onboarding: ' + (waOnboardingLabels[onboardingState] || onboardingState))
             +   '</div>'
             +   '<div class="muted small" style="margin-top:6px">Overall: ' + escapeHtml(waStateLabels[state] || state) + '. Token value is never shown.</div>'
+            +   (Array.isArray(n.missingSteps) && n.missingSteps.length ? '<div class="muted small" style="margin-top:4px">Missing: ' + escapeHtml(n.missingSteps.join(', ')) + '</div>' : '')
+            +   (n.coexistenceSyncErrorCode ? '<div class="muted small" style="margin-top:4px">Sync error code: ' + escapeHtml(String(n.coexistenceSyncErrorCode)) + '</div>' : '')
             + '</div>'
             + '<div class="row-actions" style="flex-direction:column;align-items:flex-start;gap:8px;min-width:260px">'
             +   '<div style="display:flex;gap:6px;flex-wrap:wrap">' + actions.join('') + '</div>'
@@ -4460,16 +4581,16 @@ if (waDiagnostics && waDiagnosticsToggle) {
 }
 $('#waConversationSearch')?.addEventListener('input', (e) => {
     waConversationSearch = e.target.value;
-    waConversationOffset = 0;
     renderWhatsAppConversationView();
+    waMaybeFillConversationViewport();
 });
 document.querySelectorAll('.wa-filter-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
         document.querySelectorAll('.wa-filter-chip').forEach((b) => b.classList.remove('is-active'));
         btn.classList.add('is-active');
         waConversationFilter = btn.dataset.waFilter || 'all';
-        waConversationOffset = 0;
         renderWhatsAppConversationView();
+        waMaybeFillConversationViewport();
     });
 });
 $('#waSendTemplateBtn')?.addEventListener('click', sendWhatsAppTemplateReply);
@@ -4535,8 +4656,8 @@ $('#waAttachmentInput')?.addEventListener('change', () => {
 });
 $('#waLabelFilter')?.addEventListener('change', (e) => {
     waLabelFilterId = e.target.value || '';
-    waConversationOffset = 0;
-    renderWhatsAppConversations();
+    renderWhatsAppConversationView();
+    waMaybeFillConversationViewport();
 });
 $('#waCreateLabelBtn')?.addEventListener('click', async () => {
     const nameInput = $('#waNewLabelName');
@@ -4633,14 +4754,7 @@ const waToolsPanel = () => $('#waComposerTools');
         el.style.height = 'auto';
         el.style.height = Math.min(el.scrollHeight, 160) + 'px';
     });
-    $('#waConvPrevBtn')?.addEventListener('click', () => { waConversationOffset = Math.max(0, waConversationOffset - waConversationPageSize); loadWhatsAppConversations(); });
-$('#waConvNextBtn')?.addEventListener('click', async () => {
-        const btn = $('#waConvNextBtn');
-        if (btn) { btn.disabled = true; btn.dataset.loading = '1'; btn.textContent = 'Loading...'; }
-        waConversationOffset += waConversationPageSize;
-        await loadWhatsAppConversations({ append: true });
-        if (btn) { btn.dataset.loading = ''; if (btn.textContent === 'Loading...') btn.textContent = 'Load more'; }
-    });
+    // Conversation pagination is handled by infinite scroll (IntersectionObserver) in loadWhatsAppConversations/waLoadMoreConversations.
 /* Save Token reliability helpers (kept together for focused tests). */
 const waSavingTokenIds = new Set();
 let waTokenStatusCheckInflight = null;
@@ -4836,6 +4950,7 @@ function waEmbeddedRenderSteps(steps) {
         saveNumber: 'Save number configuration',
         storeToken: 'Store access token securely',
         verifyNumber: 'Verify number with Meta',
+        coexistenceOnboarding: 'Confirm Business App coexistence',
         registerNumber: 'Register number for Cloud API',
         connectNumber: 'Connect number',
     };
@@ -4882,7 +4997,61 @@ function loadFacebookSdk(appId, graphApiVersion) {
     return _fbSdkPromise;
 }
 
-function waitForEmbeddedSignupSession(timeoutMs = 120000) {
+/** v4/v5 Embedded Signup differences are isolated here; no state is inferred client-side. */
+function waEmbeddedSignupExtras(version, coexistenceOn) {
+    if (version === 'v5') {
+        return coexistenceOn
+            ? { version: 'v5' }
+            : { version: 'v5', features: [{ name: 'whatsapp_business_app_onboarding', enabled: false }] };
+    }
+    return coexistenceOn
+        ? { version: 'v4', featureType: 'whatsapp_business_app_onboarding' }
+        : { version: 'v4' };
+}
+
+function waParseEmbeddedSignupSession(version, data) {
+    const root = data && typeof data === 'object' ? data : {};
+    const type = String(root.type || '');
+    if (type !== 'WA_EMBEDDED_SIGNUP') throw new Error('Invalid Embedded Signup session response.');
+    const event = String(root.event || '').toUpperCase();
+    const inner = root.data && typeof root.data === 'object' ? root.data : {};
+    const phoneNumberId = String(inner.phone_number_id || inner.phoneNumberId || '').trim();
+    let wabaId;
+    if (version === 'v5') {
+        const ids = Array.isArray(inner.messaging_account_ids) ? inner.messaging_account_ids : [];
+        wabaId = String(ids[0] || '').trim();
+    } else {
+        wabaId = String(inner.waba_id || inner.wabaId || '').trim();
+    }
+    if (!/^\d{5,30}$/.test(phoneNumberId) || !/^\d{5,30}$/.test(wabaId)) {
+        throw new Error('Embedded Signup did not return valid Meta IDs.');
+    }
+    return {
+        phoneNumberId,
+        wabaId,
+        event,
+        isOnBusinessApp: inner.is_on_biz_app === true,
+        raw: root,
+    };
+}
+
+/** Embedded Signup posts session info from Meta-controlled origins only. */
+const WA_EMBEDDED_SIGNUP_ORIGINS = [
+    'https://facebook.com',
+    'https://www.facebook.com',
+    'https://web.facebook.com',
+];
+function waIsTrustedEmbeddedSignupMessage(event) {
+    let origin;
+    try { origin = new URL(String(event && event.origin || '')).origin; } catch (_) { return false; }
+    if (!WA_EMBEDDED_SIGNUP_ORIGINS.includes(origin)) return false;
+    // A same-window post (or an untrusted synthetic event) is never accepted.
+    if (!event.source || event.source === window) return false;
+    if (event.isTrusted === false) return false;
+    return true;
+}
+
+function waitForEmbeddedSignupSession(timeoutMs = 120000, version = 'v4') {
     return new Promise((resolve, reject) => {
         let settled = false;
         const timer = setTimeout(() => {
@@ -4892,6 +5061,7 @@ function waitForEmbeddedSignupSession(timeoutMs = 120000) {
             reject(new Error('Embedded Signup timed out or was closed before completion.'));
         }, timeoutMs);
         function handler(event) {
+            if (!waIsTrustedEmbeddedSignupMessage(event)) return;
             const data = event && event.data;
             if (!data || typeof data !== 'object') return;
             const type = String(data.type || '');
@@ -4903,7 +5073,11 @@ function waitForEmbeddedSignupSession(timeoutMs = 120000) {
                 settled = true;
                 clearTimeout(timer);
                 window.removeEventListener('message', handler);
-                resolve({ phoneNumberId: String(payload.phone_number_id || payload.phoneNumberId || '').trim(), wabaId: String(payload.waba_id || payload.wabaId || '').trim(), raw: data });
+                try {
+                    resolve(waParseEmbeddedSignupSession(version, data));
+                } catch (err) {
+                    reject(err instanceof Error ? err : new Error('Invalid Embedded Signup session response.'));
+                }
             } else if (eventName === 'CANCEL') {
                 if (settled) return;
                 settled = true;
@@ -4930,12 +5104,6 @@ async function startWhatsAppEmbeddedSignup() {
     const employeeId = employeeIdRaw ? Number(employeeIdRaw) : null;
     waEmbeddedRenderSteps({});
 
-    if (!/^\d{6}$/.test(pin)) {
-        waEmbeddedSetProgress('Enter the 6-digit Cloud API registration PIN before starting Embedded Signup.', true);
-        $('#waEmbeddedPin')?.focus();
-        return;
-    }
-
     const confirmed = confirm(
         'Start Meta WhatsApp Embedded Signup now?\n\n' +
         'This will open Meta/Facebook and can create a real onboarding session for the selected WhatsApp Business assets. ' +
@@ -4954,14 +5122,22 @@ async function startWhatsAppEmbeddedSignup() {
         const appId = String(config.appId || '').trim();
         const configId = String(config.configId || '').trim();
         const graphApiVersion = String(config.graphApiVersion || 'v26.0').trim();
+        const version = String(config.embeddedSignupVersion || 'v4') === 'v5' ? 'v5' : 'v4';
+        if (config.embeddedSignupVersionWarning) showToast(String(config.embeddedSignupVersionWarning), 'error');
+        const coexistenceOn = config.coexistenceEnabled === true;
         if (!appId) throw new Error('WA_APP_ID is not configured on the server.');
         if (!configId) throw new Error('WA_EMBEDDED_SIGNUP_CONFIG_ID is not configured on the server.');
+        if (!coexistenceOn && !/^\d{6}$/.test(pin)) {
+            waEmbeddedSetProgress('Enter the 6-digit Cloud API registration PIN before starting Embedded Signup.', true);
+            $('#waEmbeddedPin')?.focus();
+            return;
+        }
 
         waEmbeddedSetProgress('Loading Facebook SDK...');
         await loadFacebookSdk(appId, graphApiVersion);
 
         waEmbeddedSetProgress('Waiting for Meta Embedded Signup. Complete the Meta dialog, then return here...');
-        const sessionPromise = waitForEmbeddedSignupSession(180000);
+        const sessionPromise = waitForEmbeddedSignupSession(180000, version);
         const loginPromise = new Promise((resolve, reject) => {
             window.FB.login((response) => {
                 if (response && response.authResponse && response.authResponse.code) {
@@ -4973,10 +5149,7 @@ async function startWhatsAppEmbeddedSignup() {
                 config_id: configId,
                 response_type: 'code',
                 override_default_response_type: true,
-                extras: {
-                    featureType: 'whatsapp_business_app_onboarding',
-                    sessionInfoVersion: 3,
-                }
+                extras: waEmbeddedSignupExtras(version, coexistenceOn)
             });
         });
 
@@ -4995,14 +5168,15 @@ async function startWhatsAppEmbeddedSignup() {
 
         waEmbeddedSetProgress('Exchanging code and completing onboarding on the server...');
         waEmbeddedRenderSteps({
-            exchangeToken: 'pending', subscribeWaba: 'pending', saveNumber: 'pending', storeToken: 'pending', verifyNumber: 'pending', registerNumber: 'pending', connectNumber: 'pending'
+            exchangeToken: 'pending', subscribeWaba: 'pending', saveNumber: 'pending', storeToken: 'pending', verifyNumber: 'pending',
+            coexistenceOnboarding: coexistenceOn ? 'pending' : 'skipped', registerNumber: 'pending', connectNumber: 'pending'
         });
 
         const resp = await fetch('/api/whatsapp/numbers/embedded-signup/complete', {
             method: 'POST',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code, wabaId, phoneNumberId, displayNumber, pin, employeeId }),
+            body: JSON.stringify({ code, wabaId, phoneNumberId, displayNumber, pin, employeeId, embeddedSignupVersion: version, signupSession: sessionInfo.raw }),
         });
         const result = await resp.json().catch(() => ({}));
         if (!resp.ok) {
@@ -5010,7 +5184,7 @@ async function startWhatsAppEmbeddedSignup() {
             throw new Error(result.error || 'Embedded Signup failed.');
         }
         waEmbeddedRenderSteps(result.steps || {});
-        waEmbeddedSetProgress('WhatsApp number connected and ready.');
+        waEmbeddedSetProgress(coexistenceOn ? 'WhatsApp Business App coexistence confirmed and connected.' : 'WhatsApp number connected and ready.');
         showToast('WhatsApp number onboarded successfully.');
         await loadWhatsAppNumbers({ force: true });
         await loadWhatsAppInbox();
@@ -5066,7 +5240,7 @@ const VIEWS = {
     inventory: { title: 'Vehicle Inventory', subtitle: 'Every vehicle in stock', load: () => loadCars() },
     'vehicle-requests': { title: 'Vehicle Requests', subtitle: 'Broker vehicle requests and selected channels', load: () => loadVehicleRequests() },
     customers: { title: 'Customers', subtitle: 'Canonical customer profiles. Original inquiries remain preserved separately.', load: () => loadCustomers() },
-    tasks: { title: 'Tasks & Reminders', subtitle: 'Follow-ups inside the customer workspace', section: 'customers', load: () => loadCustomers() },
+    tasks: { title: 'Follow-up Center', subtitle: 'Due work, outcomes, and next actions', load: () => { if (window.loadFollowupCenter) window.loadFollowupCenter(); } },
     leads: { title: 'Leads & Follow-ups', subtitle: 'Original inquiries saved by the AI assistant', load: () => { if (window.__loadLeads) window.__loadLeads(); } },
     whatsapp: { title: 'WhatsApp Inbox', subtitle: 'Official WhatsApp Business conversations', load: () => loadWhatsAppInbox() },
     testdrives: { title: 'Test Drives', subtitle: 'Filtered view of customer leads', load: () => loadTestDrives() },

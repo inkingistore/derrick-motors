@@ -11,6 +11,7 @@ import {
   employeeWhatsAppNumbers,
   isNumberReadyForCloudApi,
   numberRegistrationState,
+  whatsappNumberMissingSteps,
   type EmployeeWhatsAppNumber,
 } from '../db/employee-whatsapp-numbers';
 import { activity } from '../db/activity';
@@ -99,6 +100,11 @@ export async function resolveWhatsAppSenderForPhoneNumberId(
         verificationStatus: number.verificationStatus,
         cloudApiRegistered: number.cloudApiRegistered,
         registrationState: numberRegistrationState(number),
+        onboardingState: number.onboardingState,
+        coexistenceLinkStatus: number.coexistenceLinkStatus,
+        coexistenceSyncStatus: number.coexistenceSyncStatus,
+        coexistenceSyncErrorCode: number.coexistenceSyncErrorCode,
+        missingSteps: whatsappNumberMissingSteps(number),
       },
     };
   }

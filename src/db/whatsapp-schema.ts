@@ -20,8 +20,19 @@ export const WHATSAPP_ADDITIONS: Array<[string, string, string]> = [
   ['whatsapp_conversations', 'handling_changed_by', 'TEXT'],
   ['whatsapp_conversations', 'handling_changed_at', 'TEXT'],
   ['whatsapp_conversations', 'last_read_at', 'TEXT'],
+  ['whatsapp_messages', 'wa_channel', "TEXT NOT NULL DEFAULT 'cloud_api'"],
   ['employee_whatsapp_numbers', 'cloud_api_registered', 'INTEGER NOT NULL DEFAULT 0'],
   ['employee_whatsapp_numbers', 'meta_access_token', 'TEXT'],
+  ['employee_whatsapp_numbers', 'onboarding_state', "TEXT NOT NULL DEFAULT 'standalone_cloud_api'"],
+  ['employee_whatsapp_numbers', 'coexistence_link_status', "TEXT NOT NULL DEFAULT 'not_applicable'"],
+  ['employee_whatsapp_numbers', 'coexistence_meta_is_on_business_app', 'INTEGER'],
+  ['employee_whatsapp_numbers', 'coexistence_platform_type', 'TEXT'],
+  ['employee_whatsapp_numbers', 'coexistence_confirmed_at', 'TEXT'],
+  ['employee_whatsapp_numbers', 'coexistence_last_lifecycle_event', 'TEXT'],
+  ['employee_whatsapp_numbers', 'coexistence_last_lifecycle_at', 'TEXT'],
+  ['employee_whatsapp_numbers', 'coexistence_sync_status', "TEXT NOT NULL DEFAULT 'not_requested'"],
+  ['employee_whatsapp_numbers', 'coexistence_sync_error_code', 'TEXT'],
+  ['employee_whatsapp_numbers', 'coexistence_sync_detail', 'TEXT'],
 ];
 
 let registered = false;

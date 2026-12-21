@@ -68,8 +68,8 @@ describe('WhatsApp multi-number routing and security', () => {
     const employeeA = await employees.create({ fullName: 'Agent A', email: 'a@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const employeeB = await employees.create({ fullName: 'Agent B', email: 'b@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const support = await employees.create({ fullName: 'Support Agent', email: 'support@example.com', role: 'support', password: 'a-long-test-password-123' });
-    await employeeWhatsAppNumbers.create({ employeeId: employeeA.id, phoneNumberId: 'num-a', displayNumber: '+250700000001' });
-    await employeeWhatsAppNumbers.create({ employeeId: employeeB.id, phoneNumberId: 'num-b', displayNumber: '+250700000002' });
+    await employeeWhatsAppNumbers.create({ employeeId: employeeA.id, phoneNumberId: '100000000021', displayNumber: '+250700000001' });
+    await employeeWhatsAppNumbers.create({ employeeId: employeeB.id, phoneNumberId: '100000000022', displayNumber: '+250700000002' });
 
     const agentA = request.agent(app);
     await agentA.post('/api/admin/employee-login').send({ email: 'a@example.com', password: 'a-long-test-password-123' }).expect(200);
@@ -79,7 +79,7 @@ describe('WhatsApp multi-number routing and security', () => {
     await supportAgent.post('/api/admin/employee-login').send({ email: 'support@example.com', password: 'a-long-test-password-123' }).expect(200);
 
     await request(app).post('/api/whatsapp/webhook').send({
-      entry: [{ changes: [{ value: { metadata: { phone_number_id: 'num-a' }, messages: [{ id: 'm-a', type: 'text', from: '250700000001', text: { body: 'hello a' } }] } }] }],
+      entry: [{ changes: [{ value: { metadata: { phone_number_id: '100000000021' }, messages: [{ id: 'm-a', type: 'text', from: '250700000001', text: { body: 'hello a' } }] } }] }],
     }).expect(200);
 
     const owner = await (async () => {
@@ -129,9 +129,9 @@ describe('WhatsApp multi-number routing and security', () => {
 
   it('does not create duplicate messages for duplicate wamid', async () => {
     const employee = await employees.create({ fullName: 'Agent X', email: 'x@example.com', role: 'sales', password: 'a-long-test-password-123' });
-    await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-x', displayNumber: '+250700000003' });
+    await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '100000000023', displayNumber: '+250700000003' });
     const payload = {
-      entry: [{ changes: [{ value: { metadata: { phone_number_id: 'num-x' }, messages: [{ id: 'dup-1', type: 'text', from: '250700000003', text: { body: 'hello' } }] } }] }],
+      entry: [{ changes: [{ value: { metadata: { phone_number_id: '100000000023' }, messages: [{ id: 'dup-1', type: 'text', from: '250700000003', text: { body: 'hello' } }] } }] }],
     };
     await request(app).post('/api/whatsapp/webhook').send(payload).expect(200);
     await request(app).post('/api/whatsapp/webhook').send(payload).expect(200);

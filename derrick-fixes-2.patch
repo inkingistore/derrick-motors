@@ -1,0 +1,93 @@
+diff --git a/public/admin/admin.css b/public/admin/admin.css
+index 018ae85..e507a5c 100644
+--- a/public/admin/admin.css
++++ b/public/admin/admin.css
+@@ -1615,10 +1615,10 @@ textarea { resize: vertical; }
+   #view-whatsapp .wa-mobile-back { display:inline-grid; }
+   #view-whatsapp .wa-template-row { grid-template-columns:1fr; }
+ }
+-html[data-theme="light"] #view-whatsapp .wa-thread { background:linear-gradient(180deg,#f3ede6,#eee8df); }
+-html[data-theme="light"] #view-whatsapp .wa-bubble.in { background:#ffffff; color:#243247; }
+-html[data-theme="light"] #view-whatsapp .wa-bubble.out { background:#e6f6df; color:#243247; }
+-html[data-theme="light"] #view-whatsapp .wa-bubble.out .wa-bubble-meta { color:#667f6a; }
++html[data-theme="light"] body:not(.wa-fullscreen) #view-whatsapp .wa-thread { background:linear-gradient(180deg,#f3ede6,#eee8df); }
++html[data-theme="light"] body:not(.wa-fullscreen) #view-whatsapp .wa-bubble.in { background:#ffffff; color:#243247; }
++html[data-theme="light"] body:not(.wa-fullscreen) #view-whatsapp .wa-bubble.out { background:#e6f6df; color:#243247; }
++html[data-theme="light"] body:not(.wa-fullscreen) #view-whatsapp .wa-bubble.out .wa-bubble-meta { color:#667f6a; }
+ 
+ /* ===== WhatsApp full-screen workspace (matches desktop WA layout) ===== */
+ body.wa-fullscreen { overflow: hidden; }
+@@ -1868,3 +1868,43 @@ body.wa-fullscreen { overflow: hidden; }
+ @media (max-width: 720px) {
+   .toast { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+ }
++
++/* WhatsApp full-screen workspace is a dark surface by design (its panes, rail,
++   header and composer hardcode WhatsApp-dark colours). In the light admin theme
++   the variable-based parts turned light, giving a patchwork of light and dark
++   panels. Re-declare the dark palette for the workspace so it is consistent. */
++html[data-theme="light"] #dashboard.wa-fullscreen #view-whatsapp {
++  color-scheme: dark;
++  color: var(--text);
++  --bg: #111820; --bg-elev: #1b2632; --bg-soft: #16202a; --bg-soft-2: #222f3d;
++  --bg-sidebar: #151e28; --hover: rgba(255, 255, 255, 0.055);
++  --border: #2b3947; --border-2: #3b4c5d; --line: #2b3947;
++  --text: #f1f5f9; --text-muted: #a7b2c0; --text-dim: #7b8a9a;
++  --color-danger: #e57373; --color-danger-soft: rgba(229, 115, 115, 0.14);
++  --color-success: #4ade80; --color-success-soft: rgba(74, 222, 128, 0.13);
++  --color-warning: #fcbf49; --color-warning-soft: rgba(252, 191, 73, 0.14);
++  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36);
++  --shadow: 0 18px 44px -22px rgba(0, 0, 0, 0.66);
++  --wa-green: #25d366; --wa-green-ink: #5eeaa0; --wa-thread-bg: #0e151c;
++  --wa-bubble-in: #1e2a36; --wa-bubble-out: #0d5c4d; --wa-bubble-out-text: #f0fdf9;
++  --card: #1b2632; --surface-2: #16202a; --muted: #222f3d;
++}
++
++/* Variables referenced by inline styles in index.html but never defined, so they
++   always fell back to light colours (a white "Add WhatsApp Number" card in dark mode). */
++:root[data-theme="dark"]  { --surface-alt: #222f3d; --line: #2b3947; --danger: #e57373; }
++:root[data-theme="light"] { --surface-alt: #f1f5f9; --line: #e2e8f0; --danger: #b42318; }
++html[data-theme="light"] #dashboard.wa-fullscreen #view-whatsapp { --surface-alt: #222f3d; --line: #2b3947; --danger: #e57373; }
++
++/* The settings & diagnostics section sits below the full-screen workspace; once opened
++   it was clipped by overflow:hidden with no way to scroll to the lower panels. */
++#view-whatsapp .wa-main:has(.wa-secondary[open]) { overflow-y: auto; }
++#view-whatsapp .wa-secondary { padding: 0 12px 24px; }
++#view-whatsapp .wa-secondary > summary { margin: 8px 0; }
++
++/* Inputs in the embedded-signup card had no theme styling (browser-default grey). */
++#view-whatsapp .wa-embedded-signup input,
++#view-whatsapp .wa-embedded-signup select {
++  background: var(--bg-soft, #16202a); color: var(--text, #f1f5f9);
++  border: 1px solid var(--border-2, #3b4c5d); border-radius: 10px; padding: 10px 12px; min-height: 40px;
++}
+diff --git a/public/admin/admin.js b/public/admin/admin.js
+index 3a1a290..82ba929 100644
+--- a/public/admin/admin.js
++++ b/public/admin/admin.js
+@@ -3836,7 +3836,7 @@ function renderWhatsAppConversations(conversations) {
+             row.type = 'button';
+             row.className = 'wa-conversation';
+             row.dataset.waConversation = String(id);
+-            row.addEventListener('click', () => loadWhatsAppConversation(Number(row.dataset.waConversation)));
++            row.addEventListener('click', () => loadWhatsAppConversation(Number(row.dataset.waConversation), { openChat: true }));
+         }
+         const selected = Number(selectedWhatsAppConversation) === id;
+         const unread = Number(c.unreadCount || 0);
+@@ -4013,9 +4013,13 @@ async function loadWhatsAppConversation(id, options = {}) {
+     if (options.persist !== false) storeWhatsAppConversation(selectedWhatsAppConversation);
+     setWhatsAppConversationSelection(id);
+     enableWhatsAppComposer();
+-    // mobile: show chat pane
+-    $('#waWorkspace')?.classList.add('mobile-chat');
+-    $('#waWorkspace')?.classList.remove('mobile-details');
++    // Small screens: switch to the chat pane only when the user explicitly opens a
++    // conversation. Auto-selection on load and silent background refreshes must not
++    // push the user out of the list (or close the details panel) on their own.
++    if (options.openChat === true) {
++        $('#waWorkspace')?.classList.add('mobile-chat');
++        $('#waWorkspace')?.classList.remove('mobile-details');
++    }
+     if (options.markRead !== false) {
+         api('/api/whatsapp/conversations/' + id + '/read', { method: 'POST' })
+             .then(() => markWhatsAppConversationRead(id))

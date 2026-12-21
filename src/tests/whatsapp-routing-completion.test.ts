@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+﻿import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 // Outbound Meta calls are mocked; the route, window policy, database and authorization remain real.
 vi.mock('../services/whatsapp', async (importOriginal) => {
@@ -67,9 +67,17 @@ async function reset() {
   }
 }
 
-afterEach(() => vi.restoreAllMocks());
+const originalFetch = globalThis.fetch;
+let fetchMock = vi.fn();
+function mockMetaOk(id = 'wamid.mock-text') { fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ messages: [{ id }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }
+function mockMetaTimeout() { const e = new Error('aborted'); e.name = 'AbortError'; fetchMock.mockRejectedValueOnce(e); }
+
+afterEach(() => { globalThis.fetch = originalFetch; vi.restoreAllMocks(); });
 
 beforeEach(async () => {
+  fetchMock = vi.fn();
+  globalThis.fetch = fetchMock;
+  process.env.WA_ACCESS_TOKEN = 'test-meta-token';
   vi.mocked(whatsappService.sendText).mockReset();
   vi.mocked(whatsappService.sendTemplate).mockReset();
   delete process.env.WA_ACCESS_TOKEN;
@@ -102,14 +110,25 @@ describe('WhatsApp routing security completion', () => {
 
     // Original source seller can work it.
     process.env.WA_ACCESS_TOKEN = 'legacy-global-token';
-    vi.mocked(whatsappService.sendText).mockResolvedValueOnce({ messages: [{ id: 'wamid.shared-reply' }] } as any);
+    mockMetaOk('wamid.shared-reply');
     const agentB = request.agent(app);
     await agentB.post('/api/admin/employee-login').send({ email: 'b@example.com', password: 'a-long-test-password-123' }).expect(200);
     const agentBDetail = await agentB.get(`/api/whatsapp/conversations/${conv.id}`).expect(200);
     expect(agentBDetail.body.conversation.id).toBe(conv.id);
     await agentB.post(`/api/whatsapp/conversations/${conv.id}/notes`).send({ body: 'shared team note' }).expect(201);
     await agentB.post(`/api/whatsapp/conversations/${conv.id}/reply`).set('Idempotency-Key', 'shared-reply-test-key-0001').send({ body: 'Shared team reply' }).expect(201);
-    expect(whatsappService.sendText).toHaveBeenCalledWith(conv.customerPhone, 'Shared team reply', numberB.phoneNumberId, null, 'legacy-global-token');
+    expect(fetchMock).toHaveBeenCalled();
+    const fetchCall = fetchMock.mock.calls.at(-1);
+    expect(fetchCall).toBeDefined();
+    if (!fetchCall) throw new Error('Expected WhatsApp transport fetch call');
+    const fetchUrl = String(fetchCall[0] || '');
+    const senderId = fetchUrl.split('/').slice(-2)[0];
+    const payload = JSON.parse(String(fetchCall[1]?.body || '{}'));
+    const token = String((fetchCall[1]?.headers?.Authorization || '')).replace(/^Bearer\s+/, '');
+    expect(senderId).toBe(numberB.phoneNumberId);
+    expect(String(payload?.to || '')).toContain('250700000002');
+    expect(String(payload?.text?.body || '')).toBe('Shared team reply');
+    expect(token).toBe('legacy-global-token');
     const detail = await agentB.get(`/api/whatsapp/conversations/${conv.id}`).expect(200);
     expect(detail.body.notes).toHaveLength(1);
   });
@@ -145,12 +164,12 @@ describe('WhatsApp routing security completion', () => {
     await customers.setOriginalSourceSeller(customer.id, employee.id, 'owner');
     const conversation = await whatsappConversations.getOrCreate({ customerPhone: customer.phone!, customerId: customer.id, employeeId: employee.id, phoneNumberId: number.phoneNumberId });
     await whatsappInbox.record({ wamid: 'wamid.manual-window', phone: customer.phone!, direction: 'inbound', body: 'Hi', phoneNumberId: number.phoneNumberId, employeeId: employee.id, conversationId: conversation.id });
-    vi.mocked(whatsappService.sendText).mockRejectedValueOnce(new whatsappService.WhatsAppDeliveryOutcomeUnknownError('Meta request timed out'));
+    mockMetaTimeout();
 
     const agent = await employeeAgent('manual-send@example.com', 'a-long-test-password-123');
     await agent.post(`/api/whatsapp/conversations/${conversation.id}/reply`).set('Idempotency-Key', 'manual-send-ambiguous-key-0001').send({ body: 'Hello' }).expect(202);
     await agent.post(`/api/whatsapp/conversations/${conversation.id}/reply`).set('Idempotency-Key', 'manual-send-ambiguous-key-0001').send({ body: 'Hello' }).expect(409);
-    expect(whatsappService.sendText).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     const pending = await owner.get('/api/whatsapp/manual-sends/ambiguous').expect(200);
     expect(pending.body.events).toHaveLength(1);
     await owner.post(`/api/whatsapp/manual-sends/${pending.body.events[0].id}/review`).send({ note: 'Checked Meta inbox; no automatic resend' }).expect(200);
@@ -360,7 +379,7 @@ describe('WhatsApp routing security completion', () => {
 
   it('sends only locally approved templates through the template reply endpoint', async () => {
     process.env.WA_ACCESS_TOKEN = 'legacy-global-token';
-    vi.mocked(whatsappService.sendTemplate).mockResolvedValue({ messages: [{ id: 'wamid.manual-template' }] });
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ messages: [{ id: 'wamid.manual-template' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     const employee = await employees.create({ fullName: 'Reply Agent', email: 'reply2@example.com', role: 'sales', password: 'a-long-test-password-123' });
     const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: 'num-template', displayNumber: '+250700000012' });
     await employeeWhatsAppNumbers.markReady(number.id);
@@ -369,7 +388,20 @@ describe('WhatsApp routing security completion', () => {
     const owner = await ownerAgent();
 
     const response = await owner.post(`/api/whatsapp/conversations/${conversation.id}/template`).set('Idempotency-Key', 'template-reply-test-key-0001').send({ name: 'approved_reply', language: 'en', parameters: ['Hello'] }).expect(201);
-    expect(vi.mocked(whatsappService.sendTemplate)).toHaveBeenCalledWith('+250700000013', 'approved_reply', 'en', ['Hello'], number.phoneNumberId, null, 'legacy-global-token');
+    expect(fetchMock).toHaveBeenCalled();
+    const fetchCallT = fetchMock.mock.calls.at(-1);
+    expect(fetchCallT).toBeDefined();
+    if (!fetchCallT) throw new Error('Expected WhatsApp transport fetch call');
+    const fetchUrlT = String(fetchCallT[0] || '');
+    const senderIdT = fetchUrlT.split('/').slice(-2)[0];
+    const payloadT = JSON.parse(String(fetchCallT[1]?.body || '{}'));
+    const tokenT = String((fetchCallT[1]?.headers?.Authorization || '')).replace(/^Bearer\s+/, '');
+    expect(senderIdT).toBe(number.phoneNumberId);
+    expect(String(payloadT?.to || '')).toContain('250700000013');
+    expect(payloadT?.type).toBe('template');
+    expect(payloadT?.template?.name).toBe('approved_reply');
+    expect(payloadT?.template?.language?.code).toBe('en');
+    expect(tokenT).toBe('legacy-global-token');
     expect(response.body.message.messageType).toBe('template');
   });
 
@@ -440,11 +472,15 @@ describe('WhatsApp routing security completion', () => {
   });
 
   it('persists non-text inbound messages so media appears in the inbox', async () => {
+    const owner = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Media Agent', email: 'media@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '100000000000050', displayNumber: '+250700000050' });
+    await verifyNumberMeta(owner, number);
     const payload = {
       entry: [{
         changes: [{
           value: {
-            metadata: { phone_number_id: 'media-phone' },
+            metadata: { phone_number_id: number.phoneNumberId },
             messages: [{ id: 'wamid.image-1', type: 'image', from: '250700000050', image: { caption: 'Vehicle photo' } }],
           },
         }],
@@ -477,8 +513,12 @@ describe('WhatsApp routing security completion', () => {
   });
 
   it('duplicate webhook wamid does not create duplicate messages', async () => {
+    const ownerSetup = await ownerAgent();
+    const employee = await employees.create({ fullName: 'Dup Agent', email: 'dup@example.com', role: 'sales', password: 'a-long-test-password-123' });
+    const number = await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '100000000000006', displayNumber: '+250700000006' });
+    await verifyNumberMeta(ownerSetup, number);
     const payload = {
-      entry: [{ changes: [{ value: { metadata: { phone_number_id: null }, messages: [{ id: 'dup-2', type: 'text', from: '250700000006', text: { body: 'hello' } }] } }] }],
+      entry: [{ changes: [{ value: { metadata: { phone_number_id: number.phoneNumberId }, messages: [{ id: 'dup-2', type: 'text', from: '250700000006', text: { body: 'hello' } }] } }] }],
     };
     await request(app).post('/api/whatsapp/webhook').send(payload).expect(200);
     await request(app).post('/api/whatsapp/webhook').send(payload).expect(200);

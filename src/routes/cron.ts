@@ -7,6 +7,8 @@ import { runDistributionRecovery } from '../services/vehicle-request-distributio
 import { runWhatsAppWebhookRecovery } from '../services/whatsapp-webhook-processor';
 import { recordCronRun, getCronRuns } from '../services/cron-status';
 import { whatsappInboxEvents } from '../db/whatsapp-inbox-events';
+import { recoverEmployeeWhatsAppNotifications } from '../services/whatsapp-notification-delivery';
+import { runFollowUpReminders } from '../services/followup-reminders';
 
 /**
  * Cron entry point for serverless hosts.
@@ -125,6 +127,40 @@ cronRouter.get('/whatsapp-webhook-events', async (req: Request, res: Response) =
  * Monitoring endpoint — returns the last recorded run for every known cron route.
  * Gated by the same CRON_SECRET so only the scheduler operator can read it.
  */
+/** Follow-up reminder pass (in-app notifications only). Safe to call repeatedly; dedupe is enforced. */
+cronRouter.get('/followup-reminders', async (req: Request, res: Response) => {
+  if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' });
+  const startedAt = Date.now();
+  const startedIso = new Date(startedAt).toISOString();
+  try {
+    const summary = await runFollowUpReminders();
+    const finishedAt = Date.now();
+    await recordCronRun({ route: 'followup-reminders', status: 'success', startedAt: startedIso, finishedAt: new Date(finishedAt).toISOString(), durationMs: finishedAt - startedAt, trigger: 'cron' }).catch(() => {});
+    return res.json({ ok: true, ...summary, durationMs: finishedAt - startedAt });
+  } catch (err) {
+    console.error('[cron] follow-up reminders failed:', (err as Error).message);
+    await recordCronRun({ route: 'followup-reminders', status: 'failure', startedAt: startedIso, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedAt, error: (err as Error).message, trigger: 'cron' }).catch(() => {});
+    return res.status(500).json({ ok: false, error: 'Follow-up reminders failed' });
+  }
+});
+
+/** Dedicated, frequent recovery pass for employee WhatsApp notifications. */
+cronRouter.get('/employee-notifications', async (req: Request, res: Response) => {
+  if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' });
+  const startedAt = Date.now();
+  const startedIso = new Date(startedAt).toISOString();
+  try {
+    const summary = await recoverEmployeeWhatsAppNotifications(25);
+    const finishedAt = Date.now();
+    await recordCronRun({ route: 'employee-notifications', status: 'success', startedAt: startedIso, finishedAt: new Date(finishedAt).toISOString(), durationMs: finishedAt - startedAt, trigger: 'cron' }).catch(() => {});
+    return res.json({ ok: true, employeeNotificationWhatsApp: summary, durationMs: finishedAt - startedAt });
+  } catch (err) {
+    console.error('[cron] employee notification recovery failed:', (err as Error).message);
+    await recordCronRun({ route: 'employee-notifications', status: 'failure', startedAt: startedIso, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedAt, error: (err as Error).message, trigger: 'cron' }).catch(() => {});
+    return res.status(500).json({ ok: false, error: 'Employee notification recovery failed' });
+  }
+});
+
 cronRouter.get('/status', async (req: Request, res: Response) => {
   if (!isAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' });
   try {

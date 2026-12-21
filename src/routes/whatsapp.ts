@@ -2,12 +2,21 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import crypto from 'node:crypto';
 import multer from 'multer';
 import * as whatsapp from '../services/whatsapp';
+import { sendOutbound } from '../services/whatsapp-outbound';
+import { whatsappOutboundIntents } from '../db/whatsapp-outbound-intents';
 import { processWhatsAppWebhookEvent } from '../services/whatsapp-webhook-processor';
 import { whatsappWebhookEvents } from '../db/whatsapp-webhook-events';
 import { whatsappManualSends } from '../db/whatsapp-manual-sends';
 import { requireAdmin } from '../middleware/require-admin';
 import { whatsappInbox } from '../db/whatsapp-inbox';
-import { employeeWhatsAppNumbers, numberRegistrationState } from '../db/employee-whatsapp-numbers';
+import { employeeWhatsAppNumbers, isNumberReadyForCloudApi, numberRegistrationState, whatsappNumberMissingSteps, type EmployeeWhatsAppNumber } from '../db/employee-whatsapp-numbers';
+import {
+  coexistenceEnabled,
+  embeddedSignupVersion,
+  embeddedSignupVersionSetting,
+  isCoexistenceOnboardingState,
+  parseEmbeddedSignupSessionEvent,
+} from '../services/whatsapp-coexistence';
 import { employees } from '../db/employees';
 import { whatsappConversations, whatsappConversationNotes } from '../db/whatsapp-conversations';
 import { activity } from '../db/activity';
@@ -41,6 +50,15 @@ import {
 } from '../lib/whatsapp-diagnostics';
 
 export const whatsappRouter = Router();
+
+/** Fields required for coexistence webhooks; applied only when the feature is enabled. */
+const COEXISTENCE_WEBHOOK_FIELDS = [
+  'messages',
+  'account_update',
+  'history',
+  'smb_app_state_sync',
+  'smb_message_echoes',
+];
 
 function maskDiagnosticPath(path: string): string {
   // Mask long digit runs (possible phone numbers) while keeping small numeric IDs readable.
@@ -219,7 +237,7 @@ whatsappRouter.post('/webhook', async (req, res) => {
 whatsappRouter.get('/status', requireAdmin, async (_req, res) => {
   const registeredNumbers = await employeeWhatsAppNumbers.listAll();
   const missing = whatsapp.missingConfig();
-  const connectedNumbers = registeredNumbers.filter((number) => number.connectionStatus === 'connected' && number.verificationStatus === 'verified').length;
+  const connectedNumbers = registeredNumbers.filter(isNumberReadyForCloudApi).length;
   if (!connectedNumbers && !process.env.WA_PHONE_NUMBER_ID) missing.push('verify at least one WhatsApp phone number with Meta or set WA_PHONE_NUMBER_ID');
   res.json({ configured: whatsapp.isConfigured() && missing.length === 0, missing, signatureConfigured: whatsapp.signatureConfigured(), registeredNumbers: registeredNumbers.length, connectedNumbers });
 });
@@ -241,7 +259,7 @@ whatsappRouter.get('/diagnostics/meta', requireAdmin, async (_req, res) => {
     configured: whatsapp.isConfigured(),
     signatureConfigured: whatsapp.signatureConfigured(),
     registeredNumbers: numbers.length,
-    connectedNumbers: numbers.filter((n) => n.connectionStatus === 'connected' && n.verificationStatus === 'verified').length,
+    connectedNumbers: numbers.filter(isNumberReadyForCloudApi).length,
     wabaIdPresent: Boolean(wabaId),
     subscribedApps,
     subscriptionError
@@ -569,18 +587,28 @@ function publicWhatsAppNumber<T extends { metaAccessToken?: string | null; metaA
   };
 }
 
+function numberWithRegistrationState(n: EmployeeWhatsAppNumber | null | undefined) {
+  if (!n) return n;
+  return {
+    ...publicWhatsAppNumber(n),
+    registrationState: numberRegistrationState(n),
+    readyForSending: isNumberReadyForCloudApi(n),
+    missingSteps: whatsappNumberMissingSteps(n),
+  };
+}
+
 whatsappRouter.get('/numbers', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   const startedDb = Date.now();
   if (session.isAdmin) {
     const numbers = await employeeWhatsAppNumbers.listAll();
     (res.locals as any).waDiag?.addDbMs(Date.now() - startedDb);
-    return res.json({ numbers: numbers.map((n) => ({ ...publicWhatsAppNumber(n), registrationState: numberRegistrationState(n) })) });
+    return res.json({ numbers: numbers.map(numberWithRegistrationState) });
   }
   if (session.employeeId) {
     const numbers = await employeeWhatsAppNumbers.listForEmployee(session.employeeId);
     (res.locals as any).waDiag?.addDbMs(Date.now() - startedDb);
-    return res.json({ numbers: numbers.map((n) => ({ ...publicWhatsAppNumber(n), registrationState: numberRegistrationState(n) })) });
+    return res.json({ numbers: numbers.map(numberWithRegistrationState) });
   }
   return res.status(403).json({ error: 'Forbidden' });
 });
@@ -615,10 +643,16 @@ whatsappRouter.post('/numbers', requireAdmin, async (req, res) => {
 whatsappRouter.get('/embedded-signup/config', requireAdmin, async (req, res) => {
   const session = (req as any).session || {};
   if (!session.isAdmin) return res.status(403).json({ error: 'Only the owner can configure WhatsApp Embedded Signup' });
+
   res.json({
     appId: String(process.env.WA_APP_ID || process.env.WA_FB_APP_ID || '').trim() || null,
     configId: String(process.env.WA_EMBEDDED_SIGNUP_CONFIG_ID || process.env.WA_FB_EMBEDDED_SIGNUP_CONFIG_ID || '').trim() || null,
     graphApiVersion: String(process.env.WA_API_VERSION || 'v26.0').trim(),
+    embeddedSignupVersion: embeddedSignupVersion(),
+    embeddedSignupVersionWarning: embeddedSignupVersionSetting().invalidValue
+      ? 'WA_EMBEDDED_SIGNUP_VERSION must be v4 or v5; using v4'
+      : null,
+    coexistenceEnabled: coexistenceEnabled(),
   });
 });
 
@@ -637,7 +671,29 @@ whatsappRouter.post('/numbers/embedded-signup/complete', requireAdmin, async (re
   if (!/^\d{5,30}$/.test(wabaId)) return res.status(400).json({ error: 'A valid WhatsApp Business Account ID is required' });
   if (!/^\d{5,30}$/.test(phoneNumberId)) return res.status(400).json({ error: 'A valid Meta Phone Number ID is required' });
   if (!displayNumber || !/^\+?[0-9][0-9\s().-]{6,20}$/.test(displayNumber)) return res.status(400).json({ error: 'A valid display phone number is required' });
-  if (!/^\d{6}$/.test(pin)) return res.status(400).json({ error: 'A 6-digit registration PIN is required' });
+
+  const coexistenceOn = coexistenceEnabled();
+  const version = embeddedSignupVersion();
+  let sessionHint: ReturnType<typeof parseEmbeddedSignupSessionEvent> | null = null;
+  if (coexistenceOn) {
+    if (!body.signupSession) return res.status(400).json({ error: 'Embedded Signup session response is required when coexistence support is enabled' });
+    try {
+      sessionHint = parseEmbeddedSignupSessionEvent(version, body.signupSession);
+    } catch {
+      // Never echo the untrusted payload back to the client or into logs.
+      return res.status(400).json({ error: 'Invalid Embedded Signup session response' });
+    }
+    if (sessionHint.phoneNumberId !== phoneNumberId || sessionHint.messagingAccountId !== wabaId) {
+      return res.status(400).json({ error: 'Embedded Signup session IDs do not match the selected number' });
+    }
+  }
+
+  const businessAppOnboarding = Boolean(coexistenceOn && sessionHint?.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING');
+  // Standalone Cloud API still requires the owner-supplied PIN. Coexistence
+  // onboarding skips it only after the server validates Meta's response below.
+  if (!businessAppOnboarding && !/^\d{6}$/.test(pin)) {
+    return res.status(400).json({ error: 'A 6-digit registration PIN is required' });
+  }
 
   let employeeId: number | null = null;
   if (rawEmployeeId !== undefined && rawEmployeeId !== null && String(rawEmployeeId).trim() !== '') {
@@ -653,20 +709,32 @@ whatsappRouter.post('/numbers/embedded-signup/complete', requireAdmin, async (re
     saveNumber: 'pending',
     storeToken: 'pending',
     verifyNumber: 'pending',
+    coexistenceOnboarding: coexistenceOn ? 'pending' : 'skipped',
     registerNumber: 'pending',
     connectNumber: 'pending',
   };
 
   let accessToken = '';
   let numberRow = await employeeWhatsAppNumbers.getByPhoneNumberId(phoneNumberId);
+  if (numberRow) {
+    const state = numberRow.onboardingState;
+    if (isCoexistenceOnboardingState(state) || state === 'disconnected' || state === 'error_needs_owner_action' || state === 'migration_registration_required') {
+      return res.status(409).json({ error: 'This number is in a coexistence or recovery state. A documented owner recovery path is required before re-onboarding.', number: numberWithRegistrationState(numberRow) });
+    }
+  }
   try {
     // 1) Exchange code for a business access token (server-side only).
     const exchanged = await whatsapp.exchangeEmbeddedSignupTokenCode({ code });
     accessToken = exchanged.access_token;
     steps.exchangeToken = 'ok';
 
-    // 2) Subscribe the selected WABA to our app.
-    await whatsapp.subscribeWhatsAppBusinessAccountToApp({ wabaId, accessToken });
+    // 2) Subscribe the selected WABA to our app. Coexistence fields are added
+    // only when the owner has explicitly enabled the feature.
+    await whatsapp.subscribeWhatsAppBusinessAccountToApp({
+      wabaId,
+      accessToken,
+      ...(coexistenceOn ? { fields: COEXISTENCE_WEBHOOK_FIELDS } : {}),
+    });
     steps.subscribeWaba = 'ok';
 
     // 3) Persist/update local number configuration.
@@ -684,13 +752,48 @@ whatsappRouter.post('/numbers/embedded-signup/complete', requireAdmin, async (re
     await employeeWhatsAppNumbers.storeMetaAccessToken(numberRow!.id, accessToken);
     steps.storeToken = 'ok';
 
-    // 5) Verify with Meta before registration/connection.
-    const verified = await whatsapp.verifyMetaPhoneNumber(phoneNumberId);
+    // 5) Verify with Meta using the exchanged business token. This is the only
+    // source of `is_on_biz_app`; the client's session hint never sets state.
+    const verified = coexistenceOn
+      ? await whatsapp.verifyMetaPhoneNumber(phoneNumberId, accessToken)
+      : await whatsapp.verifyMetaPhoneNumber(phoneNumberId);
     await employeeWhatsAppNumbers.markVerified(numberRow!.id);
     await activity.log({ subjectType: 'whatsapp_number', subjectId: numberRow!.id, actor: 'owner', action: 'whatsapp_number_verified', detail: { phoneNumberId, wabaId, displayNumber: verified.display_phone_number || displayNumber, source: 'embedded_signup' } }).catch(() => {});
     steps.verifyNumber = 'ok';
 
-    // 6) Register for Cloud API using the exchanged business token.
+    const metaEvidence = {
+      isOnBusinessApp: verified.is_on_biz_app === true || String(verified.is_on_biz_app).toLowerCase() === 'true',
+      platformType: verified.platform_type ? String(verified.platform_type) : null,
+    };
+
+    if (coexistenceOn) {
+      if (metaEvidence.isOnBusinessApp && !businessAppOnboarding) {
+        await employeeWhatsAppNumbers.markBusinessAppActive(numberRow!.id, metaEvidence);
+        throw new Error('Meta confirmed this number is active in WhatsApp Business App; owner review is required before Cloud API registration');
+      }
+      if (businessAppOnboarding && !metaEvidence.isOnBusinessApp) {
+        await employeeWhatsAppNumbers.markNeedsOwnerAction(numberRow!.id, 'COEXISTENCE_META_NOT_ON_BUSINESS_APP');
+        throw new Error('Meta did not confirm WhatsApp Business App coexistence; Cloud API registration was not attempted');
+      }
+      if (businessAppOnboarding && String(metaEvidence.platformType || '').toUpperCase() !== 'CLOUD_API') {
+        await employeeWhatsAppNumbers.markBusinessAppActive(numberRow!.id, metaEvidence);
+        throw new Error('Meta confirmed WhatsApp Business App but not Cloud API coexistence; owner review is required');
+      }
+      if (businessAppOnboarding) {
+        // Meta validated the supported coexistence path. No PIN is submitted.
+        await employeeWhatsAppNumbers.markCoexistencePending(numberRow!.id, metaEvidence);
+        await activity.log({ subjectType: 'whatsapp_number', subjectId: numberRow!.id, actor: 'owner', action: 'whatsapp_coexistence_pending', detail: { phoneNumberId, wabaId, source: 'embedded_signup', platformType: metaEvidence.platformType } }).catch(() => {});
+        steps.coexistenceOnboarding = 'ok';
+        steps.registerNumber = 'skipped';
+
+        const active = await employeeWhatsAppNumbers.markCoexistenceActive(numberRow!.id, metaEvidence);
+        await activity.log({ subjectType: 'whatsapp_number', subjectId: numberRow!.id, actor: 'owner', action: 'whatsapp_coexistence_active', detail: { phoneNumberId, wabaId, source: 'embedded_signup' } }).catch(() => {});
+        steps.connectNumber = 'ok';
+        return res.json({ ok: true, number: numberWithRegistrationState(active), steps });
+      }
+    }
+
+    // 6) Standalone Cloud API: register with the exchanged business token.
     await whatsapp.registerWhatsAppNumber({ phoneNumberId, pin, accessToken });
     await employeeWhatsAppNumbers.markCloudApiRegistered(numberRow!.id);
     await activity.log({ subjectType: 'whatsapp_number', subjectId: numberRow!.id, actor: 'owner', action: 'whatsapp_number_cloud_api_registered', detail: { phoneNumberId, wabaId, source: 'embedded_signup' } }).catch(() => {});
@@ -701,19 +804,17 @@ whatsappRouter.post('/numbers/embedded-signup/complete', requireAdmin, async (re
     await activity.log({ subjectType: 'whatsapp_number', subjectId: numberRow!.id, actor: 'owner', action: 'whatsapp_number_connected', detail: { phoneNumberId, wabaId, source: 'embedded_signup' } }).catch(() => {});
     steps.connectNumber = 'ok';
 
-    const finalNumber = connected ? { ...publicWhatsAppNumber(connected), registrationState: numberRegistrationState(connected) } : null;
-    return res.json({ ok: true, number: finalNumber, steps });
+    return res.json({ ok: true, number: numberWithRegistrationState(connected), steps });
   } catch (err) {
     // Mark the first pending step as failed for a clear UI state.
     for (const key of Object.keys(steps) as Array<keyof typeof steps>) {
       if (steps[key] === 'pending') { steps[key] = 'failed'; break; }
     }
     const current = numberRow ? await employeeWhatsAppNumbers.get(numberRow.id) : await employeeWhatsAppNumbers.getByPhoneNumberId(phoneNumberId);
-    const safeNumber = current ? { ...publicWhatsAppNumber(current), registrationState: numberRegistrationState(current) } : null;
     return res.status(400).json({
       error: (err as Error).message || 'Embedded Signup onboarding failed',
       steps,
-      number: safeNumber,
+      number: numberWithRegistrationState(current),
     });
   }
 });
@@ -743,6 +844,14 @@ whatsappRouter.post('/numbers/:id/register', requireAdmin, async (req, res) => {
   if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
   const number = await employeeWhatsAppNumbers.get(id);
   if (!number) return res.status(404).json({ error: 'WhatsApp number not found' });
+  // Coexistence numbers are already registered with Meta through the Business
+  // App. There is no Phase 1 recovery path that safely submits a PIN for them.
+  if (isCoexistenceOnboardingState(number.onboardingState) || number.onboardingState === 'disconnected' || number.onboardingState === 'error_needs_owner_action') {
+    return res.status(409).json({
+      error: 'Manual Cloud API registration is blocked for this coexistence or recovery state. No PIN was submitted.',
+      number: numberWithRegistrationState(number),
+    });
+  }
   // A number can only be registered for the Cloud API after Meta verification.
   // Allow recovery when verified but not Cloud-API-registered (including
   // inconsistent connected-but-unregistered rows).
@@ -1156,7 +1265,9 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
   messageType: 'text' | 'template' | 'image' | 'document' | 'audio';
   body: string;
   payload: Record<string, unknown>;
-  send: () => Promise<any>;
+  senderPhoneNumberId: string;
+  accessToken: string;
+  outbound: { kind: 'text' | 'template' | 'media'; sourceKind: 'manual_text' | 'manual_template' | 'manual_media'; payload: Record<string, unknown> };
   replyToWamid?: string | null;
   replyToMessageId?: number | null;
   replyToPreview?: string | null;
@@ -1170,7 +1281,7 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
     mediaStatus?: string | null;
   } | null;
 }) {
-  const { conversation, session, messageType, body, payload, send } = input;
+  const { conversation, session, messageType, body, payload } = input;
   const idempotencyKey = String(req.header('Idempotency-Key') || '').trim();
   if (!/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) return res.status(400).json({ error: 'A valid Idempotency-Key header is required' });
   const storedPayload = { messageType, body, ...payload };
@@ -1180,6 +1291,7 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
     messageType, payload: storedPayload,
   });
   let event = created.event;
+  let isDefiniteFailureRetry = false;
   if (!created.inserted) {
     if (event.conversationId !== conversation.id || event.phoneNumberId !== conversation.phoneNumberId || event.recipientPhone !== conversation.customerPhone || event.payload !== JSON.stringify(storedPayload)) {
       return res.status(409).json({ error: 'Idempotency-Key was already used for a different message' });
@@ -1187,39 +1299,51 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
     if (event.status === 'SENT') return res.status(200).json({ ok: true, duplicate: true, status: 'SENT', wamid: event.wamid });
     if (event.status === 'FAILED') {
       if (!await whatsappManualSends.retryDefiniteFailure(event.id, idempotencyKey)) return res.status(409).json({ error: 'Message is already being retried', code: 'send_in_progress' });
+      isDefiniteFailureRetry = true;
     } else {
       return res.status(409).json({ error: 'Message outcome is not confirmed. Review the conversation before sending again.', code: 'send_outcome_unknown', status: event.status });
     }
   }
 
-  let sent: any;
+  let outboundResult: Awaited<ReturnType<typeof sendOutbound>>;
   try {
-    sent = await send();
+    const baseOutboundKey = `manual-send:${event.id}:${idempotencyKey}`;
+    // If a previous outbound intent for this same manual-send key failed definitively
+    // (pre-handoff) and the manual-send record was explicitly moved to retry, use a
+    // deterministic new intent key so we never reuse/overwrite the failed intent.
+    let outboundIdempotencyKey = baseOutboundKey;
+    const priorOutbound = await whatsappOutboundIntents.getByIdempotencyKey(baseOutboundKey);
+    if (isDefiniteFailureRetry && priorOutbound && priorOutbound.status === 'FAILED') {
+      // Only allow when this is a real manual-send retry (record was FAILED then claimed for retry).
+      outboundIdempotencyKey = `${baseOutboundKey}:retry-of:${priorOutbound.id}`;
+    }
+    outboundResult = await sendOutbound({
+      idempotencyKey: outboundIdempotencyKey,
+      sourceKind: input.outbound.sourceKind,
+      sourceRef: String(event.id),
+      conversationId: conversation.id,
+      phoneNumberId: input.senderPhoneNumberId,
+      employeeId: session.employeeId ?? conversation.employeeId ?? null,
+      toPhone: conversation.customerPhone,
+      kind: input.outbound.kind,
+      payload: input.outbound.payload,
+      accessToken: input.accessToken,
+    });
   } catch (err) {
     const message = whatsapp.redactWhatsappSecrets(err);
-    if (err instanceof whatsapp.WhatsAppApiError) {
+    if ((err as any)?.preHandoff || err instanceof whatsapp.WhatsAppApiError || message === 'WhatsApp not configured') {
       await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
-      return res.status(502).json({
-        error: message,
-        definiteFailure: true,
-        code: 'meta_rejected',
-        metaStatus: err.status,
-        retryable: err.retryable,
-      });
-    }
-    if (message === 'WhatsApp not configured') {
-      await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
-      return res.status(503).json({
-        error: 'WhatsApp is not configured on the server. Add the Meta access token and phone number ID, then redeploy.',
-        definiteFailure: true,
-        code: 'whatsapp_not_configured',
-      });
+      if (message === 'WhatsApp not configured') return res.status(503).json({ error: 'WhatsApp is not configured on the server. Add the Meta access token and phone number ID, then redeploy.', definiteFailure: true, code: 'whatsapp_not_configured' });
+      return res.status(502).json({ error: message, definiteFailure: true, code: 'meta_rejected', metaStatus: (err as any)?.status, retryable: (err as any)?.retryable });
     }
     await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, message).catch(() => {});
     return res.status(202).json({ ok: false, ambiguous: true, error: message, code: 'send_outcome_unknown' });
   }
-
-  const wamid = String(sent?.messages?.[0]?.id || '');
+  if (outboundResult.ambiguous || !outboundResult.sent) {
+    await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, outboundResult.intent.lastErrorCode || 'WhatsApp send outcome is ambiguous').catch(() => {});
+    return res.status(202).json({ ok: false, ambiguous: true, code: 'send_outcome_unknown' });
+  }
+  const wamid = String(outboundResult.intent.providerMessageId || '');
   if (!wamid) {
     await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, 'Meta accepted the request without returning a message ID').catch(() => {});
     return res.status(202).json({ ok: false, ambiguous: true, code: 'send_outcome_unknown' });
@@ -1265,7 +1389,7 @@ async function sendManualWhatsAppReply(req: Request, res: any, input: {
   await activity.log({ subjectType: 'whatsapp_conversation', subjectId: conversation.id, actor: session.isAdmin ? 'owner' : `employee:${session.employeeId}`, action: messageType === 'template' ? 'manual_whatsapp_template_sent' : 'manual_whatsapp_reply_sent', detail: { phoneNumberId: conversation.phoneNumberId, wamid, historySaved } }).catch((err) => console.error('[WhatsApp] could not log manual send activity:', (err as Error).message));
   // Wake every other tab/employee immediately, including the sender's own tab.
   await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'manual-send', conversationId: conversation.id });
-  return res.status(201).json({ ok: true, message: recorded, sent, wamid, historySaved, idempotencyKey });
+  return res.status(201).json({ ok: true, message: recorded, sent: outboundResult.providerResponse ?? { messages: [{ id: wamid }] }, wamid, historySaved, idempotencyKey });
 }
 
 whatsappRouter.get('/media/:messageId', requireAdmin, async (req, res) => {
@@ -1343,6 +1467,7 @@ whatsappRouter.post('/conversations/:id/media', requireAdmin, waUpload.single('f
     messageType, payload: storedPayload,
   });
   let event = created.event;
+  let isDefiniteFailureRetry = false;
   if (!created.inserted) {
     if (event.conversationId !== conversation.id || event.phoneNumberId !== senderPhoneNumberId || event.recipientPhone !== conversation.customerPhone || event.payload !== JSON.stringify(storedPayload)) {
       return res.status(409).json({ error: 'Idempotency-Key was already used for a different message' });
@@ -1350,17 +1475,41 @@ whatsappRouter.post('/conversations/:id/media', requireAdmin, waUpload.single('f
     if (event.status === 'SENT') return res.status(200).json({ ok: true, duplicate: true, status: 'SENT', wamid: event.wamid });
     if (event.status === 'FAILED') {
       if (!await whatsappManualSends.retryDefiniteFailure(event.id, idempotencyKey)) return res.status(409).json({ error: 'Message is already being retried', code: 'send_in_progress' });
+      isDefiniteFailureRetry = true;
     } else {
       return res.status(409).json({ error: 'Message outcome is not confirmed. Review the conversation before sending again.', code: 'send_outcome_unknown', status: event.status });
     }
   }
 
   let uploadId: string;
-  let sent: any;
+  let outboundResult: Awaited<ReturnType<typeof sendOutbound>>;
   try {
     const upload = await whatsapp.uploadMedia({ phoneNumberId: senderPhoneNumberId, buffer: file.buffer as Buffer, mimeType: validation.mime, filename, accessToken: resolved.token });
     uploadId = upload.id;
-    sent = await whatsapp.sendMedia({ to: conversation.customerPhone, phoneNumberId: senderPhoneNumberId, mediaType: kind, mediaId: uploadId, caption: caption || undefined, filename, replyToWamid: reply.value?.replyToWamid ?? null, accessToken: resolved.token });
+    const baseOutboundKey = `manual-media:${event.id}:${idempotencyKey}`;
+    let outboundIdempotencyKey = baseOutboundKey;
+    const priorOutbound = await whatsappOutboundIntents.getByIdempotencyKey(baseOutboundKey);
+    if (isDefiniteFailureRetry && priorOutbound && priorOutbound.status === 'FAILED') {
+      outboundIdempotencyKey = `${baseOutboundKey}:retry-of:${priorOutbound.id}`;
+    }
+    outboundResult = await sendOutbound({
+      idempotencyKey: outboundIdempotencyKey,
+      sourceKind: 'manual_media',
+      sourceRef: String(event.id),
+      conversationId: conversation.id,
+      phoneNumberId: senderPhoneNumberId,
+      employeeId: session.employeeId ?? conversation.employeeId ?? null,
+      toPhone: conversation.customerPhone,
+      kind: 'media',
+      payload: {
+        type: kind,
+        ...(kind === 'image' ? { image: { id: uploadId, ...(caption ? { caption: String(caption) } : {}) } }
+          : kind === 'audio' ? { audio: { id: uploadId } }
+          : { document: { id: uploadId, ...(caption ? { caption: String(caption) } : {}), ...(filename ? { filename: String(filename) } : {}) } }),
+        ...(reply.value?.replyToWamid ? { context: { message_id: String(reply.value.replyToWamid) } } : {}),
+      },
+      accessToken: resolved.token,
+    });
   } catch (err) {
     const message = whatsapp.redactWhatsappSecrets(err);
     if (err instanceof whatsapp.WhatsAppApiError) {
@@ -1371,11 +1520,21 @@ whatsappRouter.post('/conversations/:id/media', requireAdmin, waUpload.single('f
       await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
       return res.status(503).json({ error: 'WhatsApp is not configured on the server. Add the Meta access token and phone number ID, then redeploy.', definiteFailure: true, code: 'whatsapp_not_configured' });
     }
+    // Definite pre-handoff failures throw from outbound service; uncertain ones return ambiguous.
+    if ((err as any)?.preHandoff) {
+      await whatsappManualSends.markFailed(event.id, idempotencyKey, message);
+      return res.status(502).json({ error: message, definiteFailure: true, code: 'meta_rejected' });
+    }
     await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, message).catch(() => {});
     return res.status(202).json({ ok: false, ambiguous: true, error: message, code: 'send_outcome_unknown' });
   }
 
-  const wamid = String(sent?.messages?.[0]?.id || '');
+  if (outboundResult.ambiguous || !outboundResult.sent) {
+    await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, outboundResult.intent.lastErrorCode || 'WhatsApp send outcome is ambiguous').catch(() => {});
+    return res.status(202).json({ ok: false, ambiguous: true, code: 'send_outcome_unknown' });
+  }
+
+  const wamid = String(outboundResult.intent.providerMessageId || '');
   if (!wamid) {
     await whatsappManualSends.markAmbiguous(event.id, idempotencyKey, 'Meta accepted the request without returning a message ID').catch(() => {});
     return res.status(202).json({ ok: false, ambiguous: true, code: 'send_outcome_unknown' });
@@ -1415,7 +1574,7 @@ whatsappRouter.post('/conversations/:id/media', requireAdmin, waUpload.single('f
   await whatsappConversations.setHandlingMode(conversation.id, 'human', actorLabel(session)).catch((err) => console.error('[WhatsApp] could not set human handling mode:', (err as Error).message));
   await activity.log({ subjectType: 'whatsapp_conversation', subjectId: conversation.id, actor: session.isAdmin ? 'owner' : `employee:${session.employeeId}`, action: 'manual_whatsapp_media_sent', detail: { phoneNumberId: senderPhoneNumberId, wamid, historySaved, kind, filename } }).catch(() => {});
   await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'manual-send', conversationId: conversation.id });
-  return res.status(201).json({ ok: true, message: recorded, sent, wamid, historySaved, idempotencyKey });
+  return res.status(201).json({ ok: true, message: recorded, sent: outboundResult.providerResponse ?? { messages: [{ id: wamid }] }, wamid, historySaved, idempotencyKey });
 });
 
 // Manual reply through the conversation's exact receiving WhatsApp number.
@@ -1442,10 +1601,16 @@ whatsappRouter.post('/conversations/:id/reply', requireAdmin, async (req, res) =
   return sendManualWhatsAppReply(req, res, {
     conversation, session, messageType: 'text', body: text,
     payload: { body: text, replyToMessageId: replyTarget.value?.replyToMessageId ?? null, replyToWamid: replyTarget.value?.replyToWamid ?? null },
+    senderPhoneNumberId,
+    accessToken: resolved.token,
     replyToWamid: replyTarget.value?.replyToWamid ?? null,
     replyToMessageId: replyTarget.value?.replyToMessageId ?? null,
     replyToPreview: replyTarget.value?.replyToPreview ?? null,
-    send: () => whatsapp.sendText(conversation.customerPhone, text, senderPhoneNumberId, replyTarget.value?.replyToWamid ?? null, resolved.token),
+    outbound: {
+      kind: 'text',
+      sourceKind: 'manual_text',
+      payload: { type: 'text', text: { body: text, preview_url: false }, ...(replyTarget.value?.replyToWamid ? { context: { message_id: String(replyTarget.value.replyToWamid) } } : {}) },
+    },
   });
 });
 
@@ -1474,13 +1639,22 @@ whatsappRouter.post('/conversations/:id/template', requireAdmin, async (req, res
   if (!template || template.status !== 'APPROVED') return res.status(400).json({ error: 'Template is not locally marked APPROVED. Verify approval in Meta first.' });
   if (parameters.length !== Number(template.parameter_count || 0)) return res.status(400).json({ error: `Template requires exactly ${Number(template.parameter_count || 0)} body parameter(s)` });
   const summary = `Template ${name} (${language})${parameters.length ? ` — ${parameters.join(' | ')}` : ''}`;
+  const components = parameters.length ? [{ type: 'body', parameters: parameters.map((p) => ({ type: 'text', text: String(p) })) }] : undefined;
+  const templatePayload: Record<string, unknown> = { name, language: { code: language } };
+  if (components) templatePayload.components = components;
   return sendManualWhatsAppReply(req, res, {
     conversation, session, messageType: 'template', body: summary,
     payload: { name, language, parameters, replyToMessageId: replyTarget.value?.replyToMessageId ?? null, replyToWamid: replyTarget.value?.replyToWamid ?? null },
+    senderPhoneNumberId,
+    accessToken: resolved.token,
     replyToWamid: replyTarget.value?.replyToWamid ?? null,
     replyToMessageId: replyTarget.value?.replyToMessageId ?? null,
     replyToPreview: replyTarget.value?.replyToPreview ?? null,
-    send: () => whatsapp.sendTemplate(conversation.customerPhone, name, language, parameters, senderPhoneNumberId, replyTarget.value?.replyToWamid ?? null, resolved.token),
+    outbound: {
+      kind: 'template',
+      sourceKind: 'manual_template',
+      payload: { type: 'template', template: templatePayload, ...(replyTarget.value?.replyToWamid ? { context: { message_id: String(replyTarget.value.replyToWamid) } } : {}) },
+    },
   });
 });
 
@@ -1500,4 +1674,90 @@ whatsappRouter.patch('/conversations/:id/handling', requireAdmin, async (req, re
   await activity.log({ subjectType: 'whatsapp_conversation', subjectId: id, actor, action: mode === 'human' ? 'human_takeover' : 'ai_resumed', toState: mode });
   await publishWhatsAppInboxEvent({ type: 'whatsapp:update', reason: 'handling', conversationId: id });
   res.json({ conversation: updated });
+});
+
+function requireOwnerOnly(req: any, res: any): boolean {
+  const session = req.session || {};
+  if (session.isAdmin === true) return true;
+  res.status(403).json({ error: 'Forbidden', code: 'owner_only', message: 'Only the owner can perform this action.' });
+  return false;
+}
+
+async function auditOutboundReconciliation(input: { intentId: number; actorEmployeeId: number | null; actorLabel: string; action: string; fromStatus: string | null; toStatus: string | null; reason?: string | null; evidenceRef?: string | null; providerMessageId?: string | null }) {
+  await sql.run(
+    `INSERT INTO whatsapp_outbound_reconciliation_audit (outbound_intent_id, actor_employee_id, actor_label, action, from_status, to_status, reason, evidence_ref, provider_message_id)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+    [input.intentId, input.actorEmployeeId, input.actorLabel, input.action, input.fromStatus, input.toStatus, input.reason ?? null, input.evidenceRef ?? null, input.providerMessageId ?? null],
+  );
+  await activity.log({
+    subjectType: 'whatsapp_outbound_intent',
+    subjectId: input.intentId,
+    actor: input.actorLabel,
+    action: 'whatsapp_outbound_reconciled',
+    fromState: input.fromStatus ?? undefined,
+    toState: input.toStatus ?? undefined,
+    detail: { reconciliationAction: input.action, reason: input.reason ?? null, evidenceRef: input.evidenceRef ?? null, providerMessageId: input.providerMessageId ?? null },
+  }).catch(() => {});
+}
+
+// Owner-only outbound send reconciliation (AMBIGUOUS/FAILED review). No sales/support access.
+whatsappRouter.get('/outbound-intents', requireAdmin, async (req, res) => {
+  if (!requireOwnerOnly(req, res)) return;
+  const status = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : '';
+  const rows = status
+    ? await sql.all<any>('SELECT * FROM whatsapp_outbound_intents WHERE status=? ORDER BY updated_at DESC LIMIT 100', [status])
+    : await whatsappOutboundIntents.listForReview(100);
+  const items = Array.isArray(rows) ? rows : [];
+  return res.json({ intents: items.map((r: any) => ({
+    id: Number(r.id), idempotencyKey: r.idempotency_key, sourceKind: r.source_kind, sourceRef: r.source_ref,
+    conversationId: r.conversation_id == null ? null : Number(r.conversation_id), phoneNumberId: r.phone_number_id,
+    employeeId: r.employee_id == null ? null : Number(r.employee_id), toPhone: r.to_phone, messageKind: r.message_kind,
+    status: r.status, providerMessageId: r.provider_message_id, attemptCount: Number(r.attempt_count || 0),
+    lastErrorCode: r.last_error_code, ownerReviewStatus: r.owner_review_status, ownerReviewedBy: r.owner_reviewed_by,
+    ownerReviewNote: r.owner_review_note, ownerReviewedAt: r.owner_reviewed_at, createdAt: r.created_at, updatedAt: r.updated_at, sentAt: r.sent_at,
+  })) });
+});
+
+whatsappRouter.post('/outbound-intents/:id/reconcile', requireAdmin, async (req, res) => {
+  if (!requireOwnerOnly(req, res)) return;
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const action = String(body.action || '').trim();
+  const reason = String(body.reason || '').trim();
+  const evidenceRef = String(body.evidenceRef || '').trim();
+  const providerMessageId = String(body.providerMessageId || '').trim();
+  const intent = await whatsappOutboundIntents.getById(id);
+  if (!intent) return res.status(404).json({ error: 'Outbound intent not found' });
+  const session = (req as any).session || {};
+  const actorLabel = session.isAdmin ? 'owner' : `employee:${session.employeeId}`;
+  const actorEmployeeId = session.employeeId ?? null;
+
+  if (action === 'confirm_sent') {
+    if (!providerMessageId && !evidenceRef) return res.status(400).json({ error: 'confirm_sent requires providerMessageId or evidenceRef' });
+    if (!['AMBIGUOUS', 'SENDING'].includes(intent.status)) return res.status(409).json({ error: 'Intent is not ambiguous' });
+    await whatsappOutboundIntents.markOwnerReview(id, { status: 'SENT', ownerReviewStatus: 'confirmed_sent', ownerReviewedBy: actorLabel, ownerReviewNote: reason || 'Confirmed sent by owner', providerMessageId: providerMessageId || null });
+    await auditOutboundReconciliation({ intentId: id, actorEmployeeId, actorLabel, action, fromStatus: intent.status, toStatus: 'SENT', reason, evidenceRef, providerMessageId: providerMessageId || null });
+    return res.json({ ok: true });
+  }
+
+  if (action === 'confirm_failed') {
+    if (!reason) return res.status(400).json({ error: 'confirm_failed requires reason' });
+    if (!['AMBIGUOUS', 'SENDING'].includes(intent.status)) return res.status(409).json({ error: 'Intent is not ambiguous' });
+    await whatsappOutboundIntents.markOwnerReview(id, { status: 'FAILED', ownerReviewStatus: 'confirmed_failed', ownerReviewedBy: actorLabel, ownerReviewNote: reason, providerMessageId: providerMessageId || null });
+    await auditOutboundReconciliation({ intentId: id, actorEmployeeId, actorLabel, action, fromStatus: intent.status, toStatus: 'FAILED', reason, evidenceRef, providerMessageId: providerMessageId || null });
+    return res.json({ ok: true });
+  }
+
+  if (action === 'approve_retry') {
+    // Only proven pre-handoff failures can be retried, and only by creating a NEW intent.
+    if (intent.status !== 'FAILED') return res.status(409).json({ error: 'Only FAILED intents can be approved for retry' });
+    if (intent.ownerReviewStatus === 'needs_review' || intent.lastErrorCode === 'STALE_OUTBOUND_SEND_NEEDS_REVIEW') return res.status(409).json({ error: 'Ambiguous/unknown handoff intents cannot be retried' });
+    if (!reason) return res.status(400).json({ error: 'approve_retry requires reason' });
+    await whatsappOutboundIntents.markOwnerReview(id, { status: 'FAILED', ownerReviewStatus: 'retry_approved', ownerReviewedBy: actorLabel, ownerReviewNote: reason, providerMessageId: providerMessageId || null });
+    await auditOutboundReconciliation({ intentId: id, actorEmployeeId, actorLabel, action, fromStatus: intent.status, toStatus: 'FAILED', reason, evidenceRef, providerMessageId: providerMessageId || null });
+    return res.json({ ok: true, note: 'Retry approved for original record. Create a new outbound intent/message with a new idempotency key; do not reuse this ambiguous/failed intent.' });
+  }
+
+  return res.status(400).json({ error: 'Unsupported action' });
 });

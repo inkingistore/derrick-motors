@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -73,7 +73,7 @@
 
                 <div class="nav-group">
                     <div class="nav-group-title">Follow-up Center</div>
-                    <a class="nav-item" href="#/tasks" data-view="tasks"><i class="fas fa-list-check"></i><span>Tasks &amp; Reminders</span></a>
+                    <a class="nav-item" href="#/tasks" data-view="tasks"><i class="fas fa-list-check"></i><span>Follow-up Center</span></a>
                 </div>
 
                 <div class="nav-group">
@@ -300,10 +300,9 @@
                                 </div>
                             </div>
                             <div id="waConversationList" class="wa-conversation-list" role="listbox" aria-label="Conversation list"></div>
-                            <div class="wa-pagination">
-                                <button type="button" class="btn-ghost btn-sm" id="waConvPrevBtn" disabled>Prev</button>
-                                <span id="waConvPageInfo" class="muted small"></span>
-                                <button type="button" class="btn-ghost btn-sm" id="waConvNextBtn" disabled>Load more</button>
+                            <div class="wa-pagination" id="waConversationPager">
+                                <span id="waConvPageInfo" class="muted small" aria-live="polite"></span>
+                                <span id="waConvLoading" class="wa-conv-loading muted small" aria-live="polite" hidden></span>
                             </div>
                         </aside>
 
@@ -653,6 +652,80 @@
                     </div>
                 </section>
 
+                <!-- ===== Follow-up Center ===== -->
+                <section class="view" id="view-tasks" hidden>
+                    <div class="view-head">
+                        <div>
+                            <h2>Follow-up Center</h2>
+                            <p class="muted">Track customer follow-ups, due work, outcomes, and next actions in Africa/Kigali time.</p>
+                        </div>
+                        <div class="view-actions">
+                            <button class="btn-ghost" id="fcRefresh"><i class="fas fa-rotate"></i> Refresh</button>
+                        </div>
+                    </div>
+
+                    <div class="metrics-grid metrics-4 fc-summary-grid" id="fcSummaryCards">
+                        <div class="metric"><div class="metric-top"><span class="metric-label">Due today</span><span class="metric-icon"><i class="fas fa-calendar-day"></i></span></div><strong class="metric-value" id="fcTodayCount">0</strong><span class="metric-sub">Tasks due today</span></div>
+                        <div class="metric"><div class="metric-top"><span class="metric-label">Overdue</span><span class="metric-icon"><i class="fas fa-triangle-exclamation"></i></span></div><strong class="metric-value" id="fcOverdueCount">0</strong><span class="metric-sub">Needs attention</span></div>
+                        <div class="metric"><div class="metric-top"><span class="metric-label">In progress</span><span class="metric-icon"><i class="fas fa-spinner"></i></span></div><strong class="metric-value" id="fcInProgressCount">0</strong><span class="metric-sub">Being handled</span></div>
+                        <div class="metric"><div class="metric-top"><span class="metric-label">Open total</span><span class="metric-icon"><i class="fas fa-list-check"></i></span></div><strong class="metric-value" id="fcOpenCount">0</strong><span class="metric-sub">Not completed/cancelled</span></div>
+                    </div>
+
+                    <div class="panel fc-panel">
+                        <div class="panel-head fc-panel-head">
+                            <div><span class="eyebrow">FOLLOW-UP WORKFLOW</span><h3>Create follow-up</h3></div>
+                            <span class="muted small">All times are interpreted as Africa/Kigali.</span>
+                        </div>
+                        <form id="fcCreateForm" class="customer-create-form">
+                            <div class="form-subgrid task-form-grid">
+                                <label class="field"><span class="field-label">Customer<span class="req">*</span></span><select id="fcCustomerId" name="customerId" required><option value="">Select customer</option></select></label>
+                                <label class="field" id="fcEmployeeField"><span class="field-label">Assigned employee</span><select id="fcEmployeeId" name="employeeId"><option value="">Select employee</option></select></label>
+                                <label class="field"><span class="field-label">Category</span><select name="category" id="fcCategory"><option value="general">General</option><option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="meeting">Meeting</option><option value="showroom_visit">Showroom visit</option><option value="test_drive">Test drive</option><option value="financing">Financing</option><option value="documents">Documents</option><option value="vehicle_sourcing">Vehicle sourcing</option><option value="other">Other</option></select></label>
+                                <label class="field"><span class="field-label">Priority</span><select name="priority"><option value="normal">Normal</option><option value="low">Low</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+                                <label class="field field-full"><span class="field-label">Title<span class="req">*</span></span><input name="title" maxlength="180" required placeholder="Call customer about financing options"></label>
+                                <label class="field"><span class="field-label">Due date &amp; time<span class="req">*</span></span><input name="dueAt" id="fcDueAt" type="datetime-local" required></label>
+                                <label class="field"><span class="field-label">Status</span><select name="status"><option value="open">Open</option><option value="in_progress">In progress</option><option value="waiting_customer">Waiting for customer</option><option value="waiting_bank">Waiting for bank</option><option value="waiting_vehicle">Waiting for vehicle</option></select></label>
+                                <label class="field field-full"><span class="field-label">Details</span><textarea name="description" maxlength="2000" rows="2" placeholder="What needs to happen next?"></textarea></label>
+                            </div>
+                            <div class="form-actions"><button class="btn-primary" type="submit"><i class="fas fa-calendar-plus"></i> Create follow-up</button><span class="status" id="fcCreateStatus" role="status"></span></div>
+                        </form>
+                    </div>
+
+                    <div class="panel fc-panel">
+                        <div class="panel-head fc-panel-head">
+                            <div><span class="eyebrow">FOLLOW-UP QUEUE</span><h3>Work queue</h3></div>
+                            <div class="fc-head-actions">
+                                <span class="muted small" id="fcCountLabel"></span>
+                            </div>
+                        </div>
+                        <div class="fc-filters">
+                            <div class="fc-tabs" id="fcTabs" aria-label="Follow-up views">
+                                <button type="button" class="fc-tab active" data-fc-view="today">Today <span class="fc-tab-count" id="fcTabToday">0</span></button>
+                                <button type="button" class="fc-tab" data-fc-view="overdue">Overdue <span class="fc-tab-count" id="fcTabOverdue">0</span></button>
+                                <button type="button" class="fc-tab" data-fc-view="upcoming">Upcoming <span class="fc-tab-count" id="fcTabUpcoming">0</span></button>
+                                <button type="button" class="fc-tab" data-fc-view="in_progress">In progress <span class="fc-tab-count" id="fcTabInProgress">0</span></button>
+                                <button type="button" class="fc-tab" data-fc-view="waiting_customer">Waiting customer <span class="fc-tab-count" id="fcTabWaitingCustomer">0</span></button>
+                                <button type="button" class="fc-tab" data-fc-view="waiting_bank">Waiting bank <span class="fc-tab-count" id="fcTabWaitingBank">0</span></button>
+                                <button type="button" class="fc-tab" data-fc-view="waiting_vehicle">Waiting vehicle <span class="fc-tab-count" id="fcTabWaitingVehicle">0</span></button>
+                                <button type="button" class="fc-tab" data-fc-view="completed">Completed <span class="fc-tab-count" id="fcTabCompleted">0</span></button>
+                                <button type="button" class="fc-tab" data-fc-view="cancelled">Cancelled <span class="fc-tab-count" id="fcTabCancelled">0</span></button>
+                                <button type="button" class="fc-tab" data-fc-view="all">All open <span class="fc-tab-count" id="fcTabOpen">0</span></button>
+                            </div>
+                            <div class="toolbar fc-toolbar">
+                                <label class="search-field"><i class="fas fa-magnifying-glass"></i><input id="fcSearch" type="search" placeholder="Search title, notes, customer" aria-label="Search follow-ups"></label>
+                                <select id="fcEmployeeFilter" aria-label="Filter by employee"><option value="">All employees</option></select>
+                                <select id="fcPriorityFilter" aria-label="Filter by priority"><option value="">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select>
+                                <select id="fcCategoryFilter" aria-label="Filter by category"><option value="">All categories</option><option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="meeting">Meeting</option><option value="showroom_visit">Showroom visit</option><option value="test_drive">Test drive</option><option value="financing">Financing</option><option value="documents">Documents</option><option value="vehicle_sourcing">Vehicle sourcing</option><option value="other">Other</option><option value="general">General</option></select>
+                            </div>
+                        </div>
+                        <div class="table-wrap">
+                            <table class="data-table fc-table">
+                                <thead><tr><th>Due</th><th>Follow-up</th><th>Customer</th><th>Employee</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead>
+                                <tbody id="fcRows"><tr><td colspan="7">Loading follow-ups.</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
                 <!-- ===== Leads & Follow-ups ===== -->
                 <section class="view" id="view-leads" hidden>
                     <div class="view-head">
@@ -1922,5 +1995,9 @@
 
     <script src="/js/followup-time.js"></script>
     <script src="/admin/admin.js?v=20261204"></script>
+    <script src="/admin/followup-center.js"></script>
 </body>
 </html>
+
+
+

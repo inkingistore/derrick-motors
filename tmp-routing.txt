@@ -1,0 +1,51 @@
+node.exe : [33m(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned 
+to become the default in a future major version of Vite:
+At line:1 char:1
++ & "C:\Users\USER\AppData\Local\Programs\nodejs/node.exe" "C:\Users\US ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([33m(!) Your V...ersion of Vite::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` 
+in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.[39m
+
+ RUN  v5.0.5 C:/Users/USER/Desktop/derrick-motors
+
+  src/tests/whatsapp-phone-number-routing-guard.test.ts (6 tests | 2 failed) 277ms
+    exact phoneNumberId routing guard (6)
+     % does not mutate valid message/conversation when duplicate WAMID arrives with missing or mismatched phoneNumberId 76ms
+     % valid single/multi-number routing remains unchanged and exact 68ms
+
+ Failed Tests 2 
+
+ FAIL  src/tests/whatsapp-phone-number-routing-guard.test.ts > exact phoneNumberId routing guard > does not mutate 
+valid message/conversation when duplicate WAMID arrives with missing or mismatched phoneNumberId
+AssertionError: expected 'AMBIGUOUS' to be 'COMPLETED' // Object.is equality
+
+Expected: "COMPLETED"
+Received: "AMBIGUOUS"
+
+  src/tests/whatsapp-phone-number-routing-guard.test.ts:91:54
+
+
+[1/2]
+
+ FAIL  src/tests/whatsapp-phone-number-routing-guard.test.ts > exact phoneNumberId routing guard > valid 
+single/multi-number routing remains unchanged and exact
+AssertionError: expected 'AMBIGUOUS' to be 'COMPLETED' // Object.is equality
+
+Expected: "COMPLETED"
+Received: "AMBIGUOUS"
+
+  src/tests/whatsapp-phone-number-routing-guard.test.ts:138:238
+
+
+[2/2]
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 4 passed (6)
+   Start at  05:27:05
+   Duration  1.40s (import 57%, tests 22%, transform 20%)
+

@@ -1908,3 +1908,64 @@ html[data-theme="light"] #dashboard.wa-fullscreen #view-whatsapp { --surface-alt
   background: var(--bg-soft, #16202a); color: var(--text, #f1f5f9);
   border: 1px solid var(--border-2, #3b4c5d); border-radius: 10px; padding: 10px 12px; min-height: 40px;
 }
+
+/* WhatsApp inbox mobile/pagination fixes */
+#view-whatsapp .wa-list-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  color: var(--text-muted, #93a3af);
+  font-size: 13px;
+  line-height: 1.4;
+  min-height: 0;
+}
+#view-whatsapp .wa-list-empty i {
+  color: #8696a0;
+  font-size: 14px;
+  flex: 0 0 auto;
+}
+#view-whatsapp .wa-conversation-sentinel {
+  height: 1px;
+  width: 100%;
+  flex: 0 0 1px;
+}
+#view-whatsapp .wa-conv-loading {
+  margin-left: auto;
+  white-space: nowrap;
+}
+#view-whatsapp .wa-conv-loading[hidden],
+#view-whatsapp #waConvPageInfo:empty {
+  display: none !important;
+}
+#view-whatsapp .wa-pagination:has(#waConvPageInfo:empty):has(#waConvLoading[hidden]) {
+  display: none;
+}
+@media (max-width: 820px) {
+  #view-whatsapp .wa-pane-list {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+  }
+  #view-whatsapp .wa-conversation-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none !important;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  #view-whatsapp .wa-list-empty {
+    padding: 16px 14px;
+    margin: 0;
+  }
+  #view-whatsapp .wa-pagination {
+    min-height: 0;
+    padding: 8px 12px;
+  }
+  #view-whatsapp .wa-pagination:has(#waConvPageInfo:empty):has(#waConvLoading[hidden]) {
+    display: none;
+    padding: 0;
+    border-top: 0;
+  }
+}

@@ -40,6 +40,7 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
   else if (base === '/api/charging') permission = req.method === 'GET' ? 'charging.read' : 'charging.write';
   else if (base === '/api/discovery') permission = req.method === 'GET' ? 'discovery.read' : 'discovery.write';
   else if (base === '/api/showroom-partnerships') permission = req.method === 'GET' ? 'showroom.read' : 'showroom.write';
+  else if (base === '/api/notifications') permission = req.method === 'GET' ? 'notifications.read' : 'notifications.write';
   else if (base === '/api/contracts') permission = req.method === 'GET' ? 'contracts.read' : 'contracts.write';
     if (permission && hasPermission(session.employeeRole, permission)) return next();
     res.status(403).json({ error: 'Forbidden', message: 'Your employee role does not allow this action.' });

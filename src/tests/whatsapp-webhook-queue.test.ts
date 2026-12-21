@@ -11,6 +11,8 @@ const testGlobals = vi.hoisted(() => {
 import { createApp } from '../app';
 import { sql } from '../db/connection';
 import { customers } from '../db/customers';
+import { employees } from '../db/employees';
+import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
 import { whatsappInbox } from '../db/whatsapp-inbox';
 import { whatsappWebhookEvents } from '../db/whatsapp-webhook-events';
 
@@ -27,7 +29,7 @@ afterAll(() => {
 });
 
 async function reset() {
-  for (const table of ['whatsapp_webhook_events', 'whatsapp_manual_sends', 'whatsapp_messages', 'whatsapp_conversation_notes', 'whatsapp_conversations', 'customer_consent_events', 'customer_roles', 'customers', 'rate_limits']) {
+  for (const table of ['whatsapp_outbound_reconciliation_audit', 'whatsapp_outbound_intents', 'whatsapp_webhook_change_results', 'whatsapp_inbound_reservations', 'whatsapp_webhook_events', 'whatsapp_manual_sends', 'whatsapp_messages', 'whatsapp_conversation_notes', 'whatsapp_conversations', 'customer_consent_events', 'customer_roles', 'employee_whatsapp_numbers', 'customers', 'employees', 'rate_limits']) {
     await sql.run(`DELETE FROM ${table}`).catch(() => {});
   }
 }
@@ -41,11 +43,13 @@ beforeEach(async () => {
 
 describe('durable WhatsApp webhook inbox', () => {
   it('deduplicates the same Meta payload before processing it twice', async () => {
+    const employee = await employees.create({ email: 'stop@example.com', password: 'TestPass123!', fullName: 'Stop Seller', role: 'sales' });
+    await employeeWhatsAppNumbers.create({ employeeId: employee.id, phoneNumberId: '100000000111', wabaId: 'waba-stop', displayNumber: '+250788000111' });
     const customer = await customers.create({ name: 'STOP Customer', phone: '+250700000111', whatsapp: '+250700000111', sourceType: 'direct' });
     const payload = {
       object: 'whatsapp_business_account',
       entry: [{ changes: [{ value: {
-        metadata: { phone_number_id: 'test-phone-number-id' },
+        metadata: { phone_number_id: '100000000111' },
         messages: [{ id: 'wamid.inbound-stop-1', from: '250700000111', type: 'text', text: { body: 'STOP' } }],
       } }] }],
     };

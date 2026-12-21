@@ -22,6 +22,20 @@ This repo now includes **server-side preparation** for Meta WhatsApp Embedded Si
   - Parses `object: "whatsapp_business_account"` webhook payloads with `changes[].field == "account_update"`.
   - Webhook processor logs `PARTNER_ADDED` / `PARTNER_REMOVED` as activity events (`whatsapp_account_partner_added` / `whatsapp_account_partner_removed`) on the webhook event subject.
 
+## Phase 1 coexistence foundation (local code only)
+
+Business App + Cloud API Coexistence support is **feature-gated** by `WA_COEXISTENCE_ENABLED` (default `false`). Existing standalone onboarding is unchanged when the flag is off. The Embedded Signup session format is selected by `WA_EMBEDDED_SIGNUP_VERSION` (`v4` default, `v5` opt-in only after Meta configuration compatibility is established).
+
+When enabled, the server parses version-specific Embedded Signup session responses, subscribes the additional coexistence webhook fields (`history`, `smb_app_state_sync`, `smb_message_echoes`, `account_update`, `messages`), and records only Meta-confirmed evidence. A PIN is never submitted for a `FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING` session unless Meta's own phone-number response fails to confirm Business App + `CLOUD_API` coexistence; in that case onboarding fails closed and no number becomes ready.
+
+Explicit onboarding states are stored per number (`standalone_cloud_api`, `business_app_active`, `coexistence_onboarding_pending`, `coexistence_active`, `migration_registration_required`, `disconnected`, `error_needs_owner_action`). Coexistence state is never inferred from a phone number, token, or user input. Manual Cloud API registration is blocked for coexistence/recovery states because no Phase 1 documented recovery path exists.
+
+Webhook groundwork classifies history, message echoes, contact sync, and lifecycle events. History/echo messages are persisted with exact `phoneNumberId` provenance and deduplicated by WAMID, but never trigger AI or outbound sends. Offboard/remove lifecycle events fail readiness closed for coexistence rows only.
+
+The live AI/send path is restricted to `changes[].field === "messages"`. Non-live containers (including a `value.messages` array attached to a `history` media follow-up) are stripped before the legacy handler runs. The admin `postMessage` listener accepts Embedded Signup session events only from `facebook.com`/`www.facebook.com`/`web.facebook.com` and rejects same-window or synthetic events. The webhook route uses a bounded 4mb JSON limit for large history chunks; all other JSON routes stay at 512kb.
+
+Recognized-but-malformed coexistence payloads are parked as `AMBIGUOUS` with fixed issue codes only; no payload text is logged. Valid history outcomes are stored as safe per-number sync statuses (`complete`, `declined` for Meta error `2593109`, `needs_owner_action` for other numeric errors) and shown in the owner's number list with missing-step guidance. Onboarding transitions are conditional on the observed state so a concurrent transition cannot be overwritten. Removed contact mappings are deleted; no contact content is stored.
+
 ## Manual Meta App Dashboard settings / approvals (human action required)
 
 These must be completed/reviewed by a human with Meta Business/App access. Do **not** assume they are approved because code exists.

@@ -1,4 +1,4 @@
-import { Router, type Request, type Response, type NextFunction } from 'express';
+﻿import { Router, type Request, type Response, type NextFunction } from 'express';
 import { requireAdmin } from '../middleware/require-admin';
 import { customers, CUSTOMER_WRITABLE_FIELDS } from '../db/customers';
 import { ValidationError, bodyOf, optionalEnum, optionalMoney, optionalText, requireText, rejectUnknownFields } from '../services/crm-validation';
@@ -11,6 +11,29 @@ import { employees } from '../db/employees';
 /** Private Customer 360 endpoints. Every route is protected by the admin session. */
 export const customersRouter = Router();
 const ACTOR = 'admin';
+
+function redactCustomerForSession<T extends Record<string, any>>(customer: T, req: Request): T {
+  const session = (req as any).session || {};
+  if (session.isAdmin) return customer;
+  const clone: any = { ...customer };
+  // Source/commission attribution is confidential. Non-owner employees may work
+  // the customer but must not see original source/referrer attribution details.
+  delete clone.sourceType;
+  delete clone.sourceName;
+  delete clone.referrerName;
+  delete clone.referrerPhone;
+  delete clone.originalSourceSellerEmployeeId;
+  delete clone.sourceReviewStatus;
+  delete clone.sourceApprovedBy;
+  delete clone.sourceApprovedAt;
+  delete clone.showroomHelpRequired;
+  delete clone.showroomHelpApprovedBy;
+  delete clone.showroomHelpApprovedAt;
+  return clone;
+}
+function redactCustomersForSession<T extends Record<string, any>>(rows: T[], req: Request): T[] {
+  return rows.map((r) => redactCustomerForSession(r, req));
+}
 
 function handle(fn: (req: Request, res: Response) => Promise<void>) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -42,7 +65,8 @@ customersRouter.get('/', requireAdmin, handle(async (req, res) => {
   const search = optionalText(req.query.search, 'search', 120) ?? undefined;
   const includeArchived = req.query.includeArchived === 'true';
   const session = (req as any).session || {};
-  res.json({ customers: await customers.list({ status, search, includeArchived, assignedEmployeeId: session.isAdmin ? undefined : Number(session.employeeId) }) });
+  const rows = await customers.list({ status, search, includeArchived, assignedEmployeeId: session.isAdmin ? undefined : Number(session.employeeId) });
+  res.json({ customers: redactCustomersForSession(rows, req) });
 }));
 
 customersRouter.get('/candidates', requireAdmin, handle(async (req, res) => {
@@ -78,7 +102,7 @@ customersRouter.post('/', requireAdmin, handle(async (req, res) => {
     status: optionalEnum(CUSTOMER_SETTABLE_STATUSES, body.status, 'status') ?? 'prospect',
   }, actor);
   if (!session.isAdmin && session.employeeId) await work.assign(customer.id, Number(session.employeeId), `employee:${session.employeeId}`, 'Automatically assigned to creating employee');
-  res.status(201).json({ customer, candidates: await customers.candidates(customer.name, { excludeId: customer.id, phone: customer.phone }) });
+  res.status(201).json({ customer: redactCustomerForSession(customer as any, req), candidates: await customers.candidates(customer.name, { excludeId: customer.id, phone: customer.phone }) });
 }));
 
 customersRouter.get('/:id', requireAdmin, handle(async (req, res) => {
@@ -87,7 +111,7 @@ customersRouter.get('/:id', requireAdmin, handle(async (req, res) => {
   const customer = await customers.get(id);
   if (!customer) return void res.status(404).json({ error: 'Customer not found' });
   if (!await employeeCanAccess(req, id)) return void res.status(403).json({ error: 'This customer is not assigned to you' });
-  res.json({ customer, leads: await customers.linkedLeads(id), links: await customers.links(id) });
+  res.json({ customer: redactCustomerForSession(customer as any, req), leads: await customers.linkedLeads(id), links: await customers.links(id) });
 }));
 
 customersRouter.put('/:id', requireAdmin, handle(async (req, res) => {
@@ -123,7 +147,7 @@ customersRouter.put('/:id', requireAdmin, handle(async (req, res) => {
   };
   const customer = await customers.update(id, patch, ACTOR);
   if (!customer) return void res.status(404).json({ error: 'Customer not found' });
-  res.json({ customer });
+  res.json({ customer: redactCustomerForSession(customer as any, req) });
 }));
 
 customersRouter.patch('/:id/status', requireAdmin, handle(async (req, res) => {
@@ -136,7 +160,7 @@ customersRouter.patch('/:id/status', requireAdmin, handle(async (req, res) => {
   if (!status) throw new ValidationError('A valid status is required', 'status');
   const customer = await customers.setStatus(id, status, ACTOR);
   if (!customer) return void res.status(404).json({ error: 'Customer not found' });
-  res.json({ customer });
+  res.json({ customer: redactCustomerForSession(customer as any, req) });
 }));
 
 customersRouter.post('/:id/archive', requireAdmin, handle(async (req, res) => {
@@ -148,7 +172,7 @@ customersRouter.post('/:id/archive', requireAdmin, handle(async (req, res) => {
   const reason = optionalText(body.reason, 'reason', 1000);
   const customer = await customers.archive(id, reason, ACTOR);
   if (!customer) return void res.status(404).json({ error: 'Customer not found' });
-  res.json({ customer });
+  res.json({ customer: redactCustomerForSession(customer as any, req) });
 }));
 
 
@@ -269,6 +293,40 @@ customersRouter.delete('/:id/leads/:leadId', requireAdmin, handle(async (req, re
 }));
 
 
+customersRouter.get('/:id/timeline', requireAdmin, handle(async (req, res) => {
+  const id = positiveId(req.params.id);
+  if (!id) return void res.status(400).json({ error: 'Invalid customer id' });
+  const customer = await customers.get(id);
+  if (!customer) return void res.status(404).json({ error: 'Customer not found' });
+  if (!await employeeCanAccess(req, id)) return void res.status(403).json({ error: 'This customer is not assigned to you' });
+  const session = (req as any).session || {};
+  const rows = await sql.all<{ id:number; action:string; actor:string; from_state:string|null; to_state:string|null; detail_json:string|null; created_at:string }>(
+    'SELECT id, action, actor, from_state, to_state, detail_json, created_at FROM activity_events WHERE subject_type=? AND subject_id=? ORDER BY id DESC LIMIT 200',
+    ['customer', id],
+  );
+  const sensitiveActions = new Set(['customer_source_owner_reviewed', 'customer_showroom_help_owner_reviewed']);
+  const timeline = rows
+    .filter((r) => session.isAdmin || !sensitiveActions.has(String(r.action)))
+    .map((r) => {
+      let detail: unknown = null;
+      try { detail = r.detail_json ? JSON.parse(r.detail_json) : null; } catch { detail = null; }
+      return { id: Number(r.id), action: r.action, actor: r.actor, fromState: r.from_state, toState: r.to_state, detail, createdAt: r.created_at };
+    });
+  res.json({ timeline });
+}));
+
+customersRouter.get('/:id/followups', requireAdmin, handle(async (req, res) => {
+  const id = positiveId(req.params.id);
+  if (!id) return void res.status(400).json({ error: 'Invalid customer id' });
+  const customer = await customers.get(id);
+  if (!customer) return void res.status(404).json({ error: 'Customer not found' });
+  if (!await employeeCanAccess(req, id)) return void res.status(403).json({ error: 'This customer is not assigned to you' });
+  const session = (req as any).session || {};
+  const employeeId = session.isAdmin ? undefined : Number(session.employeeId);
+  const tasks = await work.listTasks({ customerId: id, employeeId, limit: 200 });
+  res.json({ tasks });
+}));
+
 customersRouter.post('/:id/whatsapp-consent', requireAdmin, handle(async (req, res) => {
   const session = (req as any).session || {};
   if (!session.isAdmin) return void res.status(403).json({ error: 'Only the owner can manage WhatsApp consent' });
@@ -291,5 +349,5 @@ customersRouter.post('/:id/whatsapp-consent', requireAdmin, handle(async (req, r
     await customers.setWhatsAppOptIn(id, source, actor);
   }
   const updated = await customers.get(id);
-  res.json({ customer: updated });
+  res.json({ customer: updated ? redactCustomerForSession(updated as any, req) : updated });
 }));

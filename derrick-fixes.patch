@@ -1,0 +1,202 @@
+diff --git a/.gitignore b/.gitignore
+index 2576c20..d97f16a 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -62,3 +62,10 @@ tmp_*.*
+ 
+ # Test artifacts
+ test-results/
++
++# Local databases and runtime data (customer/lead data must never be committed)
++data/*.sqlite
++data/*.sqlite-*
++data/*.db
++data/leads.json
++tmp/
+diff --git a/public/admin/admin.css b/public/admin/admin.css
+index 3ef8220..018ae85 100644
+--- a/public/admin/admin.css
++++ b/public/admin/admin.css
+@@ -1858,3 +1858,13 @@ body.wa-fullscreen { overflow: hidden; }
+   #view-whatsapp .wa-composer-icon { width:38px; min-width:38px; height:38px; }
+   #view-whatsapp .wa-send-btn { width:42px; min-width:42px; min-height:42px; }
+ }
++
++/* WhatsApp inbox: the chat header is a dark surface, so its text must not
++   inherit the light-theme text colour (dark-on-dark made the contact name unreadable). */
++#view-whatsapp .wa-main .wa-chat-head .wa-thread-heading h3 { color: #f1f5f9; }
++#view-whatsapp .wa-main .wa-chat-head .wa-thread-heading .muted { color: #a7b2c0; }
++
++/* Keep toasts clear of the mobile reply composer. */
++@media (max-width: 720px) {
++  .toast { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
++}
+diff --git a/public/admin/admin.js b/public/admin/admin.js
+index 5e3e6fa..3a1a290 100644
+--- a/public/admin/admin.js
++++ b/public/admin/admin.js
+@@ -168,6 +168,23 @@ function initThemeControls() {
+ 
+ // Neutral placeholder for records that have no vehicle image (never an actual car).
+ const NO_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E';
++const NO_IMAGE_SMALL = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Crect width=%2296%22 height=%2296%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2212%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENo image%3C/text%3E%3C/svg%3E';
++
++// Image fallback. Inline onerror attributes are blocked by the admin CSP
++// (script-src-attr 'none'), so <img data-fallback="..."> is handled here:
++// noimg = large placeholder, thumb = small placeholder, hide = hide the image,
++// car-icon = replace the image with a car-icon tile.
++document.addEventListener('error', (e) => {
++  const img = e.target;
++  if (!img || img.tagName !== 'IMG' || !img.dataset.fallback || img.dataset.fallbackDone) return;
++  img.dataset.fallbackDone = '1';
++  switch (img.dataset.fallback) {
++    case 'noimg': img.src = NO_IMAGE; break;
++    case 'thumb': img.src = NO_IMAGE_SMALL; break;
++    case 'hide': img.style.display = 'none'; break;
++    case 'car-icon': img.outerHTML = '<div class="car-thumb placeholder"><i class="fas fa-car"></i></div>'; break;
++  }
++}, true);
+ 
+ /* ===== Helpers ===== */
+ async function api(url, options = {}) {
+@@ -858,7 +875,7 @@ function renderCarRows(list) {
+         const tr = document.createElement('tr');
+ 
+         const thumb = car.image
+-            ? `<img class="car-thumb" src="${car.image}" alt="${car.name}" onerror="this.outerHTML='<div class=&quot;car-thumb placeholder&quot;><i class=&quot;fas fa-car&quot;></i></div>'">`
++            ? `<img class="car-thumb" src="${car.image}" alt="${car.name}" data-fallback="car-icon">`
+             : `<div class="car-thumb placeholder"><i class="fas fa-car"></i></div>`;
+         const badge = car.badge ? `<span class="car-badge-pill">${escapeHtml(car.badge)}</span>` : '';
+         const yearBadge = car.year ? `<span class="year-pill">${car.year}</span>` : '';
+@@ -1272,7 +1289,7 @@ function renderGalleryThumbs() {
+     }
+     const done = tempGallery.map((src, i) => `
+         <div class="gallery-thumb">
+-            <img src="${escapeHtml(src)}" alt="Gallery photo ${i + 1}" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Crect width=%2296%22 height=%2296%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2212%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENo image%3C/text%3E%3C/svg%3E'">
++            <img src="${escapeHtml(src)}" alt="Gallery photo ${i + 1}" data-fallback="thumb">
+             <button type="button" class="gallery-replace" data-index="${i}" aria-label="Replace photo" title="Replace photo"><i class="fas fa-arrows-rotate"></i></button>
+             <button type="button" class="gallery-remove" data-index="${i}" aria-label="Remove photo" title="Remove photo"><i class="fas fa-times"></i></button>
+         </div>
+@@ -1630,7 +1647,7 @@ function initAiTools() {
+                 : '';
+             row.innerHTML = `
+                 <input type="checkbox" data-sidx="${idx}" ${selectedScrapeIds.has(idx) ? 'checked' : ''} style="accent-color:var(--color-primary)">
+-                <img src="${c.image || NO_IMAGE}" alt="" style="width:64px;height:44px;object-fit:cover;border-radius:6px" onerror="this.style.display='none'">
++                <img src="${c.image || NO_IMAGE}" alt="" style="width:64px;height:44px;object-fit:cover;border-radius:6px" data-fallback="hide">
+                 <div style="flex:1;min-width:0">
+                     <div style="font-weight:600;font-size:13px">${c.name || '(no title)'}</div>
+                     <div style="font-size:12px;color:var(--text-muted)">${c.year || '?'} · ${c.fuel || c.body || 'car'} · ${c.mileage ? c.mileage + ' km' : ''}</div>
+@@ -2271,7 +2288,7 @@ function discDraftCard(v) {
+     return `<div class="disc-card">
+         <div class="disc-card-head">
+             <div class="disc-card-title">
+-                <img class="disc-thumb" src="${escapeHtml(discThumb(v))}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${NO_IMAGE}'">
++                <img class="disc-thumb" src="${escapeHtml(discThumb(v))}" alt="" loading="lazy" data-fallback="noimg">
+                 <span>${escapeHtml(discTitle(v))}</span>
+                 ${v.model_year ? `<span class="disc-pill muted">${escapeHtml(v.model_year)}</span>` : ''}
+             </div>
+@@ -2525,7 +2542,7 @@ function discImageSection(v) {
+     const grid = imgs.length
+         ? `<div class="disc-image-grid">${imgs.map((url, i) => `
+             <div class="disc-image-card">
+-                <img src="${escapeHtml(url)}" alt="Photo ${i + 1}" loading="lazy" onerror="this.onerror=null;this.src='${NO_IMAGE}'">
++                <img src="${escapeHtml(url)}" alt="Photo ${i + 1}" loading="lazy" data-fallback="noimg">
+                 ${locked ? '' : `<div class="disc-image-actions">
+                     <button type="button" class="btn-ghost" data-disc-image-replace="${i}" title="Replace this photo"><i class="fas fa-arrows-rotate"></i> Replace</button>
+                     <button type="button" class="btn-danger" data-disc-image-remove="${i}" title="Delete this photo"><i class="fas fa-trash"></i> Delete</button>
+@@ -2960,7 +2977,7 @@ function discSearchResultCard(item, index) {
+         <div class="disc-card-head">
+             <div class="disc-card-title">
+                 <input type="checkbox" data-disc-search-pick="${index}" ${item.alreadyImported ? 'disabled' : ''} title="Select this listing">
+-                <img class="disc-thumb" src="${escapeHtml(item.image || NO_IMAGE)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${NO_IMAGE}'">
++                <img class="disc-thumb" src="${escapeHtml(item.image || NO_IMAGE)}" alt="" loading="lazy" data-fallback="noimg">
+                 <span>${escapeHtml(discSearchItemTitle(item))}</span>
+                 ${item.modelYear ? `<span class="disc-pill muted">${escapeHtml(item.modelYear)}</span>` : ''}
+                 ${discSearchModePill(item.origin)}
+@@ -7758,8 +7775,11 @@ setTimeout(() => { try { initContracts(); } catch (e) {} }, 0);
+ function updateBreadcrumb(name) {
+     const el = document.getElementById('breadcrumb');
+     if (!el) return;
+-    const meta = (window.VIEWS && VIEWS[name]) ? VIEWS[name] : { title: name };
+-    el.innerHTML = `<a href="#/dashboard">Home</a><span class="sep">/</span><span>${escapeHtml(meta.title || name)}</span>`;
++    const meta = (window.VIEWS && VIEWS[name]) ? VIEWS[name] : {};
++    // Prefer the human label from the sidebar ("Dashboard") over the raw route slug ("dashboard").
++    const navLabel = document.querySelector('.nav-item[data-view="' + String(name).replace(/["\\]/g, '') + '"] span');
++    const title = meta.title || (navLabel && navLabel.textContent.trim()) || name;
++    el.innerHTML = `<a href="#/dashboard">Home</a><span class="sep">/</span><span>${escapeHtml(title)}</span>`;
+ }
+ 
+ const _origSwitchView2 = switchView;
+diff --git a/public/admin/index.html b/public/admin/index.html
+index 6ac30a8..2bfda51 100644
+--- a/public/admin/index.html
++++ b/public/admin/index.html
+@@ -1831,7 +1831,7 @@
+                     <div class="upload-box" id="uploadBox">
+                         <input type="file" id="carImageFile" accept=".jpg,.jpeg,.png,.webp" hidden>
+                         <div class="upload-preview" id="uploadPreview" style="display:none">
+-                            <img id="previewImg" alt="Car preview" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Crect width=%2296%22 height=%2296%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2212%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENo image%3C/text%3E%3C/svg%3E'">
++                            <img id="previewImg" alt="Car preview" data-fallback="thumb">
+                             <button type="button" class="remove-photo" id="removePhoto" aria-label="Remove photo"><i class="fas fa-times"></i></button>
+                         </div>
+                         <div class="upload-placeholder" id="uploadPlaceholder">
+diff --git a/public/car.html b/public/car.html
+index 282ebf9..f31259b 100644
+--- a/public/car.html
++++ b/public/car.html
+@@ -44,7 +44,7 @@
+             <div class="pd-grid" id="pdContent" hidden>
+                 <div class="pd-gallery">
+                     <div class="pd-main" id="pdMainWrap">
+-                        <img id="pdMainImg" src="" alt="Imodoka" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E'">
++                        <img id="pdMainImg" src="" alt="Imodoka" data-fallback="noimg">
+                         <span class="pd-zoom-hint" aria-hidden="true"><i class="fas fa-expand"></i> Kanda kureba amafoto</span>
+                     </div>
+                     <div class="pd-thumbs" id="pdThumbs"></div>
+diff --git a/public/js/main.js b/public/js/main.js
+index 54b2142..4638a2a 100644
+--- a/public/js/main.js
++++ b/public/js/main.js
+@@ -200,7 +200,7 @@
+                 '<span class="car-cat">' + DM.escapeHtml(DM.catLabel(c.category)) + '</span>' +
+                 photoChip +
+                 '<span class="car-zoom-hint" aria-hidden="true"><i class="fas fa-expand"></i></span>' +
+-                '<img src="' + DM.escapeHtml(img) + '" alt="' + DM.escapeHtml(c.name || '') + '" loading="lazy" onerror="this.onerror=null;this.src=DM.NO_IMAGE">' +
++                '<img src="' + DM.escapeHtml(img) + '" alt="' + DM.escapeHtml(c.name || '') + '" loading="lazy" data-fallback="noimg">' +
+             '</div>' +
+             '<div class="car-body">' +
+                 '<h3 class="car-name">' + DM.escapeHtml(c.name || '') + '</h3>' +
+diff --git a/public/js/site.js b/public/js/site.js
+index 30525e7..03244c2 100644
+--- a/public/js/site.js
++++ b/public/js/site.js
+@@ -91,6 +91,16 @@
+     // never substitute an unrelated car image when a record has no art.
+     var NO_IMAGE = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22750%22%3E%3Crect width=%221200%22 height=%22750%22 fill=%22%23141418%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 fill=%22%239a9aa4%22 font-size=%2248%22 font-family=%22Arial,sans-serif%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22%3ENta shusho%3C/text%3E%3C/svg%3E';
+ 
++    // Image fallback. Inline onerror attributes are blocked by the site's CSP
++    // (script-src-attr 'none'), so broken images are handled here instead.
++    // Mark an <img> with data-fallback="noimg" to opt in.
++    document.addEventListener('error', function (e) {
++        var img = e.target;
++        if (!img || img.tagName !== 'IMG' || img.dataset.fallback !== 'noimg' || img.dataset.fallbackDone) return;
++        img.dataset.fallbackDone = '1';
++        img.src = NO_IMAGE;
++    }, true);
++
+     function primaryImage(car) {
+         return (car && (car.image || (Array.isArray(car.gallery) && car.gallery[0]))) || NO_IMAGE;
+     }
+diff --git a/src/tests/ai-guarded-e2e.test.ts b/src/tests/ai-guarded-e2e.test.ts
+index 54cb577..c6a1fcb 100644
+--- a/src/tests/ai-guarded-e2e.test.ts
++++ b/src/tests/ai-guarded-e2e.test.ts
+@@ -319,7 +319,7 @@ describe('Stage 4.3 guarded AI end-to-end (real agentReply pipeline)', () => {
+     vi.doMock('../services/ai-agent', () => ({ classifyAiError: (e: any) => String((e && e.message) || '').includes('timeout') ? 'timeout' : 'unknown_error', isConfigured: () => true }));
+     vi.doMock('../db/whatsapp-inbox', () => ({ whatsappInbox: { recordIfNew: vi.fn(async () => ({ inserted: true, row: { id: 1 } })), record: vi.fn(async () => ({ id: 2 })), list: vi.fn(async () => []) } }));
+     vi.doMock('../db/broker-applications', () => ({ brokerApplications: { findPendingByPhone: vi.fn(async () => null) } }));
+-    vi.doMock('../db/employee-whatsapp-numbers', () => ({ employeeWhatsAppNumbers: { getByPhoneNumberId: vi.fn(async () => null) } }));
++    vi.doMock('../db/employee-whatsapp-numbers', () => ({ employeeWhatsAppNumbers: { getByPhoneNumberId: vi.fn(async () => ({ id: 1, phoneNumberId: 'pn1', employeeId: null })) } }));
+     vi.doMock('../db/customers', () => ({ customers: { get: vi.fn(async () => null), findByWhatsAppPhone: vi.fn(async () => null) } }));
+     vi.doMock('../db/activity', () => ({ activity: { log: vi.fn(async () => ({})) } }));
+     vi.doMock('../db/connection', () => ({ sql: vi.fn(async () => []) }));

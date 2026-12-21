@@ -97,11 +97,29 @@ describe('the CRM view is present in the admin page', () => {
     expect(js).toContain("/review'");
   });
 
-  it('routes the Tasks & Reminders navigation into the customer workspace where task tools live', () => {
+  it('uses infinite scroll for WhatsApp conversations without a "No more" end state', () => {
+    const html = readAdmin('index.html');
+    const js = readAdmin('admin.js');
+    expect(html).not.toContain('id="waConvPrevBtn"');
+    expect(html).not.toContain('id="waConvNextBtn"');
+    expect(html).not.toContain('>Load more<');
+    expect(html).toContain('id="waConvLoading"');
+    expect(js).not.toContain("nextBtn.textContent = nextBtn.disabled ? 'No more' : 'Load more'");
+    expect(js).toContain('waLoadMoreConversations');
+    expect(js).toContain('IntersectionObserver');
+    expect(js).toContain('waConversationSentinel');
+    expect(js).toContain("waMaybeFillConversationViewport");
+    expect(js).toContain("className = 'wa-list-empty'");
+  });
+
+  it('routes the Follow-up Center navigation to a dedicated follow-up view', () => {
     const html = readAdmin('index.html');
     const js = readAdmin('admin.js');
     expect(html).toMatch(/href="#\/tasks" data-view="tasks"><i class="fas fa-list-check"/);
-    expect(js).toMatch(/tasks:\s*\{[^}]*section:\s*'customers'/);
+    expect(html).toContain('id="view-tasks"');
+    expect(html).toContain('Follow-up Center');
+    expect(js).toMatch(/tasks:\s*\{[^}]*title:\s*'Follow-up Center'/);
+    expect(js).toContain('loadFollowupCenter');
   });
 
   it('routes viewer employees to the aggregate reports workspace', () => {

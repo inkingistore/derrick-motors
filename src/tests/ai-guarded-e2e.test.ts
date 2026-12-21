@@ -1,4 +1,4 @@
-﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const originalKey = process.env.OPENAI_API_KEY;
 const originalModel = process.env.AI_MODEL;
@@ -319,26 +319,31 @@ describe('Stage 4.3 guarded AI end-to-end (real agentReply pipeline)', () => {
     vi.doMock('../services/ai-agent', () => ({ classifyAiError: (e: any) => String((e && e.message) || '').includes('timeout') ? 'timeout' : 'unknown_error', isConfigured: () => true }));
     vi.doMock('../db/whatsapp-inbox', () => ({ whatsappInbox: { recordIfNew: vi.fn(async () => ({ inserted: true, row: { id: 1 } })), record: vi.fn(async () => ({ id: 2 })), list: vi.fn(async () => []) } }));
     vi.doMock('../db/broker-applications', () => ({ brokerApplications: { findPendingByPhone: vi.fn(async () => null) } }));
-    vi.doMock('../db/employee-whatsapp-numbers', () => ({ employeeWhatsAppNumbers: { getByPhoneNumberId: vi.fn(async () => ({ id: 1, phoneNumberId: 'pn1', employeeId: null })) } }));
+    vi.doMock('../db/employee-whatsapp-numbers', () => ({ employeeWhatsAppNumbers: { getByPhoneNumberId: vi.fn(async () => ({ id: 1, phoneNumberId: '100000000099', employeeId: null })) } }));
     vi.doMock('../db/customers', () => ({ customers: { get: vi.fn(async () => null), findByWhatsAppPhone: vi.fn(async () => null) } }));
     vi.doMock('../db/activity', () => ({ activity: { log: vi.fn(async () => ({})) } }));
     vi.doMock('../db/connection', () => ({ sql: vi.fn(async () => []) }));
     vi.doMock('../lib/whatsapp-phone', () => ({ whatsappPhoneVariants: (p: string)=>[p] }));
-    vi.doMock('../db/whatsapp-webhook-events', () => ({ whatsappWebhookEvents: { get: vi.fn(async () => ({ id: 1, status: 'QUEUED', payload: JSON.stringify({ object:'whatsapp_business_account', entry:[{ id:'waba', changes:[{ field:'messages', value:{ metadata:{ phone_number_id:'pn1', display_phone_number:'+250700000000' }, contacts:[{ wa_id:'250788111222' }], messages:[{ id:'wamid.1', from:'250788111222', type:'text', text:{ body:'hello' } }] } }] }] }) })), claim: vi.fn(async () => true), complete: vi.fn(async () => true), ambiguous: vi.fn(async () => true), recoverStale: vi.fn(async () => 0), queued: vi.fn(async () => []) } }));
+    vi.doMock('../db/whatsapp-webhook-events', () => ({ whatsappWebhookEvents: { get: vi.fn(async () => ({ id: 1, status: 'QUEUED', payload: JSON.stringify({ object:'whatsapp_business_account', entry:[{ id:'waba', changes:[{ field:'messages', value:{ metadata:{ phone_number_id:'100000000099', display_phone_number:'+250700000000' }, contacts:[{ wa_id:'250788111222' }], messages:[{ id:'wamid.1', from:'250788111222', type:'text', text:{ body:'hello' } }] } }] }] }) })), claim: vi.fn(async () => true), complete: vi.fn(async () => true), ambiguous: vi.fn(async () => true), recoverStale: vi.fn(async () => 0), queued: vi.fn(async () => []) } }));
     vi.doMock('../db/whatsapp-manual-sends', () => ({ whatsappManualSends: { recoverStale: vi.fn(async () => 0) } }));
+    vi.doMock('../db/whatsapp-inbound-reservations', () => ({ whatsappInboundReservations: { reserve: vi.fn(async () => ({ reservation: { id: 1, wamid: 'wamid.1', status: 'RESERVED', sideEffectsJson: '{}' }, inserted: true })), getByWamid: vi.fn(async () => ({ id: 1, wamid: 'wamid.1', status: 'RESERVED', ownerWorkerId: 'test', sideEffectsJson: '{}' })), claim: vi.fn(async () => true), markCheckpoint: vi.fn(async () => true), markInboundPersisted: vi.fn(async () => true), complete: vi.fn(async () => true), ambiguous: vi.fn(async () => {}), recoverStale: vi.fn(async () => 0) } }));
+    vi.doMock('../db/whatsapp-webhook-change-results', () => ({ whatsappWebhookChangeResults: { upsert: vi.fn(async () => ({})), get: vi.fn(async () => null), listForEvent: vi.fn(async () => []), listByEventId: vi.fn(async () => []) } }));
+    vi.doMock('../db/whatsapp-outbound-intents', () => ({ whatsappOutboundIntents: { recoverStale: vi.fn(async () => 0) } }));
     vi.doMock('../lib/whatsapp-broadcast', () => ({ publishWhatsAppInboxEvent: vi.fn(async () => {}) }));
-    vi.doMock('../db/whatsapp-conversations', () => ({ whatsappConversations: { get: vi.fn(async () => null), findOpen: vi.fn(async () => ({ id: 9, handlingMode: 'ai', status: 'open' })), upsert: vi.fn(async () => ({ id: 9, handlingMode: 'ai', status: 'open' })), setHandlingMode: vi.fn(async () => ({})) } }));
+    vi.doMock('../db/whatsapp-inbox', () => ({ whatsappInbox: { recordIfNew: vi.fn(async () => ({ message: { id: 1, wamid: 'wamid.1', phone: '250788111222' }, inserted: true })), getByWamid: vi.fn(async () => null), updateMedia: vi.fn(async () => ({})), list: vi.fn(async () => []), record: vi.fn(async () => ({ id: 1 })) } }));
+    vi.doMock('../db/whatsapp-conversations', () => ({ whatsappConversations: { get: vi.fn(async () => null), getOrCreate: vi.fn(async () => ({ id: 9, handlingMode: 'ai', status: 'open' })), findOpen: vi.fn(async () => ({ id: 9, handlingMode: 'ai', status: 'open' })), upsert: vi.fn(async () => ({ id: 9, handlingMode: 'ai', status: 'open' })), setHandlingMode: vi.fn(async () => ({})) } }));
     const sent: string[] = [];
     vi.doMock('../services/whatsapp', () => ({
       describeInbound: () => ({ body: 'hello', messageType: 'text' }),
       formatPhone: (p: string) => p,
+      redactWhatsappSecrets: (v: any) => String((v && v.message) || v || ''),
       shouldAIReplyForConversation: (c: any) => c && c.handlingMode === 'ai',
       shouldPersistConversation: () => true,
       handleStatusUpdates: vi.fn(async () => {}),
       handleWebhook: vi.fn(async (_payload: any, replyFn: any) => {
-        const reply = await replyFn('250788111222', 'hello', 'pn1');
+        const reply = await replyFn('250788111222', 'hello', '100000000099');
         sent.push(reply);
-        return [{ from: '250788111222', text: 'hello', reply, replyMessageId: 'wamid.r1', messageId: 'wamid.1', phoneNumberId: 'pn1', employeeId: null }];
+        return [{ from: '250788111222', text: 'hello', reply, replyMessageId: 'wamid.r1', messageId: 'wamid.1', phoneNumberId: '100000000099', employeeId: null }];
       }),
     }));
     const proc = await import('../services/whatsapp-webhook-processor.js');

@@ -10,8 +10,8 @@ import { sql } from '../db/connection';
 import { vehicleRequests, type VehicleRequest } from '../db/vehicle-requests';
 import { vehicleRequestDistributions, type VehicleRequestDistribution } from '../db/vehicle-request-distributions';
 import { employeeWhatsAppNumbers } from '../db/employee-whatsapp-numbers';
-import * as whatsappService from './whatsapp';
-import { WhatsAppApiError, WhatsAppDeliveryOutcomeUnknownError } from './whatsapp';
+import { sendOutbound } from './whatsapp-outbound';
+import { WhatsAppDeliveryOutcomeUnknownError } from './whatsapp';
 import { whatsappPhoneVariants, compactPhoneSql } from '../lib/whatsapp-phone';
 import { isWithinWindow } from '../lib/database-time';
 
@@ -119,40 +119,71 @@ async function sendClaimed(dist: VehicleRequestDistribution, workerId: string, p
   const armed = await sql.run("UPDATE vehicle_request_distributions SET status='AMBIGUOUS', claimed_by=?, claimed_at=?, error_message=NULL WHERE id=? AND status='PROCESSING' AND claimed_by=?", [workerId, new Date().toISOString(), dist.id, workerId]);
   if (armed.changes <= 0) return 'AMBIGUOUS';
 
-  let sent: any;
+  let outbound: Awaited<ReturnType<typeof sendOutbound>> | null = null;
   try {
     if (useTemplate) {
-      sent = await whatsappService.sendTemplate(phone, request.whatsappTemplateName!, request.whatsappTemplateLanguage || 'en', request.whatsappTemplateParameters || [], phoneNumberId);
+      const params = (request.whatsappTemplateParameters || []).map((p) => String(p));
+      const components = params.length ? [{ type: 'body', parameters: params.map((p) => ({ type: 'text', text: String(p) })) }] : undefined;
+      const template: Record<string, unknown> = { name: String(request.whatsappTemplateName || '').trim(), language: { code: String(request.whatsappTemplateLanguage || 'en').trim() || 'en' } };
+      if (components) template.components = components;
+      outbound = await sendOutbound({
+        idempotencyKey: `vehicle-request-distribution:${dist.id}:template:attempt:${dist.retryCount || 0}`,
+        sourceKind: 'vehicle_distribution_template',
+        sourceRef: String(dist.id),
+        conversationId: null,
+        phoneNumberId,
+        employeeId: null,
+        toPhone: phone,
+        kind: 'template',
+        payload: { type: 'template', template },
+      });
     } else if (windowOpen) {
-      sent = await whatsappService.sendText(phone, composeRequestMessage(request), phoneNumberId);
+      outbound = await sendOutbound({
+        idempotencyKey: `vehicle-request-distribution:${dist.id}:text:attempt:${dist.retryCount || 0}`,
+        sourceKind: 'vehicle_distribution_text',
+        sourceRef: String(dist.id),
+        conversationId: null,
+        phoneNumberId,
+        employeeId: null,
+        toPhone: phone,
+        kind: 'text',
+        payload: { type: 'text', text: { body: composeRequestMessage(request), preview_url: false } },
+      });
     }
   } catch (err) {
     const msg = (err as Error)?.message || 'Unknown WhatsApp send error';
-
-    // Only a typed HTTP response proves Meta rejected the request. A 429 is
-    // explicitly retryable; other 4xx responses are definitive failures.
-    if (err instanceof WhatsAppApiError) {
-      if (err.retryable && err.status === 429) {
-        const retryCount = (dist.retryCount || 0) + 1;
-        if (retryCount <= 3) {
-          const delay = Math.min(30000, 1000 * Math.pow(2, retryCount));
-          await sql.run("UPDATE vehicle_request_distributions SET status='QUEUED', retry_count=?, next_retry_at=?, error_message=?, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", [retryCount, new Date(Date.now() + delay).toISOString(), msg, dist.id, workerId]);
-          return 'REQUEUED';
-        }
+    // Definite pre-handoff failures are surfaced by sendOutbound as thrown errors.
+    // Keep existing distribution state conservative for 429 retries only when clearly pre-handoff+retryable.
+    const status = Number((err as any)?.status || 0);
+    const retryable = Boolean((err as any)?.retryable);
+    if (retryable && status === 429) {
+      const retryCount = (dist.retryCount || 0) + 1;
+      if (retryCount <= 3) {
+        const delay = Math.min(30000, 1000 * Math.pow(2, retryCount));
+        await sql.run("UPDATE vehicle_request_distributions SET status='QUEUED', retry_count=?, next_retry_at=?, error_message=?, claimed_by=NULL, claimed_at=NULL, lease_expires_at=NULL WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", [retryCount, new Date(Date.now() + delay).toISOString(), msg, dist.id, workerId]);
+        return 'REQUEUED';
       }
+    }
+    if ((err as any)?.preHandoff) {
       await vehicleRequestDistributions.markFailed(dist.id, msg);
       return 'FAILED';
     }
-
-    // Any unclassified exception is treated as uncertain, not as a rejection.
-    // This includes timeouts, connection loss, 5xx and unexpected local errors.
     const detail = err instanceof WhatsAppDeliveryOutcomeUnknownError ? msg : `Unclassified send error; delivery outcome conservatively unknown: ${msg}`;
     await sql.run("UPDATE vehicle_request_distributions SET error_message=? WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", [detail, dist.id, workerId]);
     return 'AMBIGUOUS';
   }
 
-  const sentMessage = sent && Array.isArray(sent.messages) ? sent.messages[0] : null;
-  const wamid = sentMessage?.id ? String(sentMessage.id) : '';
+  if (!outbound) {
+    await sql.run("UPDATE vehicle_request_distributions SET error_message=? WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", ['No outbound send was attempted', dist.id, workerId]);
+    return 'AMBIGUOUS';
+  }
+  if (outbound.ambiguous || !outbound.sent) {
+    const msg = outbound.errorMessage || outbound.intent.lastErrorCode || 'WhatsApp send outcome is ambiguous; manual review required';
+    await sql.run("UPDATE vehicle_request_distributions SET error_message=? WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", [msg, dist.id, workerId]);
+    return 'AMBIGUOUS';
+  }
+
+  const wamid = outbound.intent.providerMessageId ? String(outbound.intent.providerMessageId) : '';
   if (!wamid) {
     const msg = 'Meta response did not include a message ID; delivery outcome is unknown';
     await sql.run("UPDATE vehicle_request_distributions SET error_message=? WHERE id=? AND status='AMBIGUOUS' AND claimed_by=?", [msg, dist.id, workerId]);
