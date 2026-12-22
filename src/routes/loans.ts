@@ -14,7 +14,7 @@ function actor(req:Request){const s=(req as any).session||{};return s.isAdmin?'a
 function isOwner(req:Request){return Boolean((req as any).session?.isAdmin);}
 
 loansRouter.get('/',requireAdmin,handle(async(req,res)=>{
- if(!isOwner(req))return void res.status(403).json({error:'Owner access required until employee loan permissions are configured'});
+ // requireAdmin enforces loans.read (role defaults + per-employee overrides).
  const status=req.query.status==null?null:String(req.query.status);
  if(status&&!STATUSES.includes(status as LoanStatus))throw new ValidationError('Invalid loan status','status');
  const rows=await sql.all(`SELECT l.*,c.name customer_name,c.phone customer_phone,e.full_name employee_name FROM loan_applications l JOIN customers c ON c.id=l.customer_id LEFT JOIN employees e ON e.id=l.assigned_employee_id WHERE l.archived_at IS NULL ${status?'AND l.status=?':''} ORDER BY COALESCE(l.next_followup_at,l.created_at) ASC`,status?[status]:[]);
@@ -22,7 +22,8 @@ loansRouter.get('/',requireAdmin,handle(async(req,res)=>{
 }));
 
 loansRouter.post('/',requireAdmin,handle(async(req,res)=>{
- if(!isOwner(req))return void res.status(403).json({error:'Only the owner can create loan applications'});
+ // requireAdmin enforces loans.write; non-owners cannot attribute a loan to another employee.
+ const session=(req as any).session||{};
  const b=bodyOf(req.body); rejectUnknownFields(b,['customerId','vehicleDescription','bankName','bankContactName','bankContactPhone','requestedAmountRwf','depositAmountRwf','termMonths','nextFollowupAt','assignedEmployeeId','notes']);
  const customerId=positiveInt(b.customerId,'customerId');
  const customer=await sql.get<any>('SELECT id,source_review_status FROM customers WHERE id=? AND archived_at IS NULL',[customerId]);
@@ -31,7 +32,9 @@ loansRouter.post('/',requireAdmin,handle(async(req,res)=>{
  const deposit=b.depositAmountRwf==null||b.depositAmountRwf===''?null:positiveInt(b.depositAmountRwf,'depositAmountRwf',true);
  const term=b.termMonths==null||b.termMonths===''?null:positiveInt(b.termMonths,'termMonths');
  const follow=optionalText(b.nextFollowupAt,'nextFollowupAt',40); if(follow&&Number.isNaN(Date.parse(follow)))throw new ValidationError('Invalid follow-up date','nextFollowupAt');
- const assigned=b.assignedEmployeeId==null||b.assignedEmployeeId===''?null:positiveInt(b.assignedEmployeeId,'assignedEmployeeId');
+ const assigned=session.isAdmin
+  ? (b.assignedEmployeeId==null||b.assignedEmployeeId===''?null:positiveInt(b.assignedEmployeeId,'assignedEmployeeId'))
+  : Number(session.employeeId);
  if(assigned){const emp=await sql.get<any>('SELECT id FROM employees WHERE id=? AND status=?',[assigned,'active']);if(!emp)throw new ValidationError('Assigned employee must be active','assignedEmployeeId');}
  const id=await sql.insert(`INSERT INTO loan_applications(public_id,customer_id,vehicle_description,bank_name,bank_contact_name,bank_contact_phone,requested_amount_rwf,deposit_amount_rwf,term_months,next_followup_at,assigned_employee_id,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,[newPublicId('loan'),customerId,requireText(b.vehicleDescription,'vehicleDescription',300),requireText(b.bankName,'bankName',160),optionalText(b.bankContactName,'bankContactName',160),optionalText(b.bankContactPhone,'bankContactPhone',40),requested,deposit,term,follow,assigned,optionalText(b.notes,'notes',3000),actor(req)]);
  await activity.log({subjectType:'customer',subjectId:customerId,actor:actor(req),action:'loan_application_created' as any,toState:'draft',detail:{loanId:id,bankName:b.bankName,requestedAmountRwf:requested}});
@@ -39,7 +42,7 @@ loansRouter.post('/',requireAdmin,handle(async(req,res)=>{
 }));
 
 loansRouter.patch('/:id/status',requireAdmin,handle(async(req,res)=>{
- if(!isOwner(req))return void res.status(403).json({error:'Only the owner can manage loan applications'});
+ // requireAdmin enforces loans.write; bank decisions and disbursements remain owner-only.
  const id=positiveInt(req.params.id,'id'); const b=bodyOf(req.body); rejectUnknownFields(b,['status','approvedAmountRwf','rejectionReason','submittedAt','notes']);
  const status=requireText(b.status,'status',30) as LoanStatus; if(!STATUSES.includes(status))throw new ValidationError('Invalid loan status','status');
  if(['approved','rejected','disbursed'].includes(status)&&!isOwner(req))return void res.status(403).json({error:'Only the owner can confirm a bank decision or disbursement'});
@@ -55,7 +58,7 @@ loansRouter.patch('/:id/status',requireAdmin,handle(async(req,res)=>{
 }));
 
 loansRouter.post('/:id/documents',requireAdmin,handle(async(req,res)=>{
- if(!isOwner(req))return void res.status(403).json({error:'Only the owner can manage loan documents'});
+ // requireAdmin enforces loans.write.
  const id=positiveInt(req.params.id,'id'); const b=bodyOf(req.body); rejectUnknownFields(b,['documentType','storageKey','status','notes']);
  const loan=await sql.get<any>('SELECT id FROM loan_applications WHERE id=? AND archived_at IS NULL',[id]);if(!loan)return void res.status(404).json({error:'Loan application not found'});
  const type=requireText(b.documentType,'documentType',100);const status=(b.status??'requested') as string;if(!['requested','received','verified','rejected'].includes(status))throw new ValidationError('Invalid document status','status');

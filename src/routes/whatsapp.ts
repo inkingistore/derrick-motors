@@ -134,7 +134,7 @@ function denyFor(decision: { status: 403 | 404; reason: string }, res: any) {
   return res.status(decision.status).json({ error: decision.reason });
 }
 
-/** Read access to the central inbox: owner or support; sales are scoped below. */
+/** Read access to the central inbox: owner or non-sales roles with whatsapp.read; sales are scoped below. */
 function canReadInbox(principal: AuthPrincipal | null): boolean {
   return canAccessCentralInbox(principal) || (principal?.type === 'employee' && principal.role === 'sales');
 }

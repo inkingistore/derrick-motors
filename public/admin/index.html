@@ -68,7 +68,7 @@
                     <a class="nav-item" href="#/testdrives" data-view="testdrives"><i class="fas fa-calendar-check"></i><span>Test Drives</span></a>
                     <a class="nav-item" href="#/crm" data-view="crm"><i class="fas fa-address-book"></i><span>Dealers &amp; Partners</span></a>
                     <a class="nav-item" href="#/vehicle-requests" data-view="vehicle-requests"><i class="fas fa-clipboard-list"></i><span>Vehicle Requests</span></a>
-                    <a class="nav-item owner-only" href="#/contracts" data-view="contracts"><i class="fas fa-file-contract"></i><span>Contracts</span></a>
+                    <a class="nav-item" href="#/contracts" data-view="contracts"><i class="fas fa-file-contract"></i><span>Contracts</span></a>
                 </div>
 
                 <div class="nav-group">
@@ -92,7 +92,7 @@
                 <div class="nav-group">
                     <div class="nav-group-title">Finance</div>
                     <a class="nav-item" href="#/finance" data-view="finance"><i class="fas fa-wallet"></i><span>Finance Desk</span></a>
-                    <a class="nav-item owner-only" href="#/loans" data-view="loans"><i class="fas fa-building-columns"></i><span>Loan Applications</span></a>
+                    <a class="nav-item" href="#/loans" data-view="loans"><i class="fas fa-building-columns"></i><span>Loan Applications</span></a>
                 </div>
 
                 <div class="nav-group">
@@ -157,8 +157,8 @@
                     <div class="executive-welcome">
                         <div>
                             <span class="eyebrow">DERRICK MOTORS · DIGITAL HEAD OFFICE</span>
-                            <h2>Executive Overview</h2>
-                            <p class="muted">A clear view of customers, operations and business performance.</p>
+                            <h2 id="dashHeading">Executive Overview</h2>
+                            <p class="muted" id="dashSubtitle">A clear view of customers, operations and business performance.</p>
                         </div>
                         <div class="executive-context">
                             <span class="context-label">REPORTING PERIOD</span>
@@ -166,14 +166,15 @@
                             <span class="muted small">Live records · refreshed when this page opens</span>
                         </div>
                     </div>
-                    <div class="view-actions executive-actions">
+                    <div class="view-actions executive-actions owner-only">
                         <button type="button" class="btn-ghost" id="dashLeadsBtn"><i class="fas fa-inbox"></i> Review inquiries</button>
                         <button type="button" class="btn-primary" id="dashAddCarBtn"><i class="fas fa-plus"></i> Add vehicle</button>
                         <button type="button" class="btn-ghost" id="dashCreateFollowupBtn"><i class="fas fa-list-check"></i> Create Follow-up</button>
                         <button type="button" class="btn-ghost" id="dashSearchVehicleBtn"><i class="fas fa-magnifying-glass"></i> Search Vehicle</button>
                     </div>
 
-                    <div class="executive-work-grid">
+                    <div class="employee-dashboard-welcome employee-only" id="employeeDashboardProfile" hidden></div>
+<div class="executive-work-grid">
                         <section class="panel executive-panel">
                             <div class="panel-head"><div><span class="eyebrow">TODAY'S FOLLOW-UPS</span><h3>Due Today</h3></div><span class="muted small">Open tasks</span></div>
                             <div id="dashTodayFollowups" class="list-stack"></div>
@@ -198,8 +199,8 @@
                     <div class="section-heading"><div><span class="eyebrow">BUSINESS PULSE</span><h3>Executive KPIs</h3></div><span class="muted small">Unavailable figures stay clearly marked until their records exist.</span></div>
                     <div class="metric-grid executive-metrics" id="dashMetrics"></div>
 
-                    <div class="executive-section-head"><div><span class="eyebrow">FINANCE DESK</span><h3>Financial Overview</h3></div><span class="data-integrity-note"><i class="fas fa-shield-halved"></i> Verified receipts only</span></div>
-                    <div class="finance-grid" id="dashFinanceMetrics">
+                    <div class="executive-section-head owner-only"><div><span class="eyebrow">FINANCE DESK</span><h3>Financial Overview</h3></div><span class="data-integrity-note"><i class="fas fa-shield-halved"></i> Verified receipts only</span></div>
+                    <div class="finance-grid owner-only" id="dashFinanceMetrics">
                         <div class="finance-metric"><span>Commission received</span><strong>Not available</strong><small>Commission receipt records are not connected yet.</small></div>
                         <div class="finance-metric"><span>Expected commission</span><strong>Not available</strong><small>Pending deal agreements are not connected yet.</small></div>
                         <div class="finance-metric"><span>Showroom partner payouts</span><strong>Not available</strong><small>Partner payout records are not connected yet.</small></div>
@@ -208,14 +209,14 @@
                         <div class="finance-metric"><span>Outstanding commission</span><strong>Not available</strong><small>Unpaid commission balances are not connected yet.</small></div>
                     </div>
 
-                    <div class="executive-work-grid">
+                    <div class="executive-work-grid owner-only">
                         <section class="panel executive-panel">
                             <div class="panel-head"><div><span class="eyebrow">ATTENTION REQUIRED</span><h3>Priority Attention</h3></div><span class="attention-indicator"><i class="fas fa-circle"></i> Live</span></div>
                             <div class="executive-empty"><span class="empty-icon"><i class="fas fa-bell"></i></span><strong>No verified priority feed yet</strong><p>Loan decisions, stale showroom referrals, at-risk deals and unpaid commissions will be flagged here once those records are available.</p></div>
                         </section>
                     </div>
 
-                    <section class="panel pipeline-panel">
+                    <section class="panel pipeline-panel owner-only">
                         <div class="panel-head"><div><span class="eyebrow">SALES OPERATIONS</span><h3>Customer Pipeline</h3></div><span class="muted small">Workflow stages · counts pending CRM activation</span></div>
                         <div class="pipeline-stages">
                             <div><span class="pipeline-dot"></span><strong>New inquiry</strong><small>Lead received</small></div>
@@ -227,11 +228,11 @@
                         </div>
                     </section>
 
-                    <div class="section-heading"><div><span class="eyebrow">DAILY OPERATIONS</span><h3>Recent Activity</h3></div></div>
-                    <div class="dash-cols">
+                    <div class="section-heading owner-only"><div><span class="eyebrow">DAILY OPERATIONS</span><h3>Recent Activity</h3></div></div>
+                    <div class="dash-cols owner-only">
                         <div class="panel"><div class="panel-head"><h3>Recent vehicle inventory</h3><a class="link-btn" href="#/inventory">View all</a></div><div id="dashRecentInventory" class="list-stack"></div></div>
                     </div>
-                    <section class="panel"><div class="panel-head"><div><span class="eyebrow">SYSTEM HEALTH</span><h3>Integration Status</h3></div><span class="muted small">Reported by the backend only</span></div><div id="dashIntegrations" class="list-stack"></div></section>
+                    <section class="panel owner-only"><div class="panel-head"><div><span class="eyebrow">SYSTEM HEALTH</span><h3>Integration Status</h3></div><span class="muted small">Reported by the backend only</span></div><div id="dashIntegrations" class="list-stack"></div></section>
                 </section>
 
                 <!-- ===== Official WhatsApp Business Inbox ===== -->
@@ -757,13 +758,16 @@
                                 <label>Full name<input id="employeeName" type="text" maxlength="160" placeholder="Employee full name"></label>
                                 <label>Work email<input id="employeeEmailNew" type="email" maxlength="200" placeholder="name@company.com"></label>
                                 <label>Phone (optional)<input id="employeePhone" type="tel" maxlength="40" placeholder="+250..."></label>
-                                <label>Role<select id="employeeRole"><option value="sales">Sales</option><option value="finance">Finance</option><option value="operations">Operations</option><option value="viewer">Viewer</option></select></label>
+                                <label>Department<select id="employeeDepartment"><option value="Sales">Sales</option><option value="Finance">Finance</option><option value="Operations">Operations</option><option value="Finance & Operations">Finance &amp; Operations</option><option value="Support">Support</option><option value="Management">Management</option></select></label>
+                                <label>Position<input id="employeePosition" type="text" maxlength="120" placeholder="e.g. Sales Executive"></label>
+                                <label>Role<select id="employeeRole"><option value="sales">Sales</option><option value="finance">Finance</option><option value="operations">Operations</option><option value="finance_operations">Finance &amp; Operations</option><option value="support">Support</option><option value="manager">Manager</option><option value="viewer">Viewer</option></select></label>
                                 <label>Temporary password<input id="employeePassword" type="password" minlength="12" maxlength="200" placeholder="At least 12 characters"></label>
                             </div>
+                            <label>Responsibilities (optional)<textarea id="employeeResponsibilities" rows="2" maxlength="1000" placeholder="What this employee is responsible for"></textarea></label>
                             <div class="inline-actions"><button class="btn-primary" id="employeeCreate"><i class="fas fa-user-plus"></i> Create employee</button><span class="settings-status" id="employeeStatus"></span></div>
                         </div>
                     </div></div>
-                    <div class="panel"><div class="panel-head"><h3>Team accounts</h3><span class="muted small" id="employeeCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody id="employeeRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
+                    <div class="panel"><div class="panel-head"><h3>Team accounts</h3><span class="muted small" id="employeeCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Department / Role</th><th>Status</th><th>Permissions</th><th>Actions</th></tr></thead><tbody id="employeeRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
                     <div class="notice"><i class="fas fa-shield-halved"></i><div><strong>Access is restricted by role.</strong> Finance and task permissions are reserved for the modules that will be connected later. Employees cannot manage other employee accounts.</div></div>
                 </section>
 
@@ -806,7 +810,7 @@
                 <!-- ===== Bank Loan Management ===== -->
                 <section class="view" id="view-loans" hidden>
                     <div class="view-head"><div><h2>Loan Applications</h2><p class="muted">Owner-controlled applications, bank decisions, documents and follow-ups.</p></div><button class="btn-ghost" id="loansRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
-                    <div class="notice"><i class="fas fa-lock"></i><div><strong>Private financial information.</strong> This workspace is owner-only until employee-level loan access is explicitly configured. Loan approval is not purchase confirmation.</div></div>
+                    <div class="notice"><i class="fas fa-lock"></i><div><strong>Private financial information.</strong> Access is limited to authorized roles and permissions. Loan approval is not purchase confirmation.</div></div>
                     <div class="panel"><div class="panel-head"><h3>Loan applications</h3><span class="muted small" id="loanCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Customer / Vehicle</th><th>Bank</th><th>Requested</th><th>Approved</th><th>Next follow-up</th><th>Status</th><th>Action</th></tr></thead><tbody id="loanRows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div></div>
                     <div class="panel"><div class="panel-head"><h3>Create loan application</h3></div><form id="loanCreateForm" class="customer-create-form">
                         <label>Customer<select name="customerId" id="loanCustomerId" required><option value="">Select customer</option></select></label>

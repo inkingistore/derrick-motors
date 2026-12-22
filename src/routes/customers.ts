@@ -266,13 +266,17 @@ customersRouter.get('/:id/assignment', requireAdmin, handle(async (req, res) => 
 
 customersRouter.post('/:id/assignment', requireAdmin, handle(async (req, res) => {
   const session = (req as any).session || {};
-  if (!session.isAdmin) return void res.status(403).json({ error: 'Only the owner can assign customers' });
+  const employee = (req as any).employee;
+  if (!session.isAdmin && (!employee || !(await employees.hasPermission(employee, 'customers.assign')))) {
+    return void res.status(403).json({ error: 'Your role does not allow assigning customers' });
+  }
   const id = positiveId(req.params.id); if (!id) return void res.status(400).json({ error: 'Invalid customer id' });
   const customer = await customers.get(id); if (!customer || customer.status === 'archived') return void res.status(404).json({ error: 'Active customer not found' });
   const body = bodyOf(req.body); rejectUnknownFields(body, ['employeeId', 'note']);
   const employeeId = positiveId(body.employeeId); if (!employeeId) throw new ValidationError('A valid employee is required', 'employeeId');
   const note = optionalText(body.note, 'note', 1000);
-  try { res.json({ assignment: await work.assign(id, employeeId, 'admin', note) }); }
+  const actor = session.isAdmin ? 'admin' : `employee:${session.employeeId}`;
+  try { res.json({ assignment: await work.assign(id, employeeId, actor, note) }); }
   catch (err) { if (err instanceof Error && err.message === 'ACTIVE_EMPLOYEE_REQUIRED') return void res.status(400).json({ error: 'Select an active employee' }); throw err; }
 }));
 
@@ -305,12 +309,25 @@ customersRouter.get('/:id/timeline', requireAdmin, handle(async (req, res) => {
     ['customer', id],
   );
   const sensitiveActions = new Set(['customer_source_owner_reviewed', 'customer_showroom_help_owner_reviewed']);
+  const confidentialKey = /source|referrer|commission|showroom.*help|seller/i;
+  const sanitizeDetail = (value: unknown): unknown => {
+    if (session.isAdmin) return value;
+    if (Array.isArray(value)) return value.map(sanitizeDetail);
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (!confidentialKey.test(k)) out[k] = sanitizeDetail(v);
+      }
+      return out;
+    }
+    return value;
+  };
   const timeline = rows
     .filter((r) => session.isAdmin || !sensitiveActions.has(String(r.action)))
     .map((r) => {
       let detail: unknown = null;
       try { detail = r.detail_json ? JSON.parse(r.detail_json) : null; } catch { detail = null; }
-      return { id: Number(r.id), action: r.action, actor: r.actor, fromState: r.from_state, toState: r.to_state, detail, createdAt: r.created_at };
+      return { id: Number(r.id), action: r.action, actor: r.actor, fromState: r.from_state, toState: r.to_state, detail: sanitizeDetail(detail), createdAt: r.created_at };
     });
   res.json({ timeline });
 }));

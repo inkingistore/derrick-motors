@@ -9,7 +9,8 @@ import { storeUpload, type UploadPurpose } from '../lib/storage';
 import { consumeRateLimit, clientIp } from '../lib/rate-limit';
 import { employees } from '../db/employees';
 import { settings } from '../db/settings';
-import { EMPLOYEE_ROLES, type EmployeeRole } from '../services/employee-access';
+import { activity } from '../db/activity';
+import { EMPLOYEE_ROLES, PERMISSION_CATALOG, ROLE_META, roleDefaultPermissions, type EmployeeRole } from '../services/employee-access';
 
 export const adminAuthRouter = Router();
 
@@ -31,10 +32,6 @@ async function themeForSession(session: any): Promise<ThemePreference> {
   }
 }
 
-/**
- * Constant-time password comparison. Both sides are hashed to a fixed size
- * first so `timingSafeEqual` cannot leak the stored length.
- */
 function safeEqual(a: string, b: string): boolean {
   const ha = crypto.createHash('sha256').update(String(a)).digest();
   const hb = crypto.createHash('sha256').update(String(b)).digest();
@@ -44,35 +41,18 @@ function safeEqual(a: string, b: string): boolean {
 adminAuthRouter.post('/login', async (req, res) => {
   try {
     const ip = clientIp(req);
-    // Rate limiting is best-effort: if the counter store is unavailable we must
-    // still let a legitimate admin in rather than turning every login into a 500.
     try {
-      const limit = await consumeRateLimit(
-        `admin-login:${ip}`,
-        config.auth.loginMaxAttempts,
-        config.auth.loginWindowMs
-      );
-      if (!limit.allowed) {
-        return res
-          .status(429)
-          .json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
-      }
+      const limit = await consumeRateLimit(`admin-login:${ip}`, config.auth.loginMaxAttempts, config.auth.loginWindowMs);
+      if (!limit.allowed) return res.status(429).json({ error: 'Too many login attempts - please wait a few minutes and try again.' });
     } catch (limitErr) {
       console.error('[admin.login] rate limit unavailable:', (limitErr as Error).message);
     }
-
     const { password } = req.body || {};
-    if (!config.adminPassword) {
-      return res.status(500).json({ error: 'Admin password not configured' });
-    }
+    if (!config.adminPassword) return res.status(500).json({ error: 'Admin password not configured' });
     if (safeEqual(String(password || ''), config.adminPassword)) {
       (req as any).__setStatelessSession?.({ isAdmin: true, principalType: 'owner', principalId: 'owner' });
       if (!(req as any).session?.isAdmin) req.session = { isAdmin: true, principalType: 'owner', principalId: 'owner' } as any;
-      return res.json({
-        ok: true,
-        principal: { type: 'owner', id: 'owner', role: 'owner' },
-        theme: await themeForSession((req as any).session),
-      });
+      return res.json({ ok: true, principal: { type: 'owner', id: 'owner', role: 'owner' }, theme: await themeForSession((req as any).session) });
     }
     res.status(401).json({ error: 'Wrong password' });
   } catch (err) {
@@ -91,27 +71,54 @@ adminAuthRouter.get('/me', async (req, res) => {
   const session = (req as any).session || {};
   if (session.isAdmin) {
     const principal = { type: 'owner' as const, id: String(session.principalId || 'owner'), role: 'owner' as const };
-    return res.json({ isAdmin: true, employee: null, principal, theme: await themeForSession(session) });
+    return res.json({ isAdmin: true, employee: null, principal, theme: await themeForSession(session), permissions: ['*'] });
   }
   if (!session.employeeId || !Number.isSafeInteger(session.authVersion)) return res.json({ isAdmin: false, employee: null, principal: null });
   try {
     const valid = await employees.sessionIsValid(session.employeeId, session.authVersion);
     if (!valid) { (req as any).__clearStatelessSession?.(); return res.json({ isAdmin: false, employee: null, principal: null }); }
-    const principal = {
-      type: 'employee' as const,
-      id: String(session.principalId || session.employeeId),
-      employeeId: Number(session.employeeId),
-      role: String(session.employeeRole || ''),
-    };
-    return res.json({ isAdmin: false, employee: { id: session.employeeId, role: session.employeeRole }, principal, theme: await themeForSession(session) });
+    const employee = await employees.getById(Number(session.employeeId));
+    if (!employee || employee.status !== 'active') { (req as any).__clearStatelessSession?.(); return res.json({ isAdmin: false, employee: null, principal: null }); }
+    const permissions = await employees.effectivePermissions(employee);
+    const principal = { type: 'employee' as const, id: String(session.principalId || session.employeeId), employeeId: Number(session.employeeId), role: employee.role };
+    return res.json({
+      isAdmin: false,
+      employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, phone: employee.phone, role: employee.role, status: employee.status, department: employee.department, position: employee.position, profileImagePath: employee.profileImagePath, responsibilities: employee.responsibilities, lastLoginAt: employee.lastLoginAt },
+      permissions,
+      roleMeta: ROLE_META[employee.role] || null,
+      principal,
+      theme: await themeForSession(session),
+    });
   } catch (err) {
     console.error('[admin.me]', (err as Error).message);
     return res.status(500).json({ error: 'Could not verify session' });
   }
 });
 
-// Appearance is a personal preference: the identity comes from the session and
-// callers can never read or write another account's theme.
+adminAuthRouter.get('/my-profile', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (session.isAdmin) return res.json({ isAdmin: true, employee: null, permissions: ['*'] });
+  const employee = await employees.getById(Number(session.employeeId));
+  if (!employee) return res.status(404).json({ error: 'Employee not found' });
+  res.json({ employee, permissions: await employees.effectivePermissions(employee), roleMeta: ROLE_META[employee.role] || null });
+});
+
+/** Recent activity attributable to the signed-in owner or employee (never another employee's private data). */
+adminAuthRouter.get('/my-activity', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  const actor = session.isAdmin ? 'admin' : `employee:${Number(session.employeeId)}`;
+  try {
+    const all = await activity.list({ limit: 100 });
+    const events = all
+      .filter((event) => event.actor === actor)
+      .slice(0, 12)
+      .map((event) => ({ id: event.id, action: event.action, subjectType: event.subjectType, subjectId: event.subjectId, fromState: event.fromState, toState: event.toState, createdAt: event.createdAt }));
+    res.json({ activity: events });
+  } catch (err) {
+    res.json({ activity: [] });
+  }
+});
+
 adminAuthRouter.get('/preferences', requireAdmin, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   return res.json({ theme: await themeForSession((req as any).session) });
@@ -119,9 +126,7 @@ adminAuthRouter.get('/preferences', requireAdmin, async (req, res) => {
 
 adminAuthRouter.put('/preferences', requireAdmin, async (req, res) => {
   const theme = String(req.body?.theme || '').trim();
-  if (!THEME_PREFERENCES.has(theme)) {
-    return res.status(400).json({ error: 'Theme must be light, dark or system' });
-  }
+  if (!THEME_PREFERENCES.has(theme)) return res.status(400).json({ error: 'Theme must be light, dark or system' });
   try {
     await settings.set(themeKey((req as any).session), theme);
     return res.json({ theme });
@@ -131,15 +136,12 @@ adminAuthRouter.put('/preferences', requireAdmin, async (req, res) => {
   }
 });
 
-// Employee login is separate from the owner's legacy ADMIN_PASSWORD login.
 adminAuthRouter.post('/employee-login', async (req, res) => {
   try {
     const ip = clientIp(req);
-    // Rate limiting is best-effort: if the counter store is unavailable we must
-    // still let a legitimate employee in rather than turning every login into a 500.
     try {
       const limit = await consumeRateLimit(`employee-login:${ip}`, config.auth.loginMaxAttempts, config.auth.loginWindowMs);
-      if (!limit.allowed) return res.status(429).json({ error: 'Too many login attempts — please wait a few minutes and try again.' });
+      if (!limit.allowed) return res.status(429).json({ error: 'Too many login attempts - please wait a few minutes and try again.' });
     } catch (limitErr) {
       console.error('[admin.employee-login] rate limit unavailable:', (limitErr as Error).message);
     }
@@ -148,17 +150,10 @@ adminAuthRouter.post('/employee-login', async (req, res) => {
     if (!email || !password || email.length > 200 || password.length > 200) return res.status(400).json({ error: 'Email and password are required' });
     const employee = await employees.authenticate(email, password);
     if (!employee) return res.status(401).json({ error: 'Invalid employee credentials' });
-    (req as any).__setStatelessSession?.({
-      isAdmin: false,
-      employeeId: employee.id,
-      employeeRole: employee.role,
-      authVersion: employee.authVersion,
-      principalType: 'employee',
-      principalId: String(employee.id),
-    });
+    (req as any).__setStatelessSession?.({ isAdmin: false, employeeId: employee.id, employeeRole: employee.role, authVersion: employee.authVersion, principalType: 'employee', principalId: String(employee.id) });
     return res.json({
       ok: true,
-      employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, role: employee.role },
+      employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, role: employee.role, department: employee.department, position: employee.position },
       principal: { type: 'employee', id: String(employee.id), employeeId: employee.id, role: employee.role },
       theme: await themeForSession((req as any).session),
     });
@@ -168,10 +163,14 @@ adminAuthRouter.post('/employee-login', async (req, res) => {
   }
 });
 
-// Employee administration is owner-only: employees cannot create peers or elevate roles.
+// Employee administration is owner-only.
 adminAuthRouter.get('/employees', requireAdmin, async (req, res) => {
   if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
-  try { res.json({ employees: await employees.list() }); } catch (err) { console.error('[admin.employees.list]', (err as Error).message); res.status(500).json({ error: 'Could not load employees' }); }
+  try {
+    const list = await employees.list();
+    const enriched = await Promise.all(list.map(async (employee) => ({ ...employee, permissions: await employees.effectivePermissions(employee), overrides: await employees.getPermissionOverrides(employee.id) })));
+    res.json({ employees: enriched, permissionCatalog: PERMISSION_CATALOG, roleMeta: ROLE_META });
+  } catch (err) { console.error('[admin.employees.list]', (err as Error).message); res.status(500).json({ error: 'Could not load employees' }); }
 });
 
 adminAuthRouter.post('/employees', requireAdmin, async (req, res) => {
@@ -182,12 +181,15 @@ adminAuthRouter.post('/employees', requireAdmin, async (req, res) => {
   const phone = body.phone == null ? null : String(body.phone).trim();
   const role = String(body.role || '') as EmployeeRole;
   const password = String(body.password || '');
-  if (fullName.length < 2 || fullName.length > 160) return res.status(400).json({ error: 'Full name must be 2–160 characters' });
+  const department = body.department == null ? null : String(body.department).trim();
+  const position = body.position == null ? null : String(body.position).trim();
+  const responsibilities = body.responsibilities == null ? null : String(body.responsibilities).trim();
+  if (fullName.length < 2 || fullName.length > 160) return res.status(400).json({ error: 'Full name must be 2-160 characters' });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return res.status(400).json({ error: 'A valid email is required' });
   if (!EMPLOYEE_ROLES.includes(role)) return res.status(400).json({ error: 'Invalid employee role' });
   if (password.length < 12 || password.length > 200) return res.status(400).json({ error: 'Password must be at least 12 characters' });
   try {
-    const employee = await employees.create({ fullName, email, phone, role, password });
+    const employee = await employees.create({ fullName, email, phone, role, password, department, position, responsibilities });
     return res.status(201).json({ employee });
   } catch (err) {
     const message = String((err as Error).message || '');
@@ -197,11 +199,37 @@ adminAuthRouter.post('/employees', requireAdmin, async (req, res) => {
   }
 });
 
+adminAuthRouter.patch('/employees/:id', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid employee id is required' });
+  const body = req.body || {};
+  const patch: any = {};
+  if (body.fullName !== undefined) { const v = String(body.fullName).trim(); if (v.length < 2 || v.length > 160) return res.status(400).json({ error: 'Full name must be 2-160 characters' }); patch.fullName = v; }
+  if (body.email !== undefined) { const v = String(body.email).trim().toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || v.length > 200) return res.status(400).json({ error: 'A valid email is required' }); patch.email = v; }
+  if (body.phone !== undefined) patch.phone = body.phone == null ? null : String(body.phone).trim();
+  if (body.role !== undefined) { const v = String(body.role); if (!EMPLOYEE_ROLES.includes(v as EmployeeRole)) return res.status(400).json({ error: 'Invalid employee role' }); patch.role = v; }
+  if (body.department !== undefined) patch.department = body.department == null ? null : String(body.department).trim();
+  if (body.position !== undefined) patch.position = body.position == null ? null : String(body.position).trim();
+  if (body.responsibilities !== undefined) patch.responsibilities = body.responsibilities == null ? null : String(body.responsibilities).trim();
+  if (body.status !== undefined) { const v = String(body.status); if (!['active','suspended','disabled','archived'].includes(v)) return res.status(400).json({ error: 'Invalid status' }); patch.status = v; }
+  try {
+    const employee = await employees.update(id, patch);
+    if (!employee) return res.status(404).json({ error: 'Employee not found' });
+    return res.json({ employee });
+  } catch (err) {
+    const message = String((err as Error).message || '');
+    if (/unique|duplicate/i.test(message)) return res.status(409).json({ error: 'An employee with this email already exists' });
+    console.error('[admin.employees.update]', message);
+    return res.status(500).json({ error: 'Could not update employee' });
+  }
+});
+
 adminAuthRouter.patch('/employees/:id/status', requireAdmin, async (req, res) => {
   if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
   const id = Number(req.params.id);
   const status = req.body?.status;
-  if (!Number.isSafeInteger(id) || id < 1 || !['active', 'disabled'].includes(status)) return res.status(400).json({ error: 'Valid employee id and status are required' });
+  if (!Number.isSafeInteger(id) || id < 1 || !['active', 'disabled', 'suspended', 'archived'].includes(status)) return res.status(400).json({ error: 'Valid employee id and status are required' });
   try { const employee = await employees.setStatus(id, status); if (!employee) return res.status(404).json({ error: 'Employee not found' }); return res.json({ employee }); } catch (err) { console.error('[admin.employees.status]', (err as Error).message); return res.status(500).json({ error: 'Could not update employee status' }); }
 });
 
@@ -213,32 +241,66 @@ adminAuthRouter.post('/employees/:id/reset-password', requireAdmin, async (req, 
   try { const changed = await employees.resetPassword(id, password); if (!changed) return res.status(404).json({ error: 'Employee not found' }); return res.json({ ok: true }); } catch (err) { console.error('[admin.employees.password]', (err as Error).message); return res.status(500).json({ error: 'Could not reset employee password' }); }
 });
 
+adminAuthRouter.post('/employees/:id/archive', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid employee id is required' });
+  try { const ok = await employees.archive(id, 'owner'); if (!ok) return res.status(404).json({ error: 'Employee not found' }); return res.json({ ok: true }); } catch (err) { console.error('[admin.employees.archive]', (err as Error).message); return res.status(500).json({ error: 'Could not archive employee' }); }
+});
+
+adminAuthRouter.get('/employees/:id/permissions', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid employee id is required' });
+  try {
+    const employee = await employees.getById(id);
+    if (!employee) return res.status(404).json({ error: 'Employee not found' });
+    const overrides = await employees.getPermissionOverrides(id);
+    const effective = await employees.effectivePermissions(employee);
+    return res.json({ employee, defaults: roleDefaultPermissions(employee.role), overrides, effective, catalog: PERMISSION_CATALOG });
+  } catch (err) { console.error('[admin.employees.permissions]', (err as Error).message); return res.status(500).json({ error: 'Could not load permissions' }); }
+});
+
+adminAuthRouter.put('/employees/:id/permissions', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid employee id is required' });
+  const body = req.body || {};
+  const overrides = body.overrides;
+  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) return res.status(400).json({ error: 'overrides object is required' });
+  const catalog = new Set(PERMISSION_CATALOG.map((p) => p.key));
+  for (const key of Object.keys(overrides)) {
+    if (!catalog.has(key)) return res.status(400).json({ error: `Invalid permission: ${key}` });
+  }
+  try {
+    const employee = await employees.getById(id);
+    if (!employee) return res.status(404).json({ error: 'Employee not found' });
+    for (const [perm, value] of Object.entries(overrides)) {
+      if (value === null || value === undefined) await employees.setPermissionOverride(id, perm, null, 'owner');
+      else await employees.setPermissionOverride(id, perm, !!value, 'owner');
+    }
+    return res.json({ ok: true, effective: await employees.effectivePermissions(employee) });
+  } catch (err) { console.error('[admin.employees.permissions.update]', (err as Error).message); return res.status(500).json({ error: 'Could not update permissions' }); }
+});
 
 // Upload an image (admin only). purpose=car -> /images/cars/, purpose=hero -> /images/hero/
-// On Vercel the image goes to Supabase Storage and `path` is an absolute URL.
-// A numeric `resize` field (max width in px, e.g. 1600 for gallery photos)
-// downscales the image server-side first; the main car photo and hero are
-// uploaded without it and always keep their original full quality.
 adminAuthRouter.post('/upload', requireAdmin, upload.single('image'), async (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'No image uploaded' });
+  if (!(req as any).session?.isAdmin) {
+    const emp = await employees.getById(Number((req as any).session?.employeeId));
+    if (!emp || !(await employees.hasPermission(emp, 'cars.write'))) {
+      return res.status(403).json({ error: 'Forbidden', message: 'Your employee role does not allow uploading media.' });
+    }
   }
+  if (!req.file) return res.status(400).json({ error: 'No image uploaded' });
   const purpose: UploadPurpose = req.body && req.body.purpose === 'hero' ? 'hero' : 'car';
-  const requestedWidth =
-    req.body && typeof req.body.resize === 'string' ? Number.parseInt(req.body.resize, 10) : NaN;
-
+  const requestedWidth = req.body && typeof req.body.resize === 'string' ? Number.parseInt(req.body.resize, 10) : NaN;
   let buffer = req.file.buffer;
   let mimetype = req.file.mimetype;
   let ext = path.extname(req.file.originalname).toLowerCase();
   if (Number.isInteger(requestedWidth) && requestedWidth > 0 && requestedWidth <= 4096) {
     const resized = await resizeToWidth(buffer, requestedWidth);
-    if (resized) {
-      buffer = resized.buffer;
-      mimetype = resized.mimetype;
-      ext = `.${resized.ext}`;
-    }
+    if (resized) { buffer = resized.buffer; mimetype = resized.mimetype; ext = `.${resized.ext}`; }
   }
-
   try {
     const storedPath = await storeUpload({ originalname: `upload${ext}`, buffer, mimetype }, purpose);
     res.status(201).json({ path: storedPath });

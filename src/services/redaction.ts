@@ -5,7 +5,7 @@ export type RedactionRole = 'owner' | 'sales' | 'support' | 'other';
 
 export function redactionRoleForPrincipal(principal: AuthPrincipal | null | undefined): RedactionRole {
   if (isOwner(principal)) return 'owner';
-  if (principal?.type === 'employee' && principal.role === 'support') return 'support';
+  if (principal?.type === 'employee' && principal.role !== 'sales') return 'support';
   if (principal?.type === 'employee' && principal.role === 'sales') return 'sales';
   return 'other';
 }

@@ -1,5 +1,6 @@
 import type { AuthPrincipal } from './auth-principal';
 import { isOwner } from './auth-principal';
+import { hasPermission } from './employee-access';
 
 export type PolicyDecision = { allowed: true } | { allowed: false; reason: string; status: 403 | 404 };
 
@@ -8,7 +9,8 @@ const HIDE: PolicyDecision = { allowed: false, reason: 'Not found', status: 404 
 
 export function canAccessCentralInbox(principal: AuthPrincipal | null | undefined): boolean {
   if (isOwner(principal)) return true;
-  return principal?.type === 'employee' && principal.role === 'support';
+  // Sales are scoped to their own source-seller conversations rather than the central inbox.
+  return principal?.type === 'employee' && principal.role !== 'sales' && !!principal.role && hasPermission(principal.role, 'whatsapp.read');
 }
 
 export function canViewCustomer(
@@ -20,7 +22,11 @@ export function canViewCustomer(
   if (!principal || principal.type !== 'employee' || !Number.isSafeInteger(principal.employeeId)) {
     return options.hideExistence ? HIDE : DENY;
   }
-  if (principal.role === 'support') return options.hideExistence ? HIDE : DENY;
+  if (principal.role !== 'sales' && !!principal.role && hasPermission(principal.role, 'whatsapp.read')) {
+    // Operations/manager/support read the redacted central inbox; they do not get
+    // customer-record ownership or commission attribution.
+    return options.hideExistence ? HIDE : DENY;
+  }
   if (principal.role === 'sales') {
     const originalSourceSellerEmployeeId = customer.originalSourceSellerEmployeeId;
     if (Number.isSafeInteger(originalSourceSellerEmployeeId)) {
@@ -50,7 +56,8 @@ export function canViewConversation(
   if (!principal || principal.type !== 'employee' || !Number.isSafeInteger(principal.employeeId)) {
     return options.hideExistence ? HIDE : DENY;
   }
-  if (principal.role === 'support') return { allowed: true }; // redacted DTO required by caller
+  // Central-inbox roles can read conversations through redacted DTOs; mutations are separately restricted.
+  if (principal.role !== 'sales' && !!principal.role && hasPermission(principal.role, 'whatsapp.read')) return { allowed: true };
   if (principal.role === 'sales') {
     const sourceSeller = conversation.originalSourceSellerEmployeeId;
     if (Number.isSafeInteger(sourceSeller)) {

@@ -208,3 +208,36 @@ While the TypeScript build passes and all tests succeed, real PostgreSQL verific
 3. Validate all frontend workflows end-to-end.
 4. Review owner decisions and storage requirements.
 5. Only then consider staging deployment.
+
+## 17. Final Integration & Gap Audit
+
+Date: 2026-03-22 (read-only audit; no implementation code changed)
+
+### Scope
+- Customer audit (schema/relationships, profile completeness, phone normalization/dedupe, source attribution, assignment/ownership, status/lifecycle, activity/communication history, vehicle interest/budget/financing intent, segmentation/search/filter).
+- Customer journey (new inquiry -> first contact -> qualification -> recommendations -> showroom visit -> test drive -> financing/loan -> negotiation -> purchase/delivery -> lost -> future follow-up/returning) across Leads, WhatsApp, Vehicle Requests, Loans, Test Drives, Contracts/Sales.
+- Follow-up audit (creation/linkage, scheduling, Kigali timezone handling, reminders/notifications, overdue detection, assignment/reassignment, completion/outcome, reschedule/cancellation, history, daily/weekly views, manager visibility, automatic vs manual creation).
+- CRM intelligence (attention today, stale contacts, high interest, waiting for financing/vehicle, likely to purchase soon, opportunities at risk, employees failing to follow up, pipeline/conversion visibility).
+- UI/UX audit (desktop/mobile) for Customers and Follow-up Center.
+
+### Evidence
+- Detailed report: `CUSTOMER-AND-FOLLOW-UP-DEEP-AUDIT.md`
+- Screenshots (local, 2026-03-22): `shots/customers-desktop.png`, `shots/customers-mobile.png`, `shots/tasks-desktop.png`, `shots/tasks-mobile.png`
+- Code: `src/db/customers.ts`, `src/routes/customers.ts`, `src/services/customer-types.ts`, `src/db/work.ts`, `src/routes/tasks.ts`, `src/services/followup-reminders.ts`, `src/index.ts`, `public/admin/index.html`, `public/admin/admin.js`, `public/admin/followup-center.js`, and related route modules.
+
+### Results
+- **Customer audit: Partial pass.** Canonical customer profiles, soft archive, assignment scoping, activity logging, linked leads, and non-admin source-field redaction exist. Gaps: advisory-only dedupe (no merge/blocking workflow), no E.164 canonical phone storage, coarse lifecycle, no unified customer timeline/profile view, limited segmentation/search/sort/pagination.
+- **Customer journey: Partial/fail.** Core modules exist (leads, WhatsApp, vehicle requests, loans, contracts, tasks), but end-to-end linkage is fragmented. Leads remain separate with link support but limited flow; WhatsApp broker flow can create/link customers while general conversation linking is not consistently surfaced; vehicle requests are broker-distribution oriented; loans/contracts link to customers; test-drive-to-customer linkage was not evidenced in routes.
+- **Follow-up audit: Partial pass.** Solid core: create/link to customer, owner-only reassignment, status/outcome/reschedule/cancel flows, Kigali datetime display/input, due/overdue detection, in-app reminders (due 15-min window / overdue daily bucket) to assigned employee with dedupe. Gaps: no manager escalation, no calendar/weekly planner or workload view, limited automatic creation (only user-triggered next follow-up), no task audit timeline UI.
+- **CRM intelligence: Fail.** Dashboard/Follow-up Center show today/overdue/upcoming/open counts, but there is no stale-contact queue, purchase-likelihood/interest scoring, financing/vehicle-waiting customer rollup, opportunity-risk view, employee follow-up performance, or pipeline/conversion funnel.
+- **UI/UX audit: Partial pass.** Follow-up Center is operationally clearer (summary cards, tabs, filters, table actions). Customer Office is dense (create + follow-up + directory in one workspace), lacks a profile-centric detail view, uses prompt/confirm for owner review, and has limited search/filter/sort. Mobile screenshots confirm long, table-heavy pages.
+
+### Priority gaps
+1. Unified customer 360 timeline/profile across leads, WhatsApp, tasks, visits/test drives, loans, contracts, and activity.
+2. Real duplicate management (canonical phone normalization, stronger matching, review/merge workflow).
+3. CRM intelligence and manager visibility (stale/risk queues, pipeline, employee follow-up performance).
+4. Follow-up escalation/automation (owner/manager alerts, event-driven follow-ups, calendar/workload view).
+5. Customer lifecycle/segmentation model and richer filters/sort/pagination.
+
+### Safety/privacy note
+- No PII, secrets, tokens, PINs, OAuth codes, request bodies, message content, or ciphertext included in this audit. Customer source/referrer/seller fields are redacted for non-admin API responses by design.

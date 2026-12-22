@@ -6,7 +6,7 @@ const $ = (sel) => document.querySelector(sel);
 
 let cars = [];
 let loginMode = 'owner';
-let currentSession = { isAdmin: false, employee: null };
+let currentSession = { isAdmin: false, employee: null, permissions: [], roleMeta: null };
 
 /* ===== Appearance ===== */
 const THEME_KEY = 'dm-admin-theme';
@@ -311,7 +311,7 @@ async function checkAuth() {
     try {
         const data = await api('/api/admin/me');
         if (data.isAdmin || data.employee) {
-            currentSession = data;
+            currentSession = { ...data, permissions: data.permissions || [], roleMeta: data.roleMeta || null };
             syncThemeFromSession(data.theme);
             showDashboard();
         }
@@ -341,10 +341,15 @@ async function initLogin() {
             const endpoint = loginMode === 'employee' ? '/api/admin/employee-login' : '/api/admin/login';
             const payload = loginMode === 'employee' ? { email: $('#employeeEmail').value, password } : { password };
             const session = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
-            currentSession = loginMode === 'employee'
-                ? { isAdmin: false, employee: session.employee, theme: session.theme }
-                : { isAdmin: true, employee: null, theme: session.theme };
-            syncThemeFromSession(session.theme);
+            try {
+                const me = await api('/api/admin/me');
+                currentSession = { ...me, permissions: me.permissions || [], roleMeta: me.roleMeta || null, theme: me.theme || session.theme };
+            } catch {
+                currentSession = loginMode === 'employee'
+                    ? { isAdmin: false, employee: session.employee, permissions: [], roleMeta: null, theme: session.theme }
+                    : { isAdmin: true, employee: null, permissions: ['*'], roleMeta: null, theme: session.theme };
+            }
+            syncThemeFromSession(currentSession.theme);
             showDashboard();
         } catch (err) {
             $('#loginError').textContent = err.message || 'Unable to sign in';
@@ -3240,56 +3245,219 @@ function initDiscovery() {
 
 function employeeAllowedViews() {
     if (currentSession.isAdmin) return Object.keys(VIEWS);
-    const role = currentSession.employee?.role;
+    const perms = new Set(currentSession.permissions || []);
+    const has = (p) => perms.has(p);
+    const views = ['dashboard']; // every employee gets a workspace dashboard
+    if (has('customers.read')) views.push('customers');
+    if (has('tasks.read')) views.push('tasks');
+    if (has('leads.read')) views.push('leads');
+    if (has('whatsapp.read')) views.push('whatsapp');
+    if (has('crm.read')) views.push('crm');
+    if (has('finance.read')) views.push('finance');
+    if (has('loans.read')) views.push('loans');
+    if (has('cars.read')) views.push('inventory');
+    if (has('reports.read')) views.push('reports');
+    if (has('vehicle-requests.read')) views.push('vehicle-requests');
+    if (has('charging.read')) views.push('charging');
+    if (has('discovery.read')) views.push('discovery');
+    if (has('showroom.read')) views.push('showroom');
+    if (has('contracts.read')) views.push('contracts');
+    if (has('notifications.read')) views.push('notifications');
+    // fallback for legacy role-only sessions and compatibility checks
     const byRole = {
         sales: ['customers', 'tasks', 'leads', 'whatsapp'],
         operations: ['customers', 'tasks', 'whatsapp', 'crm'],
         finance: ['customers', 'tasks', 'finance', 'loans'],
         viewer: ['reports'],
     };
-    return byRole[role] || [];
+    if (views.length === 1) return byRole[currentSession.employee?.role] || ['dashboard'];
+    return [...new Set(views)];
+}
+
+function employeeAvatarHtml(employee, sizeClass = '') {
+    const name = String(employee?.fullName || 'Employee').trim();
+    const initials = name.split(/\s+/).slice(0, 2).map((p) => p.charAt(0).toUpperCase()).join('') || 'EM';
+    const photo = employee?.profileImagePath ? `<img src="${escapeHtml(employee.profileImagePath)}" alt="">` : `<span>${escapeHtml(initials)}</span>`;
+    return `<span class="ewc-avatar ${sizeClass}" aria-hidden="true">${photo}</span>`;
+}
+
+function renderEmployeeWorkspace() {
+    const badge = document.querySelector('.admin-badge');
+    const name = currentSession.employee?.fullName || (currentSession.isAdmin ? 'Owner' : 'Employee');
+    const role = currentSession.employee?.role || (currentSession.isAdmin ? 'owner' : '');
+    const dept = currentSession.employee?.department || '';
+    const pos = currentSession.employee?.position || '';
+    if (badge) badge.textContent = currentSession.isAdmin ? 'Owner access' : `${name}${pos ? ' — ' + pos : ''}`;
+    let panel = document.getElementById('employeeWorkspaceCard');
+    if (!panel) {
+        const sidebar = document.querySelector('.app-sidebar') || document.querySelector('.sidebar');
+        if (!sidebar) return;
+        panel = document.createElement('div');
+        panel.id = 'employeeWorkspaceCard';
+        panel.className = 'employee-workspace-card';
+        const foot = sidebar.querySelector('.sidebar-foot');
+        if (foot) sidebar.insertBefore(panel, foot);
+        else sidebar.appendChild(panel);
+    }
+    if (currentSession.isAdmin) {
+        panel.innerHTML = `<div class="ewc-head">${employeeAvatarHtml({ fullName: 'Owner' })}<div><div class="ewc-name">Owner</div><div class="ewc-meta">Managing Director / Admin</div></div></div><div class="ewc-meta">Full access</div>`;
+        return;
+    }
+    const responsibilities = (currentSession.roleMeta?.responsibilities || []).slice(0, 4).map(r => `<li>${escapeHtml(r)}</li>`).join('');
+    panel.innerHTML = `
+      <div class="ewc-head">${employeeAvatarHtml(currentSession.employee)}<div>
+        <div class="ewc-name">${escapeHtml(name)}</div>
+        <div class="ewc-meta">${escapeHtml(pos || currentSession.roleMeta?.defaultPosition || role)}${dept ? ' · ' + escapeHtml(dept) : ''}</div>
+      </div></div>
+      <div class="ewc-meta">Role: ${escapeHtml(role)} · Status: ${escapeHtml(currentSession.employee?.status || 'active')}</div>
+      ${responsibilities ? `<ul class="ewc-list">${responsibilities}</ul>` : ''}
+    `;
 }
 
 function applyRoleNavigation() {
     const owner = !!currentSession.isAdmin;
     const allowed = new Set(employeeAllowedViews());
     document.querySelectorAll('.owner-only').forEach((el) => { el.hidden = !owner; });
+    document.querySelectorAll('.employee-only').forEach((el) => { el.hidden = owner; });
     document.querySelectorAll('.nav-item[data-view]').forEach((el) => {
         const view = el.dataset.view;
         el.hidden = owner ? false : !allowed.has(view);
     });
+    const heading = document.getElementById('dashHeading');
+    if (heading) heading.textContent = owner ? 'Executive Overview' : 'My Workspace';
+    const subtitle = document.getElementById('dashSubtitle');
+    if (subtitle) subtitle.textContent = owner ? 'A clear view of customers, operations and business performance.' : 'Your role, responsibilities, assigned tasks and pending activity.';
+    renderEmployeeWorkspace();
     if (!owner && !allowed.has(viewFromHash())) {
-        window.location.hash = allowed.has('customers') ? '#/customers' : allowed.has('reports') ? '#/reports' : '#/access-denied';
+        window.location.hash = '#/dashboard';
     }
 }
 
 async function loadEmployees() {
     const tbody = $('#employeeRows');
     if (!tbody) return;
-    tbody.innerHTML = '<tr><td colspan="5">Loading employees…</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5">Loading employees...</td></tr>';
     try {
         const data = await api('/api/admin/employees');
         const rows = data.employees || [];
         $('#employeeCount').textContent = `${rows.length} account${rows.length === 1 ? '' : 's'}`;
-        tbody.innerHTML = rows.length ? rows.map((employee) => `<tr>
-            <td><strong>${escapeHtml(employee.fullName)}</strong><div class="muted small">${escapeHtml(employee.email)}${employee.phone ? ` · ${escapeHtml(employee.phone)}` : ''}</div></td>
-            <td>${escapeHtml(employee.role)}</td><td><span class="status-pill status-${employee.status === 'active' ? 'active' : 'inactive'}">${escapeHtml(employee.status)}</span></td>
-            <td>${escapeHtml(employee.createdAt || '—')}</td><td><button class="btn-ghost employee-toggle" data-id="${Number(employee.id)}" data-status="${employee.status === 'active' ? 'disabled' : 'active'}">${employee.status === 'active' ? 'Disable' : 'Activate'}</button> <button class="btn-ghost employee-reset" data-id="${Number(employee.id)}">Reset password</button></td>
-        </tr>`).join('') : '<tr><td colspan="5">No employees created yet.</td></tr>';
+        tbody.innerHTML = rows.length ? rows.map((employee) => {
+            const perms = Array.isArray(employee.permissions) ? employee.permissions : [];
+            const permSummary = perms.length ? `${perms.length} permission${perms.length === 1 ? '' : 's'}` : 'No permissions';
+            const statusClass = employee.status === 'active' ? 'active' : (employee.status === 'suspended' ? 'warning' : 'inactive');
+            return `<tr>
+            <td><strong>${escapeHtml(employee.fullName || '')}</strong><div class="muted small">${escapeHtml(employee.email || '')}${employee.phone ? ` &middot; ${escapeHtml(employee.phone)}` : ''}</div><div class="muted small">${escapeHtml(employee.position || '')}</div></td>
+            <td>${escapeHtml(employee.department || '-')}<div class="muted small">${escapeHtml(employee.role || '')}</div></td>
+            <td><span class="status-pill status-${statusClass}">${escapeHtml(employee.status || '')}</span></td>
+            <td><div class="muted small">${escapeHtml(permSummary)}</div><button class="btn-ghost btn-sm employee-perms" data-id="${Number(employee.id)}">Permissions</button></td>
+            <td>
+              <button class="btn-ghost btn-sm employee-edit" data-id="${Number(employee.id)}">Edit</button>
+              <button class="btn-ghost btn-sm employee-toggle" data-id="${Number(employee.id)}" data-status="${employee.status === 'active' ? 'suspended' : 'active'}">${employee.status === 'active' ? 'Suspend' : 'Activate'}</button>
+              <button class="btn-ghost btn-sm employee-reset" data-id="${Number(employee.id)}">Reset password</button>
+              <button class="btn-ghost btn-sm employee-archive" data-id="${Number(employee.id)}">Archive</button>
+            </td>
+        </tr>`;
+        }).join('') : '<tr><td colspan="5">No employees created yet.</td></tr>';
+        window.__employeeRows = rows;
     } catch (err) { tbody.innerHTML = `<tr><td colspan="5" class="error">${escapeHtml(err.message)}</td></tr>`; }
 }
 
+function openEmployeeDialog({ title, subtitle = '', fields = [], permissionGroups = null, submitLabel = 'Save', danger = false }) {
+    return new Promise((resolve) => {
+        const overlay = document.createElement('div');
+        overlay.className = 'modal-overlay';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        const fieldHtml = fields.map((f) => {
+            const val = f.value == null ? '' : String(f.value);
+            const attrs = `name="${escapeHtml(f.name)}" ${f.required ? 'required' : ''} ${f.minLength ? `minlength="${Number(f.minLength)}"` : ''} placeholder="${escapeHtml(f.placeholder || '')}"`;
+            let control;
+            if (f.type === 'select') {
+                control = `<select ${attrs}>${(f.options || []).map((o) => `<option value="${escapeHtml(o.value)}" ${String(o.value) === val ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select>`;
+            } else if (f.type === 'textarea') {
+                control = `<textarea ${attrs} rows="3">${escapeHtml(val)}</textarea>`;
+            } else {
+                control = `<input type="${escapeHtml(f.type || 'text')}" ${attrs} value="${escapeHtml(val)}">`;
+            }
+            return `<label class="employee-dialog-field">${escapeHtml(f.label)}${control}${f.help ? `<small class="muted">${escapeHtml(f.help)}</small>` : ''}</label>`;
+        }).join('');
+        const permHtml = permissionGroups ? permissionGroups.map((group) => `
+          <div class="employee-perm-group">
+            <h4>${escapeHtml(group.group)}</h4>
+            <div class="employee-perm-grid">${group.items.map((item) => `
+              <label class="employee-perm-option"><input type="checkbox" name="perm" value="${escapeHtml(item.key)}" ${item.checked ? 'checked' : ''}><span>${escapeHtml(item.label)}${item.override ? ' <em class="muted small">(override)</em>' : ''}</span></label>
+            `).join('')}</div>
+          </div>`).join('') : '';
+        overlay.innerHTML = `<div class="modal modal-sm">
+          <div class="modal-header"><div><h3>${escapeHtml(title)}</h3>${subtitle ? `<p class="muted small" style="margin:4px 0 0">${escapeHtml(subtitle)}</p>` : ''}</div><button type="button" class="modal-close" aria-label="Close"><i class="fas fa-xmark"></i></button></div>
+          <form>
+            <div class="modal-body">
+              <div class="employee-dialog-error error" hidden></div>
+              ${fieldHtml}
+              ${permHtml}
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn-ghost" data-cancel>Cancel</button>
+              <button type="submit" class="${danger ? 'btn-danger' : 'btn-primary'}">${escapeHtml(submitLabel)}</button>
+            </div>
+          </form>
+        </div>`;
+        document.body.appendChild(overlay);
+        const form = overlay.querySelector('form');
+        const errorBox = overlay.querySelector('.employee-dialog-error');
+        let settled = false;
+        const close = (value) => {
+            if (settled) return;
+            settled = true;
+            document.removeEventListener('keydown', onKey);
+            overlay.remove();
+            resolve(value);
+        };
+        const onKey = (e) => { if (e.key === 'Escape') close(null); };
+        document.addEventListener('keydown', onKey);
+        overlay.querySelector('.modal-close').addEventListener('click', () => close(null));
+        overlay.querySelector('[data-cancel]').addEventListener('click', () => close(null));
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            errorBox.hidden = true;
+            const data = {};
+            fields.forEach((f) => { data[f.name] = String(form.elements[f.name]?.value ?? '').trim(); });
+            if (permissionGroups) {
+                data.permissions = Array.from(form.querySelectorAll('input[name="perm"]:checked')).map((el) => el.value);
+            }
+            close(data);
+        });
+        overlay.querySelector('input,select,textarea')?.focus?.();
+    });
+}
+
 function initEmployeeManagement() {
+    const roleOptions = [
+        { value: 'sales', label: 'Sales' },
+        { value: 'finance', label: 'Finance' },
+        { value: 'operations', label: 'Operations' },
+        { value: 'finance_operations', label: 'Finance & Operations' },
+        { value: 'manager', label: 'Manager' },
+        { value: 'support', label: 'Support' },
+        { value: 'viewer', label: 'Viewer' },
+    ];
+    const deptOptions = ['Management', 'Sales', 'Finance', 'Operations', 'Finance & Operations', 'Support'].map((d) => ({ value: d, label: d }));
+    const statusOptions = ['active', 'suspended', 'disabled', 'archived'].map((s) => ({ value: s, label: s }));
+
     $('#employeeRefresh')?.addEventListener('click', loadEmployees);
     $('#employeeCreate')?.addEventListener('click', async () => {
         const status = $('#employeeStatus');
-        status.textContent = 'Creating…';
+        status.textContent = 'Creating...';
         try {
             await api('/api/admin/employees', { method: 'POST', body: JSON.stringify({
                 fullName: $('#employeeName').value, email: $('#employeeEmailNew').value, phone: $('#employeePhone').value || null,
                 role: $('#employeeRole').value, password: $('#employeePassword').value,
+                department: $('#employeeDepartment')?.value || null,
+                position: $('#employeePosition')?.value || null,
+                responsibilities: $('#employeeResponsibilities')?.value || null,
             }) });
-            ['employeeName','employeeEmailNew','employeePhone','employeePassword'].forEach((id) => { $('#'+id).value = ''; });
+            ['employeeName','employeeEmailNew','employeePhone','employeePassword','employeePosition','employeeResponsibilities'].forEach((id) => { const el = $('#'+id); if (el) el.value = ''; });
             status.textContent = 'Employee account created.';
             await loadEmployees();
         } catch (err) { status.textContent = err.message; }
@@ -3297,10 +3465,87 @@ function initEmployeeManagement() {
     $('#employeeRows')?.addEventListener('click', async (event) => {
         const resetButton = event.target.closest('.employee-reset');
         if (resetButton) {
-            const password = window.prompt('Enter a new password (at least 12 characters):');
-            if (password === null) return;
-            if (password.length < 12) { showToast('Password must be at least 12 characters', 'error'); return; }
-            try { await api(`/api/admin/employees/${resetButton.dataset.id}/reset-password`, { method: 'POST', body: JSON.stringify({ password }) }); showToast('Password reset. The employee must sign in again.'); }
+            const result = await openEmployeeDialog({
+                title: 'Reset employee password',
+                subtitle: 'Share the temporary password securely. Existing sessions will be signed out.',
+                submitLabel: 'Reset password',
+                fields: [{ name: 'password', label: 'New temporary password', type: 'password', required: true, minLength: 12, help: 'At least 12 characters' }],
+            });
+            if (!result) return;
+            try { await api(`/api/admin/employees/${resetButton.dataset.id}/reset-password`, { method: 'POST', body: JSON.stringify({ password: result.password }) }); showToast('Password reset. The employee must sign in again.'); }
+            catch (err) { showToast(err.message, 'error'); }
+            return;
+        }
+        const editBtn = event.target.closest('.employee-edit');
+        if (editBtn) {
+            const id = Number(editBtn.dataset.id);
+            const row = (window.__employeeRows || []).find((r) => Number(r.id) === id);
+            if (!row) return;
+            const result = await openEmployeeDialog({
+                title: 'Edit employee',
+                subtitle: row.email || '',
+                fields: [
+                    { name: 'fullName', label: 'Full name', value: row.fullName || '', required: true },
+                    { name: 'email', label: 'Email', type: 'email', value: row.email || '', required: true },
+                    { name: 'role', label: 'Role', type: 'select', value: row.role || 'sales', options: roleOptions },
+                    { name: 'department', label: 'Department', type: 'select', value: row.department || 'Sales', options: deptOptions },
+                    { name: 'position', label: 'Position', value: row.position || '' },
+                    { name: 'status', label: 'Account status', type: 'select', value: row.status || 'active', options: statusOptions },
+                    { name: 'responsibilities', label: 'Responsibilities', type: 'textarea', value: row.responsibilities || '' },
+                ],
+            });
+            if (!result) return;
+            try {
+                await api(`/api/admin/employees/${id}`, { method: 'PATCH', body: JSON.stringify(result) });
+                showToast('Employee updated.');
+                await loadEmployees();
+            } catch (err) { showToast(err.message, 'error'); }
+            return;
+        }
+        const permsBtn = event.target.closest('.employee-perms');
+        if (permsBtn) {
+            const id = Number(permsBtn.dataset.id);
+            try {
+                const data = await api(`/api/admin/employees/${id}/permissions`);
+                const defaults = new Set(data.defaults || []);
+                const effective = new Set(data.effective || []);
+                const overrides = data.overrides || {};
+                const catalog = data.catalog || [];
+                const groups = [];
+                catalog.forEach((perm) => {
+                    let group = groups.find((g) => g.group === perm.group);
+                    if (!group) { group = { group: perm.group, items: [] }; groups.push(group); }
+                    group.items.push({ key: perm.key, label: perm.label, checked: effective.has(perm.key), override: Object.prototype.hasOwnProperty.call(overrides, perm.key) });
+                });
+                const result = await openEmployeeDialog({
+                    title: 'Employee permissions',
+                    subtitle: `${data.employee?.fullName || ''} · Role: ${data.employee?.role || ''} · Checked = effective access`,
+                    submitLabel: 'Save permissions',
+                    permissionGroups: groups,
+                });
+                if (!result) return;
+                const chosen = new Set(result.permissions || []);
+                const patch = {};
+                catalog.forEach((perm) => {
+                    patch[perm.key] = chosen.has(perm.key) === defaults.has(perm.key) ? null : chosen.has(perm.key);
+                });
+                await api(`/api/admin/employees/${id}/permissions`, { method: 'PUT', body: JSON.stringify({ overrides: patch }) });
+                showToast('Permissions updated.');
+                await loadEmployees();
+            } catch (err) { showToast(err.message, 'error'); }
+            return;
+        }
+        const archiveBtn = event.target.closest('.employee-archive');
+        if (archiveBtn) {
+            const result = await openEmployeeDialog({
+                title: 'Archive employee',
+                subtitle: 'They will be signed out immediately and cannot log in again. Historical records remain intact.',
+                submitLabel: 'Archive account',
+                danger: true,
+                fields: [],
+            });
+            if (!result) return;
+            try { await api(`/api/admin/employees/${archiveBtn.dataset.id}/archive`, { method: 'POST' }); showToast('Employee archived.'); await loadEmployees(); }
             catch (err) { showToast(err.message, 'error'); }
             return;
         }
@@ -4462,7 +4707,7 @@ function renderWhatsAppNumbers(numbers, employees) {
         return '<div class="list-row" style="align-items:flex-start;gap:10px;flex-wrap:wrap">'
             + '<div class="row-main" style="min-width:240px">'
             +   '<div class="row-title">' + escapeHtml(n.displayNumber || n.phoneNumberId) + '</div>'
-            +   '<div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? ' � WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? ' � ' + escapeHtml(n.employeeName) : ' � Shared inbox') + '</div>'
+            +   '<div class="row-meta">Phone ID: ' + escapeHtml(n.phoneNumberId) + (n.wabaId ? '  ·  WABA: ' + escapeHtml(n.wabaId) : '') + (n.employeeName ? '  ·  ' + escapeHtml(n.employeeName) : '  ·  Shared inbox') + '</div>'
             +   '<div class="row-meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'
             +     statusPill(verificationStatus === 'verified', 'Meta verification: ' + (verificationStatus === 'verified' ? 'Verified' : verificationStatus))
             +     statusPill(cloudRegistered, 'Cloud API: ' + (cloudRegistered ? 'Registered' : 'Not registered'))
@@ -5369,8 +5614,85 @@ function integrationRow(name, iconClass, state, detail) {
     </div>`;
 }
 
+/* ===== Role-dependent employee workspace dashboard ===== */
+async function loadEmployeeDashboard() {
+    const grid = $('#dashMetrics');
+    if (!grid) return;
+    const emp = currentSession.employee || {};
+    const role = emp.role || 'employee';
+    const meta = currentSession.roleMeta || {};
+    const perms = new Set(currentSession.permissions || []);
+    const month = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date());
+    if ($('#dashCurrentMonth')) $('#dashCurrentMonth').textContent = month;
+    grid.innerHTML = metricSkeleton().repeat(5);
+
+    const [tasksResult, customersResult, notificationsResult, activityResult] = await Promise.allSettled([
+        perms.has('tasks.read') ? api('/api/tasks') : Promise.resolve({ tasks: [] }),
+        perms.has('customers.read') ? api('/api/customers') : Promise.resolve({ customers: [] }),
+        perms.has('notifications.read') ? api('/api/notifications') : Promise.resolve({ notifications: [], unreadCount: 0 }),
+        api('/api/admin/my-activity'),
+    ]);
+    const tasks = (tasksResult.status === 'fulfilled' && tasksResult.value.tasks) || [];
+    const myTasks = tasks.filter((t) => Number(t.assignedEmployeeId) === Number(emp.id));
+    const pending = myTasks.filter((t) => !['completed', 'cancelled'].includes(t.status));
+    const now = new Date();
+    const overdue = pending.filter((t) => t.dueAt && new Date(t.dueAt) < now);
+    const today = pending.filter((t) => t.dueAt && new Date(t.dueAt).toDateString() === now.toDateString());
+    const upcoming = pending.filter((t) => t.dueAt && new Date(t.dueAt) > now && new Date(t.dueAt).toDateString() !== now.toDateString());
+    const customers = (customersResult.status === 'fulfilled' && customersResult.value.customers) || [];
+    const notifications = (notificationsResult.status === 'fulfilled' && notificationsResult.value.notifications) || [];
+    const unreadCount = (notificationsResult.status === 'fulfilled' && Number(notificationsResult.value.unreadCount)) || 0;
+    const recentActivity = (activityResult.status === 'fulfilled' && activityResult.value.activity) || [];
+    const fmt = (value) => value ? escapeHtml(String(value).slice(0, 16).replace('T', ' ')) : '-';
+
+    const profile = $('#employeeDashboardProfile');
+    if (profile) {
+        const rawResponsibilities = emp.responsibilities || meta.responsibilities || [];
+        const responsibilities = (Array.isArray(rawResponsibilities) ? rawResponsibilities : String(rawResponsibilities).split(/[\n,;]+/))
+            .map((r) => String(r).trim()).filter(Boolean);
+        profile.innerHTML = `
+          <div class="ewc-profile-main">
+            ${employeeAvatarHtml(emp, 'ewc-avatar-lg')}
+            <div>
+              <div class="ewc-profile-name">${escapeHtml(emp.fullName || 'Employee')}</div>
+              <div class="ewc-meta">${escapeHtml(emp.position || meta.defaultPosition || role)}${emp.department || meta.department ? ' · ' + escapeHtml(emp.department || meta.department) : ''}</div>
+              <div class="ewc-profile-badges">
+                <span class="status-pill status-${emp.status === 'active' ? 'active' : 'inactive'}">${escapeHtml(emp.status || 'active')}</span>
+                <span class="ewc-chip">Role: ${escapeHtml(role)}</span>
+                <span class="ewc-chip">${perms.size} permissions</span>
+                ${emp.lastLoginAt ? `<span class="ewc-chip">Last login: ${fmt(emp.lastLoginAt)}</span>` : ''}
+              </div>
+            </div>
+          </div>
+          ${responsibilities.length ? `<div class="ewc-resp"><strong>Responsibilities</strong><ul class="ewc-list">${responsibilities.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul></div>` : ''}
+        `;
+    }
+
+    const cards = [
+        { label: 'My open tasks', value: pending.length, tone: 'info' },
+        { label: 'Overdue', value: overdue.length, tone: overdue.length ? 'danger' : '' },
+        { label: 'Due today', value: today.length, tone: today.length ? 'warning' : '' },
+        { label: 'Unread notifications', value: unreadCount, tone: unreadCount ? 'info' : '' },
+        { label: perms.has('customers.read') ? 'My customers' : 'Recent activities', value: perms.has('customers.read') ? customers.length : recentActivity.length, tone: '' },
+    ];
+    grid.innerHTML = cards.map((c) => `<div class="metric-card ${c.tone || ''}"><span class="metric-label">${escapeHtml(c.label)}</span><strong class="metric-value">${Number(c.value)}</strong></div>`).join('');
+
+    const taskRows = (list) => list.length ? list.slice(0, 5).map((t) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(t.title)}</div><div class="row-meta">${escapeHtml(t.status)} · Due ${fmt(t.dueAt)}</div></div></div>`).join('') : '<span class="settings-status">Nothing here.</span>';
+    if ($('#dashTodayFollowups')) $('#dashTodayFollowups').innerHTML = taskRows(today);
+    if ($('#dashOverdueFollowups')) $('#dashOverdueFollowups').innerHTML = taskRows(overdue);
+    if ($('#dashUpcomingFollowups')) $('#dashUpcomingFollowups').innerHTML = taskRows(upcoming);
+    const recentHeading = document.querySelector('#view-dashboard .executive-panel:nth-of-type(2) .panel-head h3, #view-dashboard .executive-work-grid:last-of-type .executive-panel:nth-child(2) h3');
+    if (recentHeading) recentHeading.textContent = 'Notifications & recent activity';
+    if ($('#dashRecentLeads')) {
+        const notifRows = notifications.slice(0, 5).map((n) => `<div class="list-row"><div class="row-main"><div class="row-title">${n.readAt ? '' : '<i class="fas fa-circle small"></i> '}${escapeHtml(n.title || n.message || 'Notification')}</div><div class="row-meta">${fmt(n.createdAt)}</div></div></div>`).join('');
+        const activityRows = recentActivity.slice(0, 5).map((a) => `<div class="list-row"><div class="row-main"><div class="row-title">${escapeHtml(a.action)}</div><div class="row-meta">${escapeHtml(a.subjectType)} #${Number(a.subjectId)} · ${fmt(a.createdAt)}</div></div></div>`).join('');
+        $('#dashRecentLeads').innerHTML = (notifRows || '<span class="settings-status">No notifications.</span>') + (activityRows ? `<div class="ewc-divider"></div><strong class="ewc-subhead">Recent activity</strong>${activityRows}` : '');
+    }
+}
+
 /* ===== Executive Overview (only verified live records are counted) ===== */
 async function loadDashboard() {
+    if (!currentSession.isAdmin) return loadEmployeeDashboard();
     const grid = $('#dashMetrics');
     if (!grid) return;
     const month = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date());
