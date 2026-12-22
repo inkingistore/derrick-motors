@@ -3345,17 +3345,13 @@ async function loadEmployees() {
             const perms = Array.isArray(employee.permissions) ? employee.permissions : [];
             const permSummary = perms.length ? `${perms.length} permission${perms.length === 1 ? '' : 's'}` : 'No permissions';
             const statusClass = employee.status === 'active' ? 'active' : (employee.status === 'suspended' ? 'warning' : 'inactive');
+            const statusLabel = employee.status === 'active' ? 'Active' : employee.status === 'suspended' ? 'Suspended' : employee.status === 'archived' ? 'Archived' : (employee.status || 'Unknown');
             return `<tr>
             <td><strong>${escapeHtml(employee.fullName || '')}</strong><div class="muted small">${escapeHtml(employee.email || '')}${employee.phone ? ` &middot; ${escapeHtml(employee.phone)}` : ''}</div><div class="muted small">${escapeHtml(employee.position || '')}</div></td>
             <td>${escapeHtml(employee.department || '-')}<div class="muted small">${escapeHtml(employee.role || '')}</div></td>
-            <td><span class="status-pill status-${statusClass}">${escapeHtml(employee.status || '')}</span></td>
-            <td><div class="muted small">${escapeHtml(permSummary)}</div><button class="btn-ghost btn-sm employee-perms" data-id="${Number(employee.id)}">Permissions</button></td>
-            <td>
-              <button class="btn-ghost btn-sm employee-edit" data-id="${Number(employee.id)}">Edit</button>
-              <button class="btn-ghost btn-sm employee-toggle" data-id="${Number(employee.id)}" data-status="${employee.status === 'active' ? 'suspended' : 'active'}">${employee.status === 'active' ? 'Suspend' : 'Activate'}</button>
-              <button class="btn-ghost btn-sm employee-reset" data-id="${Number(employee.id)}">Reset password</button>
-              <button class="btn-ghost btn-sm employee-archive" data-id="${Number(employee.id)}">Archive</button>
-            </td>
+            <td><span class="status-pill status-${statusClass}">${escapeHtml(statusLabel)}</span></td>
+            <td><div class="muted small">${escapeHtml(permSummary)}</div></td>
+            <td><button class="btn-ghost btn-sm employee-manage" data-id="${Number(employee.id)}"><i class="fas fa-sliders"></i> Manage</button></td>
         </tr>`;
         }).join('') : '<tr><td colspan="5">No employees created yet.</td></tr>';
         window.__employeeRows = rows;
@@ -3388,7 +3384,7 @@ function openEmployeeDialog({ title, subtitle = '', fields = [], permissionGroup
               <label class="employee-perm-option"><input type="checkbox" name="perm" value="${escapeHtml(item.key)}" ${item.checked ? 'checked' : ''}><span>${escapeHtml(item.label)}${item.override ? ' <em class="muted small">(override)</em>' : ''}</span></label>
             `).join('')}</div>
           </div>`).join('') : '';
-        overlay.innerHTML = `<div class="modal modal-sm">
+        overlay.innerHTML = `<div class=\"modal ${permissionGroups ? 'modal-md' : 'modal-sm'}\">`
           <div class="modal-header"><div><h3>${escapeHtml(title)}</h3>${subtitle ? `<p class="muted small" style="margin:4px 0 0">${escapeHtml(subtitle)}</p>` : ''}</div><button type="button" class="modal-close" aria-label="Close"><i class="fas fa-xmark"></i></button></div>
           <form>
             <div class="modal-body">
@@ -3463,24 +3459,29 @@ function initEmployeeManagement() {
         } catch (err) { status.textContent = err.message; }
     });
     $('#employeeRows')?.addEventListener('click', async (event) => {
-        const resetButton = event.target.closest('.employee-reset');
-        if (resetButton) {
-            const result = await openEmployeeDialog({
-                title: 'Reset employee password',
-                subtitle: 'Share the temporary password securely. Existing sessions will be signed out.',
-                submitLabel: 'Reset password',
-                fields: [{ name: 'password', label: 'New temporary password', type: 'password', required: true, minLength: 12, help: 'At least 12 characters' }],
-            });
-            if (!result) return;
-            try { await api(`/api/admin/employees/${resetButton.dataset.id}/reset-password`, { method: 'POST', body: JSON.stringify({ password: result.password }) }); showToast('Password reset. The employee must sign in again.'); }
-            catch (err) { showToast(err.message, 'error'); }
-            return;
-        }
-        const editBtn = event.target.closest('.employee-edit');
-        if (editBtn) {
-            const id = Number(editBtn.dataset.id);
-            const row = (window.__employeeRows || []).find((r) => Number(r.id) === id);
-            if (!row) return;
+        const manageBtn = event.target.closest('.employee-manage');
+        if (!manageBtn) return;
+        const id = Number(manageBtn.dataset.id);
+        const row = (window.__employeeRows || []).find((r) => Number(r.id) === id);
+        if (!row) return;
+
+        const action = await openEmployeeDialog({
+            title: row.fullName || 'Employee account',
+            subtitle: `${row.email || ''} · ${row.role || ''} · ${row.department || 'No department'}`,
+            submitLabel: 'Continue',
+            fields: [
+                { name: 'action', label: 'What do you want to do?', type: 'select', value: 'edit', options: [
+                    { value: 'edit', label: 'Edit details' },
+                    { value: 'permissions', label: 'Manage permissions' },
+                    { value: 'reset', label: 'Reset password' },
+                    { value: row.status === 'active' ? 'suspend' : 'activate', label: row.status === 'active' ? 'Suspend account' : 'Activate account' },
+                    { value: 'archive', label: 'Archive account' },
+                ] },
+            ],
+        });
+        if (!action) return;
+
+        if (action.action === 'edit') {
             const result = await openEmployeeDialog({
                 title: 'Edit employee',
                 subtitle: row.email || '',
@@ -3502,9 +3503,8 @@ function initEmployeeManagement() {
             } catch (err) { showToast(err.message, 'error'); }
             return;
         }
-        const permsBtn = event.target.closest('.employee-perms');
-        if (permsBtn) {
-            const id = Number(permsBtn.dataset.id);
+
+        if (action.action === 'permissions') {
             try {
                 const data = await api(`/api/admin/employees/${id}/permissions`);
                 const defaults = new Set(data.defaults || []);
@@ -3535,26 +3535,42 @@ function initEmployeeManagement() {
             } catch (err) { showToast(err.message, 'error'); }
             return;
         }
-        const archiveBtn = event.target.closest('.employee-archive');
-        if (archiveBtn) {
+
+        if (action.action === 'reset') {
             const result = await openEmployeeDialog({
+                title: 'Reset employee password',
+                subtitle: 'Share the temporary password securely. Existing sessions will be signed out.',
+                submitLabel: 'Reset password',
+                fields: [{ name: 'password', label: 'New temporary password', type: 'password', required: true, minLength: 12, help: 'At least 12 characters' }],
+            });
+            if (!result) return;
+            try { await api(`/api/admin/employees/${id}/reset-password`, { method: 'POST', body: JSON.stringify({ password: result.password }) }); showToast('Password reset. The employee must sign in again.'); }
+            catch (err) { showToast(err.message, 'error'); }
+            return;
+        }
+
+        if (action.action === 'suspend' || action.action === 'activate') {
+            const next = action.action === 'activate' ? 'active' : 'suspended';
+            try { await api(`/api/admin/employees/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status: next }) }); showToast(next === 'active' ? 'Employee activated.' : 'Employee suspended.'); await loadEmployees(); }
+            catch (err) { showToast(err.message, 'error'); }
+            return;
+        }
+
+        if (action.action === 'archive') {
+            const confirm = await openEmployeeDialog({
                 title: 'Archive employee',
                 subtitle: 'They will be signed out immediately and cannot log in again. Historical records remain intact.',
                 submitLabel: 'Archive account',
                 danger: true,
-                fields: [],
+                fields: [{ name: 'confirm', label: 'Type ARCHIVE to confirm', value: '', required: true, placeholder: 'ARCHIVE' }],
             });
-            if (!result) return;
-            try { await api(`/api/admin/employees/${archiveBtn.dataset.id}/archive`, { method: 'POST' }); showToast('Employee archived.'); await loadEmployees(); }
+            if (!confirm || String(confirm.confirm).trim().toUpperCase() !== 'ARCHIVE') return;
+            try { await api(`/api/admin/employees/${id}/archive`, { method: 'POST' }); showToast('Employee archived.'); await loadEmployees(); }
             catch (err) { showToast(err.message, 'error'); }
             return;
         }
-        const button = event.target.closest('.employee-toggle');
-        if (!button) return;
-        button.disabled = true;
-        try { await api(`/api/admin/employees/${button.dataset.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: button.dataset.status }) }); await loadEmployees(); }
-        catch (err) { showToast(err.message, 'error'); button.disabled = false; }
     });
+}    });
 }
 
 /* ===== Owner Approval Center ===== */

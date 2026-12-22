@@ -2000,3 +2000,22 @@ html[data-theme="light"] #dashboard.wa-fullscreen #view-whatsapp { --surface-alt
 .employee-perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 12px; }
 .employee-perm-option { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; font-weight: 500; cursor: pointer; }
 .employee-perm-option input { margin-top: 2px; }
+
+/* Employee management UI cleanup */
+.employee-create-panel { padding: 0; overflow: hidden; }
+.employee-create-summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; }
+.employee-create-summary::-webkit-details-marker { display: none; }
+.employee-create-summary h3 { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 1rem; }
+.employee-create-toggle { color: var(--muted); transition: transform .18s ease; }
+.employee-create-panel[open] .employee-create-toggle { transform: rotate(180deg); }
+.employee-create-body { padding: 0 20px 20px; border-top: 1px solid var(--line, rgba(255,255,255,.08)); }
+.employee-field-block { display: block; margin-top: 14px; }
+.employee-field-block textarea { width: 100%; margin-top: 6px; }
+.employee-table td .btn-sm { white-space: nowrap; }
+.employee-manage { min-width: 96px; }
+.employee-dialog-field select, .employee-dialog-field input, .employee-dialog-field textarea { width: 100%; }
+@media (max-width: 720px) {
+  .employee-create-summary { padding: 14px 16px; }
+  .employee-create-body { padding: 0 16px 16px; }
+  .employee-table th:nth-child(4), .employee-table td:nth-child(4) { display: none; }
+}

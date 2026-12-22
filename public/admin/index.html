@@ -750,10 +750,21 @@
                 </section>
 
                 <!-- ===== Employee Management ===== -->
+                <!-- ===== Employee Management ===== -->
                 <section class="view" id="view-employees" hidden>
-                    <div class="view-head"><div><h2>Employee Management</h2><p class="muted">Create individual staff accounts and control access by role.</p></div><button class="btn-ghost" id="employeeRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
-                    <div class="settings-card"><div class="settings-body">
-                        <div class="settings-field"><div class="settings-label"><strong>Add employee</strong><span>Use a unique work email and a strong temporary password.</span></div>
+                    <div class="view-head">
+                        <div><h2>Employee Management</h2><p class="muted">Create staff accounts, assign roles, and control access from one place.</p></div>
+                        <div class="view-actions">
+                            <button class="btn-ghost" id="employeeRefresh"><i class="fas fa-rotate"></i> Refresh</button>
+                        </div>
+                    </div>
+
+                    <details class="panel employee-create-panel" id="employeeCreatePanel">
+                        <summary class="panel-head employee-create-summary">
+                            <div><h3><i class="fas fa-user-plus"></i> Add employee</h3><span class="muted small">Create a new staff account</span></div>
+                            <span class="employee-create-toggle"><i class="fas fa-chevron-down"></i></span>
+                        </summary>
+                        <div class="employee-create-body">
                             <div class="crm-form-grid">
                                 <label>Full name<input id="employeeName" type="text" maxlength="160" placeholder="Employee full name"></label>
                                 <label>Work email<input id="employeeEmailNew" type="email" maxlength="200" placeholder="name@company.com"></label>
@@ -763,14 +774,17 @@
                                 <label>Role<select id="employeeRole"><option value="sales">Sales</option><option value="finance">Finance</option><option value="operations">Operations</option><option value="finance_operations">Finance &amp; Operations</option><option value="support">Support</option><option value="manager">Manager</option><option value="viewer">Viewer</option></select></label>
                                 <label>Temporary password<input id="employeePassword" type="password" minlength="12" maxlength="200" placeholder="At least 12 characters"></label>
                             </div>
-                            <label>Responsibilities (optional)<textarea id="employeeResponsibilities" rows="2" maxlength="1000" placeholder="What this employee is responsible for"></textarea></label>
+                            <label class="employee-field-block">Responsibilities (optional)<textarea id="employeeResponsibilities" rows="2" maxlength="1000" placeholder="What this employee is responsible for"></textarea></label>
                             <div class="inline-actions"><button class="btn-primary" id="employeeCreate"><i class="fas fa-user-plus"></i> Create employee</button><span class="settings-status" id="employeeStatus"></span></div>
                         </div>
-                    </div></div>
-                    <div class="panel"><div class="panel-head"><h3>Team accounts</h3><span class="muted small" id="employeeCount"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Department / Role</th><th>Status</th><th>Permissions</th><th>Actions</th></tr></thead><tbody id="employeeRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>
-                    <div class="notice"><i class="fas fa-shield-halved"></i><div><strong>Access is restricted by role.</strong> Finance and task permissions are reserved for the modules that will be connected later. Employees cannot manage other employee accounts.</div></div>
-                </section>
+                    </details>
 
+                    <div class="panel">
+                        <div class="panel-head"><h3>Team accounts</h3><span class="muted small" id="employeeCount"></span></div>
+                        <div class="table-wrap"><table class="data-table employee-table"><thead><tr><th>Employee</th><th>Department / Role</th><th>Status</th><th>Access</th><th>Action</th></tr></thead><tbody id="employeeRows"><tr><td colspan="5">Loading?</td></tr></tbody></table></div>
+                    </div>
+                    <div class="notice"><i class="fas fa-shield-halved"></i><div><strong>Access is controlled by role and permissions.</strong> Employees only see what their role allows. Use "Manage" to edit details, permissions, status, or password.</div></div>
+                </section>
                 <!-- ===== Owner Approval Center ===== -->
                 <section class="view" id="view-approvals" hidden>
                     <div class="view-head"><div><h2>Owner Approvals</h2><p class="muted">Review customer source, showroom assistance and commission terms before they become approved business records.</p></div><button class="btn-ghost" id="approvalsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
