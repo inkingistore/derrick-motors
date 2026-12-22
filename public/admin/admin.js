@@ -3474,8 +3474,9 @@ function initEmployeeManagement() {
                     { value: 'edit', label: 'Edit details' },
                     { value: 'permissions', label: 'Manage permissions' },
                     { value: 'reset', label: 'Reset password' },
-                    { value: row.status === 'active' ? 'suspend' : 'activate', label: row.status === 'active' ? 'Suspend account' : 'Activate account' },
-                    { value: 'archive', label: 'Archive account' },
+                    { value: row.status === 'active' ? 'suspend' : 'activate', label: row.status === 'active' ? 'Deactivate (suspend) account' : 'Activate account' },
+                    { value: 'archive', label: 'Archive account (safe remove)' },
+                    { value: 'delete', label: 'Delete permanently (only if no linked records)' },
                 ] },
             ],
         });
@@ -3566,6 +3567,20 @@ function initEmployeeManagement() {
             });
             if (!confirm || String(confirm.confirm).trim().toUpperCase() !== 'ARCHIVE') return;
             try { await api(`/api/admin/employees/${id}/archive`, { method: 'POST' }); showToast('Employee archived.'); await loadEmployees(); }
+            catch (err) { showToast(err.message, 'error'); }
+            return;
+        }
+
+        if (action.action === 'delete') {
+            const confirm = await openEmployeeDialog({
+                title: 'Delete employee permanently',
+                subtitle: 'This only works when the employee has no linked records. If linked records exist, the system will refuse and you should archive/deactivate instead.',
+                submitLabel: 'Delete permanently',
+                danger: true,
+                fields: [{ name: 'confirm', label: 'Type DELETE to confirm', value: '', required: true, placeholder: 'DELETE' }],
+            });
+            if (!confirm || String(confirm.confirm).trim().toUpperCase() !== 'DELETE') return;
+            try { await api(`/api/admin/employees/${id}`, { method: 'DELETE' }); showToast('Employee deleted.'); await loadEmployees(); }
             catch (err) { showToast(err.message, 'error'); }
             return;
         }

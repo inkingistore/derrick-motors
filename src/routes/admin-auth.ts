@@ -248,6 +248,26 @@ adminAuthRouter.post('/employees/:id/archive', requireAdmin, async (req, res) =>
   try { const ok = await employees.archive(id, 'owner'); if (!ok) return res.status(404).json({ error: 'Employee not found' }); return res.json({ ok: true }); } catch (err) { console.error('[admin.employees.archive]', (err as Error).message); return res.status(500).json({ error: 'Could not archive employee' }); }
 });
 
+adminAuthRouter.delete('/employees/:id', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid employee id is required' });
+  try {
+    const result = await employees.deleteIfUnreferenced(id);
+    if (result.reason === 'not_found') return res.status(404).json({ error: 'Employee not found' });
+    if (result.reason === 'referenced') {
+      return res.status(409).json({
+        error: 'Cannot permanently delete this employee because linked records exist. Archive or deactivate the account instead.',
+        refs: result.refs || {},
+      });
+    }
+    return res.json({ ok: true, deleted: true });
+  } catch (err) {
+    console.error('[admin.employees.delete]', (err as Error).message);
+    return res.status(500).json({ error: 'Could not delete employee. Archive or deactivate instead.' });
+  }
+});
+
 adminAuthRouter.get('/employees/:id/permissions', requireAdmin, async (req, res) => {
   if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
   const id = Number(req.params.id);
@@ -275,10 +295,11 @@ adminAuthRouter.put('/employees/:id/permissions', requireAdmin, async (req, res)
   try {
     const employee = await employees.getById(id);
     if (!employee) return res.status(404).json({ error: 'Employee not found' });
+    const normalized: Record<string, boolean | null> = {};
     for (const [perm, value] of Object.entries(overrides)) {
-      if (value === null || value === undefined) await employees.setPermissionOverride(id, perm, null, 'owner');
-      else await employees.setPermissionOverride(id, perm, !!value, 'owner');
+      normalized[perm] = (value === null || value === undefined) ? null : !!value;
     }
+    await employees.replacePermissionOverrides(id, normalized, 'owner');
     return res.json({ ok: true, effective: await employees.effectivePermissions(employee) });
   } catch (err) { console.error('[admin.employees.permissions.update]', (err as Error).message); return res.status(500).json({ error: 'Could not update permissions' }); }
 });

@@ -112,6 +112,39 @@ export const employees = {
     const result = await sql.run(`UPDATE employees SET status='archived', archived_at=COALESCE(archived_at, ${NOW}), auth_version = auth_version + 1, updated_at=${NOW} WHERE id=?`, [id]);
     return result.changes>0;
   },
+  async referenceSummary(id:number): Promise<{total:number; refs: Record<string, number>}> {
+    const checks: Array<[string, string, any[]]> = [
+      ['customer_source', 'SELECT COUNT(*) AS c FROM customers WHERE original_source_seller_employee_id = ?', [id]],
+      ['customer_owner', 'SELECT COUNT(*) AS c FROM customers WHERE current_relationship_owner_employee_id = ?', [id]],
+      ['customer_assignments', 'SELECT COUNT(*) AS c FROM customer_assignments WHERE employee_id = ?', [id]],
+      ['tasks', 'SELECT COUNT(*) AS c FROM followup_tasks WHERE assigned_employee_id = ? OR created_by_employee_id = ?', [id, id]],
+      ['notifications', 'SELECT COUNT(*) AS c FROM employee_notification_preferences WHERE employee_id = ?', [id]],
+      ['whatsapp_numbers', 'SELECT COUNT(*) AS c FROM employee_whatsapp_numbers WHERE employee_id = ?', [id]],
+      ['finance_deals', 'SELECT COUNT(*) AS c FROM finance_deals WHERE assigned_employee_id = ?', [id]],
+      ['owner_approvals', 'SELECT COUNT(*) AS c FROM owner_approval_actions WHERE employee_id = ?', [id]],
+    ];
+    const refs: Record<string, number> = {};
+    let total = 0;
+    for (const [name, q, params] of checks) {
+      try {
+        const row = await sql.get<{c:number| string}>(q, params);
+        const n = Number((row as any)?.c || 0);
+        if (n > 0) { refs[name] = n; total += n; }
+      } catch { /* table may not exist in some envs; ignore */ }
+    }
+    return { total, refs };
+  },
+  async deleteIfUnreferenced(id:number): Promise<{deleted:boolean; reason?:string; refs?:Record<string, number>}> {
+    const existing = await this.getById(id);
+    if (!existing) return { deleted:false, reason:'not_found' };
+    const summary = await this.referenceSummary(id);
+    if (summary.total > 0) return { deleted:false, reason:'referenced', refs: summary.refs };
+    await sql.run(`DELETE FROM employee_permission_overrides WHERE employee_id=?`, [id]).catch(() => undefined);
+    await sql.run(`DELETE FROM employee_notification_preferences WHERE employee_id=?`, [id]).catch(() => undefined);
+    await sql.run(`DELETE FROM employee_notification_whatsapp_deliveries WHERE employee_id=?`, [id]).catch(() => undefined);
+    const result = await sql.run(`DELETE FROM employees WHERE id=?`, [id]);
+    return { deleted: result.changes > 0 };
+  },
   async getPermissionOverrides(employeeId:number): Promise<Record<string, boolean>> { return getPermissionOverrides(employeeId); },
   async setPermissionOverride(employeeId:number, permission:string, allowed:boolean|null, actor?:string): Promise<void> {
     if (!PERMISSION_KEYS.includes(permission)) throw new Error('INVALID_PERMISSION');
@@ -123,6 +156,16 @@ export const employees = {
     if (existing) {
       await sql.run(`UPDATE employee_permission_overrides SET allowed=?, updated_at=${NOW}, created_by=? WHERE id=?`, [allowed ? 1 : 0, actor ?? null, existing.id]);
     } else {
+      await sql.run(`INSERT INTO employee_permission_overrides (employee_id, permission, allowed, created_by) VALUES (?,?,?,?)`, [employeeId, permission, allowed ? 1 : 0, actor ?? null]);
+    }
+  },
+  async replacePermissionOverrides(employeeId:number, overrides: Record<string, boolean | null>, actor?:string): Promise<void> {
+    for (const key of Object.keys(overrides)) {
+      if (!PERMISSION_KEYS.includes(key)) throw new Error('INVALID_PERMISSION');
+    }
+    await sql.run(`DELETE FROM employee_permission_overrides WHERE employee_id=?`, [employeeId]);
+    for (const [permission, allowed] of Object.entries(overrides)) {
+      if (allowed === null || allowed === undefined) continue;
       await sql.run(`INSERT INTO employee_permission_overrides (employee_id, permission, allowed, created_by) VALUES (?,?,?,?)`, [employeeId, permission, allowed ? 1 : 0, actor ?? null]);
     }
   },
