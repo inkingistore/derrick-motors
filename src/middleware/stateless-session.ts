@@ -11,6 +11,8 @@ export interface StatelessSession {
   authVersion?: number;
   principalType?: PrincipalType;
   principalId?: string;
+  sid?: string;
+  remember?: boolean;
 }
 
 function base64UrlEncode(buf: Buffer): string {
@@ -64,6 +66,7 @@ function verify(token: string | undefined, secret: string): StatelessSession | n
       authVersion: Number.isSafeInteger(parsed.authVersion) ? parsed.authVersion : undefined,
       principalType,
       principalId,
+      sid: typeof parsed.sid === 'string' && parsed.sid.trim() ? parsed.sid : undefined,
     };
   } catch {
     return null;
@@ -101,6 +104,7 @@ export function createStatelessSession({
       authVersion: verified.authVersion,
       principalType: verified.principalType,
       principalId: verified.principalId,
+      sid: verified.sid,
     } : {};
     // Attach helper to allow refreshing/clearing
     (req as any).__setStatelessSession = (payload: Partial<StatelessSession>) => {
@@ -111,6 +115,8 @@ export function createStatelessSession({
       const principalId = typeof payload.principalId === 'string' && payload.principalId.trim()
         ? payload.principalId.trim()
         : (principalType === 'owner' ? 'owner' : (employeeId ? String(employeeId) : undefined));
+      const remember = payload.remember !== false;
+      const effectiveTtl = remember ? ttlMs : 12 * 60 * 60 * 1000;
       const sess: StatelessSession = {
         isAdmin,
         employeeId,
@@ -118,7 +124,8 @@ export function createStatelessSession({
         authVersion: payload.authVersion,
         principalType,
         principalId,
-        exp: Date.now() + ttlMs,
+        sid: typeof payload.sid === 'string' && payload.sid.trim() ? payload.sid : undefined,
+        exp: Date.now() + effectiveTtl,
       };
       const signed = sign(sess, secret);
       const secure = secureAuto ? req.secure || req.headers['x-forwarded-proto'] === 'https' : false;
@@ -126,7 +133,7 @@ export function createStatelessSession({
         httpOnly,
         sameSite,
         secure,
-        maxAge: ttlMs,
+        ...(remember ? { maxAge: effectiveTtl } : {}),
         path: '/',
       });
       (req as any).session = {
@@ -136,6 +143,7 @@ export function createStatelessSession({
         authVersion: sess.authVersion,
         principalType: sess.principalType,
         principalId: sess.principalId,
+        sid: sess.sid,
       };
     };
     (req as any).__clearStatelessSession = () => {
@@ -158,6 +166,8 @@ export function createStatelessSession({
           authVersion: verified.authVersion,
           principalType: verified.principalType,
           principalId: verified.principalId,
+          sid: verified.sid,
+          remember: Date.now() + 12 * 60 * 60 * 1000 < verified.exp,
         });
       } catch {
         // ignore

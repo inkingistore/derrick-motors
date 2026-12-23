@@ -10,6 +10,7 @@ import { consumeRateLimit, clientIp } from '../lib/rate-limit';
 import { employees } from '../db/employees';
 import { settings } from '../db/settings';
 import { activity } from '../db/activity';
+import { authSessions, createSessionId, parseUserAgent } from '../db/auth-sessions';
 import { EMPLOYEE_ROLES, PERMISSION_CATALOG, ROLE_META, roleDefaultPermissions, type EmployeeRole } from '../services/employee-access';
 
 export const adminAuthRouter = Router();
@@ -47,13 +48,17 @@ adminAuthRouter.post('/login', async (req, res) => {
     } catch (limitErr) {
       console.error('[admin.login] rate limit unavailable:', (limitErr as Error).message);
     }
-    const { password } = req.body || {};
+    const { password, remember } = req.body || {};
     if (!config.adminPassword) return res.status(500).json({ error: 'Admin password not configured' });
     if (safeEqual(String(password || ''), config.adminPassword)) {
-      (req as any).__setStatelessSession?.({ isAdmin: true, principalType: 'owner', principalId: 'owner' });
-      if (!(req as any).session?.isAdmin) req.session = { isAdmin: true, principalType: 'owner', principalId: 'owner' } as any;
+      const sid = createSessionId();
+      (req as any).__setStatelessSession?.({ isAdmin: true, principalType: 'owner', principalId: 'owner', sid, remember: remember !== false });
+      if (!(req as any).session?.isAdmin) req.session = { isAdmin: true, principalType: 'owner', principalId: 'owner', sid } as any;
+      await authSessions.create({ sid, principalType: 'owner', principalId: 'owner', email: 'owner@derrickmotors.rw', role: 'owner', ip, userAgent: req.headers['user-agent'] || null, expiresAt: new Date(Date.now() + (remember !== false ? config.sessionTtl : 12 * 60 * 60 * 1000)).toISOString() }).catch((e) => console.error('[admin.login.session]', (e as Error).message));
+      await authSessions.logLoginEvent({ principalType: 'owner', principalId: 'owner', email: 'owner@derrickmotors.rw', success: true, ip, userAgent: req.headers['user-agent'] || null }).catch(() => undefined);
       return res.json({ ok: true, principal: { type: 'owner', id: 'owner', role: 'owner' }, theme: await themeForSession((req as any).session) });
     }
+    await authSessions.logLoginEvent({ principalType: 'owner', principalId: 'owner', email: 'owner@derrickmotors.rw', success: false, failureReason: 'wrong_password', ip, userAgent: req.headers['user-agent'] || null }).catch(() => undefined);
     res.status(401).json({ error: 'Wrong password' });
   } catch (err) {
     console.error('[admin.login] error:', (err as Error).message, err);
@@ -61,7 +66,11 @@ adminAuthRouter.post('/login', async (req, res) => {
   }
 });
 
-adminAuthRouter.post('/logout', (req, res) => {
+adminAuthRouter.post('/logout', async (req, res) => {
+  const sid = (req as any).session?.sid;
+  if (sid) {
+    await authSessions.revoke(String(sid), 'logout', (req as any).session?.isAdmin ? 'owner' : `employee:${(req as any).session?.employeeId || ''}`).catch(() => undefined);
+  }
   (req as any).__clearStatelessSession?.();
   req.session = {} as any;
   res.json({ ok: true });
@@ -69,6 +78,21 @@ adminAuthRouter.post('/logout', (req, res) => {
 
 adminAuthRouter.get('/me', async (req, res) => {
   const session = (req as any).session || {};
+  if (session.sid) {
+    try {
+      const active = await authSessions.isActive(String(session.sid));
+      if (!active) {
+        (req as any).__clearStatelessSession?.();
+        return res.json({ isAdmin: false, employee: null, principal: null });
+      }
+      await authSessions.touch(String(session.sid));
+    } catch (err) {
+      console.error('[admin.me.session]', (err as Error).message);
+      // fail closed for sessions that claim a server-side session id
+      (req as any).__clearStatelessSession?.();
+      return res.json({ isAdmin: false, employee: null, principal: null });
+    }
+  }
   if (session.isAdmin) {
     const principal = { type: 'owner' as const, id: String(session.principalId || 'owner'), role: 'owner' as const };
     return res.json({ isAdmin: true, employee: null, principal, theme: await themeForSession(session), permissions: ['*'] });
@@ -147,10 +171,17 @@ adminAuthRouter.post('/employee-login', async (req, res) => {
     }
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
+    const remember = req.body?.remember;
     if (!email || !password || email.length > 200 || password.length > 200) return res.status(400).json({ error: 'Email and password are required' });
     const employee = await employees.authenticate(email, password);
-    if (!employee) return res.status(401).json({ error: 'Invalid employee credentials' });
-    (req as any).__setStatelessSession?.({ isAdmin: false, employeeId: employee.id, employeeRole: employee.role, authVersion: employee.authVersion, principalType: 'employee', principalId: String(employee.id) });
+    if (!employee) {
+      await authSessions.logLoginEvent({ principalType: 'employee', email, success: false, failureReason: 'invalid_credentials', ip, userAgent: req.headers['user-agent'] || null }).catch(() => undefined);
+      return res.status(401).json({ error: 'Invalid employee credentials' });
+    }
+    const sid = createSessionId();
+    (req as any).__setStatelessSession?.({ isAdmin: false, employeeId: employee.id, employeeRole: employee.role, authVersion: employee.authVersion, principalType: 'employee', principalId: String(employee.id), sid, remember: remember !== false });
+    await authSessions.create({ sid, principalType: 'employee', principalId: String(employee.id), employeeId: employee.id, email: employee.email, role: employee.role, ip, userAgent: req.headers['user-agent'] || null, expiresAt: new Date(Date.now() + (remember !== false ? config.sessionTtl : 12 * 60 * 60 * 1000)).toISOString() }).catch((e) => console.error('[admin.employee-login.session]', (e as Error).message));
+    await authSessions.logLoginEvent({ principalType: 'employee', principalId: String(employee.id), employeeId: employee.id, email: employee.email, success: true, ip, userAgent: req.headers['user-agent'] || null }).catch(() => undefined);
     return res.json({
       ok: true,
       employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, role: employee.role, department: employee.department, position: employee.position },
@@ -230,7 +261,7 @@ adminAuthRouter.patch('/employees/:id/status', requireAdmin, async (req, res) =>
   const id = Number(req.params.id);
   const status = req.body?.status;
   if (!Number.isSafeInteger(id) || id < 1 || !['active', 'disabled', 'suspended', 'archived'].includes(status)) return res.status(400).json({ error: 'Valid employee id and status are required' });
-  try { const employee = await employees.setStatus(id, status); if (!employee) return res.status(404).json({ error: 'Employee not found' }); return res.json({ employee }); } catch (err) { console.error('[admin.employees.status]', (err as Error).message); return res.status(500).json({ error: 'Could not update employee status' }); }
+  try { const employee = await employees.setStatus(id, status); if (!employee) return res.status(404).json({ error: 'Employee not found' }); if (status !== 'active') await authSessions.revokeAllForEmployee(id, `status_${status}`, 'owner').catch(() => undefined); return res.json({ employee }); } catch (err) { console.error('[admin.employees.status]', (err as Error).message); return res.status(500).json({ error: 'Could not update employee status' }); }
 });
 
 adminAuthRouter.post('/employees/:id/reset-password', requireAdmin, async (req, res) => {
@@ -238,14 +269,14 @@ adminAuthRouter.post('/employees/:id/reset-password', requireAdmin, async (req, 
   const id = Number(req.params.id);
   const password = String(req.body?.password || '');
   if (!Number.isSafeInteger(id) || id < 1 || password.length < 12 || password.length > 200) return res.status(400).json({ error: 'Valid employee id and a password of at least 12 characters are required' });
-  try { const changed = await employees.resetPassword(id, password); if (!changed) return res.status(404).json({ error: 'Employee not found' }); return res.json({ ok: true }); } catch (err) { console.error('[admin.employees.password]', (err as Error).message); return res.status(500).json({ error: 'Could not reset employee password' }); }
+  try { const changed = await employees.resetPassword(id, password); if (!changed) return res.status(404).json({ error: 'Employee not found' }); await authSessions.revokeAllForEmployee(id, 'password_reset', 'owner').catch(() => undefined); return res.json({ ok: true }); } catch (err) { console.error('[admin.employees.password]', (err as Error).message); return res.status(500).json({ error: 'Could not reset employee password' }); }
 });
 
 adminAuthRouter.post('/employees/:id/archive', requireAdmin, async (req, res) => {
   if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid employee id is required' });
-  try { const ok = await employees.archive(id, 'owner'); if (!ok) return res.status(404).json({ error: 'Employee not found' }); return res.json({ ok: true }); } catch (err) { console.error('[admin.employees.archive]', (err as Error).message); return res.status(500).json({ error: 'Could not archive employee' }); }
+  try { const ok = await employees.archive(id, 'owner'); if (!ok) return res.status(404).json({ error: 'Employee not found' }); await authSessions.revokeAllForEmployee(id, 'archived', 'owner').catch(() => undefined); return res.json({ ok: true }); } catch (err) { console.error('[admin.employees.archive]', (err as Error).message); return res.status(500).json({ error: 'Could not archive employee' }); }
 });
 
 adminAuthRouter.delete('/employees/:id', requireAdmin, async (req, res) => {
@@ -304,6 +335,61 @@ adminAuthRouter.put('/employees/:id/permissions', requireAdmin, async (req, res)
   } catch (err) { console.error('[admin.employees.permissions.update]', (err as Error).message); return res.status(500).json({ error: 'Could not update permissions' }); }
 });
 
+// Employee may view and revoke only their own sessions.
+adminAuthRouter.get('/my-sessions', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (session.isAdmin) return res.json({ sessions: [] });
+  try { res.json({ sessions: await authSessions.listForEmployee(Number(session.employeeId), 50, session.sid || null) }); }
+  catch (err) { console.error('[admin.my-sessions]', (err as Error).message); res.status(500).json({ error: 'Could not load your sessions' }); }
+});
+
+adminAuthRouter.post('/my-sessions/revoke-all', requireAdmin, async (req, res) => {
+  const session = (req as any).session || {};
+  if (session.isAdmin) return res.json({ ok: true, revoked: 0 });
+  const revoked = await authSessions.revokeAllForEmployee(Number(session.employeeId), 'self_revoke_all', `employee:${Number(session.employeeId)}`).catch(() => 0);
+  (req as any).__clearStatelessSession?.();
+  req.session = {} as any;
+  res.json({ ok: true, revoked });
+});
+
+// ---- Session & login monitoring (owner-only) ----
+adminAuthRouter.get('/sessions', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  try {
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit || 200)));
+    const sessions = await authSessions.listForAdmin(limit, (req as any).session?.sid || null);
+    res.json({ sessions });
+  } catch (err) { console.error('[admin.sessions]', (err as Error).message); res.status(500).json({ error: 'Could not load sessions' }); }
+});
+
+adminAuthRouter.get('/login-events', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  try {
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit || 100)));
+    res.json({ events: await authSessions.listLoginEvents(limit) });
+  } catch (err) { console.error('[admin.login-events]', (err as Error).message); res.status(500).json({ error: 'Could not load login events' }); }
+});
+
+adminAuthRouter.post('/sessions/:id/revoke', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid session id is required' });
+  try {
+    const ok = await authSessions.revokeById(id, 'admin_revoke', 'owner');
+    res.json({ ok });
+  } catch (err) { console.error('[admin.sessions.revoke]', (err as Error).message); res.status(500).json({ error: 'Could not revoke session' }); }
+});
+
+adminAuthRouter.post('/employees/:id/revoke-sessions', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid employee id is required' });
+  try {
+    const revoked = await authSessions.revokeAllForEmployee(id, 'admin_revoke_all', 'owner');
+    res.json({ ok: true, revoked });
+  } catch (err) { console.error('[admin.sessions.revoke-all]', (err as Error).message); res.status(500).json({ error: 'Could not revoke sessions' }); }
+});
+
 // Upload an image (admin only). purpose=car -> /images/cars/, purpose=hero -> /images/hero/
 adminAuthRouter.post('/upload', requireAdmin, upload.single('image'), async (req, res) => {
   if (!(req as any).session?.isAdmin) {
@@ -330,3 +416,4 @@ adminAuthRouter.post('/upload', requireAdmin, upload.single('image'), async (req
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to store image' });
   }
 });
+

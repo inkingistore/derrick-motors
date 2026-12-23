@@ -30,6 +30,7 @@ import { ensureCrmSchema } from './db/crm-schema';
 import { ensureCustomerSchema } from './db/customer-schema';
 import { customersRouter } from './routes/customers';
 import { ensureEmployeeSchema } from './db/employee-schema';
+import { ensureAuthSessionSchema } from './db/auth-session-schema';
 import { ensureWorkSchema } from './db/work-schema';
 import { tasksRouter } from './routes/tasks';
 import { financeRouter } from './routes/finance';
@@ -225,6 +226,7 @@ export function createApp(): Express {
   // CRM then creates the shared activity_events table before requests are served.
   ensureCustomerSchema();
   ensureEmployeeSchema();
+  ensureAuthSessionSchema();
   ensureNotificationsSchema();
   ensureWorkSchema();
   ensureWhatsAppSchema();

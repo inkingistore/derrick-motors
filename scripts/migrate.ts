@@ -60,6 +60,8 @@ const REQUIRED_TABLES = [
   'whatsapp_webhook_events',
   'whatsapp_labels',
   'whatsapp_conversation_labels',
+  'auth_sessions',
+  'auth_login_events',
 ];
 
 const REQUIRED_COLUMNS: Record<string, string[]> = {
@@ -263,6 +265,7 @@ async function main(): Promise<void> {
   const { sql } = await import('../src/db/connection.js');
   await import('../src/db/crm-schema.js');
   const { ensureEmployeeSchema } = await import('../src/db/employee-schema.js');
+  const { ensureAuthSessionSchema } = await import('../src/db/auth-session-schema.js');
   const { ensureWorkSchema } = await import('../src/db/work-schema.js');
   const { ensureWhatsAppSchema } = await import('../src/db/whatsapp-schema.js');
   const { ensureBrokerApplicationSchema } = await import('../src/db/broker-application-schema.js');
@@ -270,6 +273,7 @@ async function main(): Promise<void> {
   const { ensureContractSchema } = await import('../src/db/contract-schema.js');
 
   ensureEmployeeSchema();
+  ensureAuthSessionSchema();
   ensureWorkSchema();
   ensureWhatsAppSchema();
   ensureBrokerApplicationSchema();

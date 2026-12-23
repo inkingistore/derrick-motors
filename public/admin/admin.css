@@ -2019,3 +2019,10 @@ html[data-theme="light"] #dashboard.wa-fullscreen #view-whatsapp { --surface-alt
   .employee-create-body { padding: 0 16px 16px; }
   .employee-table th:nth-child(4), .employee-table td:nth-child(4) { display: none; }
 }
+
+/* Auth session UI */
+.login-remember { display:flex; align-items:center; gap:8px; font-size:.88rem; color:var(--muted); margin:10px 0 4px; cursor:pointer; }
+.login-remember input { width:auto; }
+.session-table .inline-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.my-device-row { padding:10px 0; border-bottom:1px solid var(--border); }
+.my-device-row:last-child { border-bottom:0; }

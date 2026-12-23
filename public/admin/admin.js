@@ -327,7 +327,19 @@ async function initLogin() {
         $('#employeeEmail').required = loginMode === 'employee';
         $('#password').placeholder = loginMode === 'employee' ? 'Enter your employee password' : 'Enter admin password';
         $('#loginModeToggle').textContent = loginMode === 'employee' ? 'Sign in as owner' : 'Sign in as employee';
+        $('#loginHelpText').textContent = loginMode === 'employee'
+            ? 'Use your individual work email and password. Contact the Managing Director if you need a password reset.'
+            : 'Managing Director password. Employees should use the employee sign-in.';
         $('#loginError').textContent = '';
+    });
+
+    $('#forgotPasswordBtn')?.addEventListener('click', () => {
+        $('#loginError').textContent = '';
+        if (loginMode === 'employee') {
+            $('#loginError').textContent = 'Password resets are handled by the Managing Director in Employee Management. Contact them to reset your password.';
+        } else {
+            $('#loginError').textContent = 'Contact your system administrator to recover the Managing Director password.';
+        }
     });
 
     $('#loginForm').addEventListener('submit', async (e) => {
@@ -339,7 +351,10 @@ async function initLogin() {
 
         try {
             const endpoint = loginMode === 'employee' ? '/api/admin/employee-login' : '/api/admin/login';
-            const payload = loginMode === 'employee' ? { email: $('#employeeEmail').value, password } : { password };
+            const remember = $('#rememberSession') ? $('#rememberSession').checked : true;
+            const payload = loginMode === 'employee'
+                ? { email: $('#employeeEmail').value, password, remember }
+                : { password, remember };
             const session = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
             try {
                 const me = await api('/api/admin/me');
@@ -384,6 +399,7 @@ async function initLogout() {
     $('#logoutBtn').addEventListener('click', async () => {
         try { await api('/api/admin/logout', { method: 'POST' }); } catch (e) {}
         currentSession = { isAdmin: false, employee: null };
+        if (window.location.hash) history.replaceState(null, '', window.location.pathname + window.location.search);
         $('#dashboard').style.display = 'none';
         $('#loginScreen').style.display = 'flex';
     });
@@ -3384,7 +3400,7 @@ function openEmployeeDialog({ title, subtitle = '', fields = [], permissionGroup
               <label class="employee-perm-option"><input type="checkbox" name="perm" value="${escapeHtml(item.key)}" ${item.checked ? 'checked' : ''}><span>${escapeHtml(item.label)}${item.override ? ' <em class="muted small">(override)</em>' : ''}</span></label>
             `).join('')}</div>
           </div>`).join('') : '';
-        overlay.innerHTML = `<div class=\"modal ${permissionGroups ? 'modal-md' : 'modal-sm'}\">`
+        overlay.innerHTML = `<div class="modal ${permissionGroups ? 'modal-md' : 'modal-sm'}">
           <div class="modal-header"><div><h3>${escapeHtml(title)}</h3>${subtitle ? `<p class="muted small" style="margin:4px 0 0">${escapeHtml(subtitle)}</p>` : ''}</div><button type="button" class="modal-close" aria-label="Close"><i class="fas fa-xmark"></i></button></div>
           <form>
             <div class="modal-body">
@@ -3585,7 +3601,117 @@ function initEmployeeManagement() {
             return;
         }
     });
-}    });
+}
+
+/* ===== Sessions & Devices ===== */
+function sessionDeviceLabel(s) {
+    return [s.deviceType, s.os, s.browser].filter((x) => x && x !== 'Unknown').join(' · ') || 'Unknown device';
+}
+function sessionStatusLabel(s) {
+    if (s.status === 'active') return 'Active';
+    if (s.status === 'logged_out') return 'Logged out';
+    if (s.status === 'expired') return 'Expired';
+    if (s.status === 'revoked') return 'Revoked';
+    return escapeHtml(String(s.status || ''));
+}
+async function loadSessions() {
+    if (!currentSession.isAdmin) return;
+    const rows = $('#sessionRows');
+    const eventRows = $('#loginEventRows');
+    if (!rows) return;
+    rows.innerHTML = '<tr><td colspan="6">Loading sessions...</td></tr>';
+    if (eventRows) eventRows.innerHTML = '<tr><td colspan="4">Loading login history...</td></tr>';
+    try {
+        const [sessionData, eventData] = await Promise.all([
+            api('/api/admin/sessions'),
+            api('/api/admin/login-events'),
+        ]);
+        const sessions = sessionData.sessions || [];
+        if ($('#sessionCount')) $('#sessionCount').textContent = `${sessions.filter((s) => s.status === 'active').length} active / ${sessions.length} total`;
+        rows.innerHTML = sessions.length ? sessions.map((s) => {
+            const who = s.email || (s.principalType === 'owner' ? 'Managing Director' : `Employee #${s.employeeId || ''}`);
+            const statusClass = s.status === 'active' ? 'active' : s.status === 'revoked' ? 'warning' : 'inactive';
+            return `<tr>
+                <td><strong>${escapeHtml(who)}</strong><div class="muted small">${escapeHtml(s.role || s.principalType || '')}</div></td>
+                <td>${escapeHtml(sessionDeviceLabel(s))}${s.ipAddress ? `<div class="muted small">${escapeHtml(s.ipAddress)}</div>` : ''}</td>
+                <td class="muted small">${escapeHtml(s.createdAt || '')}</td>
+                <td class="muted small">${escapeHtml(s.lastSeenAt || '')}</td>
+                <td><span class="status-pill status-${statusClass}">${sessionStatusLabel(s)}</span>${s.current ? '<div class="muted small">This device</div>' : ''}</td>
+                <td>${s.status === 'active' ? `<div class="inline-actions">${s.current ? '<span class="muted small">Current session</span>' : `<button class="btn-ghost btn-sm session-revoke" data-session-id="${Number(s.id)}">Revoke device</button>`}${s.employeeId ? `<button class="btn-ghost btn-sm session-revoke-all" data-employee-id="${Number(s.employeeId)}">Revoke all</button>` : ''}</div>` : '-'}</td>
+            </tr>`;
+        }).join('') : '<tr><td colspan="6">No login sessions recorded yet.</td></tr>';
+
+        const events = eventData.events || [];
+        if ($('#loginEventCount')) $('#loginEventCount').textContent = `${events.length} recent events`;
+        if (eventRows) eventRows.innerHTML = events.length ? events.map((e) => `<tr>
+            <td>${escapeHtml(e.email || (e.principalType === 'owner' ? 'Managing Director' : 'Unknown'))}</td>
+            <td><span class="status-pill status-${e.success ? 'active' : 'warning'}">${e.success ? 'Success' : 'Failed'}</span>${e.failureReason ? `<div class="muted small">${escapeHtml(e.failureReason)}</div>` : ''}</td>
+            <td>${escapeHtml(sessionDeviceLabel(e))}</td>
+            <td class="muted small">${escapeHtml(e.createdAt || '')}</td>
+        </tr>`).join('') : '<tr><td colspan="4">No login events yet.</td></tr>';
+    } catch (err) {
+        rows.innerHTML = `<tr><td colspan="6" class="error-text">${escapeHtml(err.message || 'Could not load sessions')}</td></tr>`;
+    }
+}
+
+async function openMyDevicesDialog() {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.innerHTML = `<div class="modal modal-md">
+        <div class="modal-header"><div><h3>My active devices</h3><p class="muted small">Sessions signed in with your employee account.</p></div><button type="button" class="modal-close" aria-label="Close"><i class="fas fa-xmark"></i></button></div>
+        <div class="modal-body"><div id="myDevicesList" class="muted">Loading…</div></div>
+        <div class="modal-footer"><button type="button" class="btn-ghost" data-cancel>Close</button><button type="button" class="btn-danger" id="myDevicesRevokeAll">Sign out all my devices</button></div>
+    </div>`;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    const cleanup = () => { document.removeEventListener('keydown', onKey); close(); };
+    overlay.querySelector('.modal-close').addEventListener('click', cleanup);
+    overlay.querySelector('[data-cancel]').addEventListener('click', cleanup);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) cleanup(); });
+    overlay.querySelector('#myDevicesRevokeAll').addEventListener('click', async () => {
+        try {
+            await api('/api/admin/my-sessions/revoke-all', { method: 'POST' });
+            cleanup();
+            showToast('Signed out from all devices.');
+            $('#loginScreen').style.display = 'flex';
+            $('#dashboard').style.display = 'none';
+        } catch (err) { showToast(err.message, 'error'); }
+    });
+    try {
+        const { sessions = [] } = await api('/api/admin/my-sessions');
+        const active = sessions.filter((s) => s.status === 'active');
+        const list = overlay.querySelector('#myDevicesList');
+        if (list) list.innerHTML = active.length ? active.map((s) => `<div class="my-device-row">
+            <strong>${escapeHtml(sessionDeviceLabel(s))}</strong>${s.current ? ' <span class="muted small">(this device)</span>' : ''}
+            <div class="muted small">Signed in ${escapeHtml(s.createdAt || '')} · Last seen ${escapeHtml(s.lastSeenAt || '')}</div>
+        </div>`).join('') : 'No active sessions found.';
+    } catch (err) {
+        const list = overlay.querySelector('#myDevicesList');
+        if (list) list.textContent = err.message || 'Could not load your devices.';
+    }
+}
+
+function initSessions() {
+    $('#myDevicesBtn')?.addEventListener('click', openMyDevicesDialog);
+    $('#sessionsRefresh')?.addEventListener('click', loadSessions);
+    $('#sessionRows')?.addEventListener('click', async (event) => {
+        const one = event.target.closest('.session-revoke');
+        const all = event.target.closest('.session-revoke-all');
+        try {
+            if (one) {
+                await api(`/api/admin/sessions/${Number(one.dataset.sessionId)}/revoke`, { method: 'POST' });
+                showToast('Device session revoked.');
+            } else if (all) {
+                await api(`/api/admin/employees/${Number(all.dataset.employeeId)}/revoke-sessions`, { method: 'POST' });
+                showToast('All sessions revoked for employee.');
+            } else return;
+            await loadSessions();
+        } catch (err) { showToast(err.message, 'error'); }
+    });
 }
 
 /* ===== Owner Approval Center ===== */
@@ -5529,6 +5655,7 @@ const VIEWS = {
     settings: { title: 'Website Settings', subtitle: 'Your public site', load: () => { loadSettings(); loadCategories(); } },
     system: { title: 'System Settings', subtitle: 'Integrations and health', load: () => loadSystem() },
     employees: { title: 'Employee Management', subtitle: 'Staff accounts and access permissions', load: () => loadEmployees() },
+    sessions: { title: 'Sessions & Devices', subtitle: 'Active logins, device recognition and login history', load: () => loadSessions() },
     approvals: { title: 'Owner Approvals', subtitle: 'Owner decisions and verification queue', load: () => loadOwnerApprovals() },
     finance: { title: 'Finance Desk', subtitle: 'Commission receipts, owner-approved shares and payouts', load: () => loadFinanceDesk() },
     loans: { title: 'Loan Applications', subtitle: 'Customer financing applications and bank follow-ups', load: () => loadLoans() },
@@ -6178,7 +6305,8 @@ function initInventoryControls() {
 
 document.addEventListener('DOMContentLoaded', () => {
     initFinanceDesk();
-    initOwnerApprovals();
+    initSessions();
+initOwnerApprovals();
     initLoans();
     initThemeControls();
     initLogin();
