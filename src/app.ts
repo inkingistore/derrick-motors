@@ -31,6 +31,7 @@ import { ensureCustomerSchema } from './db/customer-schema';
 import { customersRouter } from './routes/customers';
 import { ensureEmployeeSchema } from './db/employee-schema';
 import { ensureAuthSessionSchema } from './db/auth-session-schema';
+import { ensureAuthRecoverySchema } from './db/auth-recovery-schema';
 import { ensureWorkSchema } from './db/work-schema';
 import { tasksRouter } from './routes/tasks';
 import { financeRouter } from './routes/finance';
@@ -227,6 +228,7 @@ export function createApp(): Express {
   ensureCustomerSchema();
   ensureEmployeeSchema();
   ensureAuthSessionSchema();
+  ensureAuthRecoverySchema();
   ensureNotificationsSchema();
   ensureWorkSchema();
   ensureWhatsAppSchema();

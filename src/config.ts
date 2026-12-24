@@ -16,6 +16,11 @@ export const config = {
   nodeEnv: process.env.NODE_ENV || 'development',
   siteUrl: SITE_URL,
   adminPassword: (process.env.ADMIN_PASSWORD || '').trim(),
+  // Email bound to the Managing Director owner login. The unified login sends
+  // this email together with the ADMIN_PASSWORD; it never creates an account.
+  // On Vercel, default to the registered Managing Director email until
+  // OWNER_EMAIL is set in the project's dashboard environment variables.
+  ownerEmail: (process.env.OWNER_EMAIL || (process.env.VERCEL ? 'dericmuhirwa@gmail.com' : '')).trim().toLowerCase(),
   sessionSecret: process.env.SESSION_SECRET || 'derick-motors-dev-secret',
   // OpenAI-only AI provider. Gemini has been removed from active use.
   aiProvider: 'openai' as const,

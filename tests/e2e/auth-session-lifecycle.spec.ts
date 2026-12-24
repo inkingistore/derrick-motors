@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ADMIN_PASSWORD, ensureSeedData } from './helpers';
+import { ADMIN_PASSWORD, OWNER_EMAIL, ensureSeedData } from './helpers';
 
 const EMP = {
   fullName: 'Auth Lifecycle QA',
@@ -30,10 +30,11 @@ test.beforeAll(async ({ request }) => {
 test('owner login controls, session monitoring and genuine logout', async ({ page }) => {
   await page.goto('/admin/');
   await expect(page.locator('#loginScreen')).toBeVisible();
-  await expect(page.locator('#employeeEmail')).toBeHidden();
+  await expect(page.locator('#employeeEmail')).toBeVisible();
   await expect(page.locator('#rememberSession')).toBeChecked();
 
-  // Show/hide password
+  // Unified email + password form with show/hide password
+  await page.locator('#employeeEmail').fill(OWNER_EMAIL);
   await page.locator('#password').fill(ADMIN_PASSWORD);
   await expect(page.locator('#password')).toHaveAttribute('type', 'password');
   await page.locator('#togglePassword').click();
@@ -41,9 +42,12 @@ test('owner login controls, session monitoring and genuine logout', async ({ pag
   await page.locator('#togglePassword').click();
   await expect(page.locator('#password')).toHaveAttribute('type', 'password');
 
-  // Forgot password guidance works without exposing credentials
+  // Forgot password opens verified recovery without exposing credentials
   await page.locator('#forgotPasswordBtn').click();
-  await expect(page.locator('#loginError')).toContainText('system administrator');
+  await expect(page.locator('#recoveryPanel')).toBeVisible();
+  await expect(page.locator('#recoveryEmail')).toHaveValue(OWNER_EMAIL);
+  await page.locator('#recoveryBackBtn').click();
+  await expect(page.locator('#loginForm')).toBeVisible();
 
   await page.locator('#loginBtn').click();
   await expect(page.locator('#dashboard')).toBeVisible();
@@ -70,12 +74,12 @@ test('owner login controls, session monitoring and genuine logout', async ({ pag
 
 test('employee login, role-based workspace, My Devices, and logout revocation', async ({ page }) => {
   await page.goto('/admin/');
-  await page.locator('#loginModeToggle').click();
   await expect(page.locator('#employeeEmail')).toBeVisible();
-  await expect(page.locator('#loginHelpText')).toContainText('individual work email');
+  await expect(page.locator('#loginHelpText')).toContainText('registered email and password');
 
   await page.locator('#forgotPasswordBtn').click();
-  await expect(page.locator('#loginError')).toContainText('Managing Director');
+  await expect(page.locator('#recoveryPanel')).toBeVisible();
+  await page.locator('#recoveryBackBtn').click();
 
   // Wrong password is rejected clearly
   await page.locator('#employeeEmail').fill(EMP.email);

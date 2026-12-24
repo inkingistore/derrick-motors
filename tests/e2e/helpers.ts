@@ -4,6 +4,7 @@ import path from 'node:path';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 
 export const ADMIN_PASSWORD = '11223344';
+export const OWNER_EMAIL = process.env.OWNER_EMAIL || 'dericmuhirwa@gmail.com';
 export const QA_EMPLOYEE = {
   fullName: 'QA Sales Agent',
   email: 'qa.sales.e2e@example.com',
@@ -109,6 +110,7 @@ export async function loginAsAdmin(page: Page) {
     password.waitFor({ state: 'visible' }).catch(() => null),
   ]);
   if (await dashboard.isVisible().catch(() => false)) return;
+  await page.locator('#employeeEmail').fill(OWNER_EMAIL);
   await password.fill(ADMIN_PASSWORD);
   await page.locator('#loginBtn').click();
   await dashboard.waitFor({ state: 'visible', timeout: 15000 });

@@ -2021,8 +2021,17 @@ html[data-theme="light"] #dashboard.wa-fullscreen #view-whatsapp { --surface-alt
 }
 
 /* Auth session UI */
-.login-remember { display:flex; align-items:center; gap:8px; font-size:.88rem; color:var(--muted); margin:10px 0 4px; cursor:pointer; }
+.login-remember { display:flex; align-items:center; gap:8px; font-size:.88rem; color:var(--text-muted); margin:10px 0 4px; cursor:pointer; }
 .login-remember input { width:auto; }
+.login-card input[type="email"], .login-card input[type="password"], .login-card input[type="text"] { width:100%; margin-bottom:10px; }
+.login-card .password-field input { margin-bottom:0; }
+.login-info { color:var(--text-muted); font-size:13px; min-height:18px; margin:8px 0 10px; text-align:left; }
+.recovery-divider { display:flex; align-items:center; gap:10px; margin:18px 0 12px; color:var(--text-muted); font-size:11px; text-transform:uppercase; letter-spacing:.08em; }
+.recovery-divider::before, .recovery-divider::after { content:''; flex:1; height:1px; background:var(--border); }
+.recovery-code-display { padding:14px 12px; margin:10px 0; border-radius:var(--radius-sm); background:var(--bg-soft); border:1px dashed var(--border-2); font-family:var(--font-mono); font-size:22px; letter-spacing:.14em; text-align:center; color:var(--text); user-select:all; }
+.recovery-table { width:100%; min-width:620px; border-collapse:collapse; }
+.recovery-table th, .recovery-table td { padding:13px 15px; text-align:left; border-bottom:1px solid var(--border); }
+.recovery-table th { color:var(--text-muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
 .session-table .inline-actions { display:flex; gap:6px; flex-wrap:wrap; }
 .my-device-row { padding:10px 0; border-bottom:1px solid var(--border); }
 .my-device-row:last-child { border-bottom:0; }

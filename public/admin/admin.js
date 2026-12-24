@@ -5,7 +5,6 @@
 const $ = (sel) => document.querySelector(sel);
 
 let cars = [];
-let loginMode = 'owner';
 let currentSession = { isAdmin: false, employee: null, permissions: [], roleMeta: null };
 
 /* ===== Appearance ===== */
@@ -321,48 +320,111 @@ async function checkAuth() {
 }
 
 async function initLogin() {
-    $('#loginModeToggle')?.addEventListener('click', () => {
-        loginMode = loginMode === 'owner' ? 'employee' : 'owner';
-        $('#employeeEmail').hidden = loginMode !== 'employee';
-        $('#employeeEmail').required = loginMode === 'employee';
-        $('#password').placeholder = loginMode === 'employee' ? 'Enter your employee password' : 'Enter admin password';
-        $('#loginModeToggle').textContent = loginMode === 'employee' ? 'Sign in as owner' : 'Sign in as employee';
-        $('#loginHelpText').textContent = loginMode === 'employee'
-            ? 'Use your individual work email and password. Contact the Managing Director if you need a password reset.'
-            : 'Managing Director password. Employees should use the employee sign-in.';
+    const showRecovery = () => {
         $('#loginError').textContent = '';
-    });
+        $('#loginForm').hidden = true;
+        $('#forgotPasswordBtn').hidden = true;
+        $('#loginHelpText').hidden = true;
+        $('#recoveryPanel').hidden = false;
+        const email = ($('#employeeEmail').value || '').trim();
+        $('#recoveryEmail').value = email;
+        $('#recoveryCompleteEmail').value = email;
+        $('#recoveryRequestMessage').textContent = '';
+        $('#recoveryCompleteError').textContent = '';
+        $('#recoveryCompleteMessage').textContent = '';
+    };
+    const hideRecovery = () => {
+        $('#recoveryPanel').hidden = true;
+        $('#loginForm').hidden = false;
+        $('#forgotPasswordBtn').hidden = false;
+        $('#loginHelpText').hidden = false;
+        $('#loginError').textContent = '';
+    };
 
-    $('#forgotPasswordBtn')?.addEventListener('click', () => {
-        $('#loginError').textContent = '';
-        if (loginMode === 'employee') {
-            $('#loginError').textContent = 'Password resets are handled by the Managing Director in Employee Management. Contact them to reset your password.';
-        } else {
-            $('#loginError').textContent = 'Contact your system administrator to recover the Managing Director password.';
+    $('#forgotPasswordBtn')?.addEventListener('click', showRecovery);
+    $('#recoveryBackBtn')?.addEventListener('click', hideRecovery);
+
+    $('#recoveryRequestForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = $('#recoveryRequestBtn');
+        btn.disabled = true;
+        $('#recoveryRequestMessage').textContent = 'Submitting request...';
+        try {
+            const email = $('#recoveryEmail').value.trim();
+            const data = await api('/api/admin/recovery/request', {
+                method: 'POST',
+                body: JSON.stringify({ email }),
+            });
+            $('#recoveryRequestMessage').textContent = data.message || 'If that email belongs to an active employee, the Managing Director has been notified.';
+            $('#recoveryCompleteEmail').value = email;
+            $('#recoveryEmail').value = '';
+        } catch (err) {
+            $('#recoveryRequestMessage').textContent = err.message || 'Could not submit request';
+        } finally {
+            btn.disabled = false;
         }
     });
 
+    $('#recoveryCompleteForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = $('#recoveryCompleteBtn');
+        btn.disabled = true;
+        $('#recoveryCompleteError').textContent = '';
+        $('#recoveryCompleteMessage').textContent = '';
+        try {
+            const email = $('#recoveryCompleteEmail').value.trim();
+            const data = await api('/api/admin/recovery/complete', {
+                method: 'POST',
+                body: JSON.stringify({
+                    email,
+                    code: $('#recoveryCode').value.trim(),
+                    newPassword: $('#recoveryNewPassword').value,
+                }),
+            });
+            $('#recoveryCode').value = '';
+            $('#recoveryNewPassword').value = '';
+            $('#employeeEmail').value = email;
+            $('#password').value = '';
+            hideRecovery();
+            $('#loginError').textContent = data.message || 'Password updated. Sign in with your new password.';
+        } catch (err) {
+            $('#recoveryCompleteError').textContent = err.message || 'Could not reset password';
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    $('#toggleRecoveryPassword').addEventListener('click', () => {
+        const input = $('#recoveryNewPassword');
+        const icon = $('#toggleRecoveryPassword i');
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        icon.className = show ? 'fas fa-eye-slash' : 'fas fa-eye';
+    });
+
+    // One unified login endpoint; the server resolves owner vs employee from email + password.
     $('#loginForm').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const email = $('#employeeEmail').value.trim();
         const password = $('#password').value;
         $('#loginError').textContent = '';
         $('#loginBtn').disabled = true;
         $('#loginBtn').innerHTML = '<span>Signing in...</span><i class="fas fa-spinner fa-spin"></i>';
 
         try {
-            const endpoint = loginMode === 'employee' ? '/api/admin/employee-login' : '/api/admin/login';
             const remember = $('#rememberSession') ? $('#rememberSession').checked : true;
-            const payload = loginMode === 'employee'
-                ? { email: $('#employeeEmail').value, password, remember }
-                : { password, remember };
-            const session = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+            const session = await api('/api/admin/login', {
+                method: 'POST',
+                body: JSON.stringify({ email, password, remember }),
+            });
             try {
                 const me = await api('/api/admin/me');
                 currentSession = { ...me, permissions: me.permissions || [], roleMeta: me.roleMeta || null, theme: me.theme || session.theme };
             } catch {
-                currentSession = loginMode === 'employee'
-                    ? { isAdmin: false, employee: session.employee, permissions: [], roleMeta: null, theme: session.theme }
-                    : { isAdmin: true, employee: null, permissions: ['*'], roleMeta: null, theme: session.theme };
+                const isOwner = session.principal?.type === 'owner';
+                currentSession = isOwner
+                    ? { isAdmin: true, employee: null, permissions: ['*'], roleMeta: null, theme: session.theme }
+                    : { isAdmin: false, employee: session.employee || null, permissions: [], roleMeta: null, theme: session.theme };
             }
             syncThemeFromSession(currentSession.theme);
             showDashboard();
@@ -388,6 +450,12 @@ function showDashboard() {
     $('#dashboard').style.display = 'flex';
     $('#password').value = '';
     $('#employeeEmail').value = '';
+    $('#recoveryCode').value = '';
+    $('#recoveryNewPassword').value = '';
+    $('#recoveryPanel').hidden = true;
+    $('#loginForm').hidden = false;
+    $('#forgotPasswordBtn').hidden = false;
+    $('#loginHelpText').hidden = false;
     $('#loginError').textContent = '';
     applyRoleNavigation();
     if (!window.__routerReady) { initRouter(); window.__routerReady = true; }
@@ -3372,6 +3440,61 @@ async function loadEmployees() {
         }).join('') : '<tr><td colspan="5">No employees created yet.</td></tr>';
         window.__employeeRows = rows;
     } catch (err) { tbody.innerHTML = `<tr><td colspan="5" class="error">${escapeHtml(err.message)}</td></tr>`; }
+    if (currentSession.isAdmin) loadRecoveryRequests();
+}
+
+async function loadRecoveryRequests() {
+    const tbody = $('#recoveryRequestRows');
+    if (!tbody || !currentSession.isAdmin) return;
+    try {
+        const data = await api('/api/admin/recovery/requests');
+        const rows = Array.isArray(data.requests) ? data.requests : [];
+        $('#recoveryRequestCount').textContent = `${rows.length} request${rows.length === 1 ? '' : 's'}`;
+        const labels = { pending: 'Awaiting verification', issued: 'Code issued', used: 'Used', revoked: 'Revoked', expired: 'Expired' };
+        const pills = { pending: 'warning', issued: 'active', used: 'inactive', revoked: 'inactive', expired: 'inactive' };
+        tbody.innerHTML = rows.length ? rows.map((r) => {
+            const status = String(r.status || '');
+            const canIssue = status === 'pending';
+            const canRevoke = status === 'pending' || status === 'issued';
+            return `<tr>
+                <td><strong>${escapeHtml(r.employeeName || r.email)}</strong><div class="muted small">${escapeHtml(r.email || '')}</div></td>
+                <td><span class="status-pill status-${pills[status] || 'inactive'}">${escapeHtml(labels[status] || status)}</span></td>
+                <td class="muted small">${escapeHtml(String(r.requestedAt || ''))}</td>
+                <td class="muted small">${escapeHtml(String(r.expiresAt || '-'))}</td>
+                <td><div class="inline-actions">${canIssue ? `<button class="btn-primary btn-sm recovery-issue" data-id="${Number(r.id)}"><i class="fas fa-key"></i> Issue code</button>` : ''}${canRevoke ? `<button class="btn-ghost btn-sm recovery-revoke" data-id="${Number(r.id)}">Revoke</button>` : ''}</div></td>
+            </tr>`;
+        }).join('') : '<tr><td colspan="5">No password recovery requests.</td></tr>';
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" class="error">${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+function showRecoveryCodeDialog(code, expiresAt) {
+    return new Promise((resolve) => {
+        const overlay = document.createElement('div');
+        overlay.className = 'modal-overlay';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.innerHTML = `<div class="modal modal-sm">
+            <div class="modal-header"><div><h3>Single-use recovery code</h3><p class="muted small" style="margin:4px 0 0">Shown once — verify identity before sharing</p></div><button type="button" class="modal-close" aria-label="Close"><i class="fas fa-xmark"></i></button></div>
+            <div class="modal-body">
+                <p class="muted small">This code expires in 15 minutes and can only be redeemed once. It is not stored in plain text and cannot be shown again.</p>
+                <div class="recovery-code-display">${escapeHtml(code)}</div>
+                <p class="muted small">Expires: ${escapeHtml(String(expiresAt || ''))}</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-ghost" data-copy><i class="fas fa-copy"></i> Copy</button>
+                <button type="button" class="btn-primary" data-done>Done</button>
+            </div>
+        </div>`;
+        const close = () => { overlay.remove(); resolve(); };
+        overlay.querySelector('.modal-close')?.addEventListener('click', close);
+        overlay.querySelector('[data-copy]')?.addEventListener('click', async () => {
+            try { await navigator.clipboard.writeText(code); showToast('Recovery code copied.'); } catch { /* clipboard unavailable */ }
+        });
+        overlay.querySelector('[data-done]')?.addEventListener('click', close);
+        document.body.appendChild(overlay);
+    });
 }
 
 function openEmployeeDialog({ title, subtitle = '', fields = [], permissionGroups = null, submitLabel = 'Save', danger = false }) {
@@ -3458,6 +3581,31 @@ function initEmployeeManagement() {
     const statusOptions = ['active', 'suspended', 'disabled', 'archived'].map((s) => ({ value: s, label: s }));
 
     $('#employeeRefresh')?.addEventListener('click', loadEmployees);
+    $('#recoveryRequestsRefresh')?.addEventListener('click', loadRecoveryRequests);
+    $('#recoveryRequestRows')?.addEventListener('click', async (event) => {
+        const issueBtn = event.target.closest('.recovery-issue');
+        const revokeBtn = event.target.closest('.recovery-revoke');
+        const id = Number(issueBtn?.dataset.id || revokeBtn?.dataset.id || 0);
+        if (!Number.isSafeInteger(id) || id < 1) return;
+        try {
+            if (issueBtn) {
+                issueBtn.disabled = true;
+                const issued = await api(`/api/admin/recovery/requests/${id}/issue`, { method: 'POST' });
+                await showRecoveryCodeDialog(String(issued.code || ''), issued.expiresAt);
+                showToast('Recovery code issued.');
+            } else {
+                revokeBtn.disabled = true;
+                await api(`/api/admin/recovery/requests/${id}/revoke`, { method: 'POST' });
+                showToast('Recovery request revoked.');
+            }
+            await loadRecoveryRequests();
+        } catch (err) {
+            showToast(err.message || 'Could not update recovery request');
+        } finally {
+            if (issueBtn) issueBtn.disabled = false;
+            if (revokeBtn) revokeBtn.disabled = false;
+        }
+    });
     $('#employeeCreate')?.addEventListener('click', async () => {
         const status = $('#employeeStatus');
         status.textContent = 'Creating...';

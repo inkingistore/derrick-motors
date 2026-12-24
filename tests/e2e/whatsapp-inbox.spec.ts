@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { ensureSeedData, loginAsAdmin, QA_CUSTOMER, ADMIN_PASSWORD } from './helpers';
+import { ensureSeedData, loginAsAdmin, QA_CUSTOMER, ADMIN_PASSWORD, OWNER_EMAIL } from './helpers';
 
 let seeded: { employeeId: number; conversationId: number; customerId: number };
 
@@ -44,6 +44,7 @@ test('admin can login and open WhatsApp inbox', async ({ page }) => {
   await page.goto('/admin/');
 
   await expect(page.locator('#password')).toBeVisible();
+  await page.locator('#employeeEmail').fill(OWNER_EMAIL);
   await page.locator('#password').fill(ADMIN_PASSWORD);
   await page.locator('#loginBtn').click();
 

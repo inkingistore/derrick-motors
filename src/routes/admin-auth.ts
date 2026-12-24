@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import path from 'path';
 import crypto from 'crypto';
 import { config } from '../config';
@@ -11,6 +11,7 @@ import { employees } from '../db/employees';
 import { settings } from '../db/settings';
 import { activity } from '../db/activity';
 import { authSessions, createSessionId, parseUserAgent } from '../db/auth-sessions';
+import { authRecovery } from '../db/auth-recovery';
 import { EMPLOYEE_ROLES, PERMISSION_CATALOG, ROLE_META, roleDefaultPermissions, type EmployeeRole } from '../services/employee-access';
 
 export const adminAuthRouter = Router();
@@ -39,32 +40,74 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-adminAuthRouter.post('/login', async (req, res) => {
-  try {
-    const ip = clientIp(req);
+/**
+ * One login page, one authentication flow. The server resolves the principal
+ * solely from the submitted email + password; the client never selects a role
+ * or grants itself privileges.
+ */
+function unifiedLoginHandler(rateLimitNamespace: string) {
+  return async (req: Request, res: Response): Promise<any> => {
     try {
-      const limit = await consumeRateLimit(`admin-login:${ip}`, config.auth.loginMaxAttempts, config.auth.loginWindowMs);
-      if (!limit.allowed) return res.status(429).json({ error: 'Too many login attempts - please wait a few minutes and try again.' });
-    } catch (limitErr) {
-      console.error('[admin.login] rate limit unavailable:', (limitErr as Error).message);
-    }
-    const { password, remember } = req.body || {};
-    if (!config.adminPassword) return res.status(500).json({ error: 'Admin password not configured' });
-    if (safeEqual(String(password || ''), config.adminPassword)) {
+      const ip = clientIp(req);
+      try {
+        const limit = await consumeRateLimit(`${rateLimitNamespace}:${ip}`, config.auth.loginMaxAttempts, config.auth.loginWindowMs);
+        if (!limit.allowed) return res.status(429).json({ error: 'Too many login attempts - please wait a few minutes and try again.' });
+      } catch (limitErr) {
+        console.error('[admin.login] rate limit unavailable:', (limitErr as Error).message);
+      }
+      const body = req.body || {};
+      // Missing email defaults to the Managing Director's registered email for
+      // legacy password-only clients; owner identity always comes from OWNER_EMAIL.
+      const email = String(body.email == null ? '' : body.email).trim().toLowerCase() || config.ownerEmail;
+      const password = String(body.password || '');
+      const remember = body.remember;
+      if (!email || !password || email.length > 200 || password.length > 200) {
+        return res.status(400).json({ error: 'Email and password are required' });
+      }
+      if (!config.adminPassword) return res.status(500).json({ error: 'Admin password not configured' });
+
+      const userAgent = req.headers['user-agent'] || null;
+      const expiresAt = new Date(Date.now() + (remember !== false ? config.sessionTtl : 12 * 60 * 60 * 1000)).toISOString();
+
+      // Owner check first: registered Managing Director email + ADMIN_PASSWORD.
+      if (config.ownerEmail && safeEqual(email, config.ownerEmail)) {
+        if (!safeEqual(password, config.adminPassword)) {
+          await authSessions.logLoginEvent({ principalType: 'owner', principalId: 'owner', email, success: false, failureReason: 'wrong_password', ip, userAgent }).catch(() => undefined);
+          return res.status(401).json({ error: 'Wrong password' });
+        }
+        const sid = createSessionId();
+        (req as any).__setStatelessSession?.({ isAdmin: true, principalType: 'owner', principalId: 'owner', sid, remember: remember !== false });
+        if (!(req as any).session?.isAdmin) req.session = { isAdmin: true, principalType: 'owner', principalId: 'owner', sid } as any;
+        await authSessions.create({ sid, principalType: 'owner', principalId: 'owner', email: config.ownerEmail, role: 'owner', ip, userAgent, expiresAt }).catch((e) => console.error('[admin.login.session]', (e as Error).message));
+        await authSessions.logLoginEvent({ principalType: 'owner', principalId: 'owner', email: config.ownerEmail, success: true, ip, userAgent }).catch(() => undefined);
+        return res.json({ ok: true, principal: { type: 'owner', id: 'owner', role: 'owner' }, theme: await themeForSession((req as any).session) });
+      }
+
+      const employee = await employees.authenticate(email, password);
+      if (!employee) {
+        await authSessions.logLoginEvent({ principalType: 'employee', email, success: false, failureReason: 'invalid_credentials', ip, userAgent }).catch(() => undefined);
+        return res.status(401).json({ error: 'Invalid employee credentials' });
+      }
       const sid = createSessionId();
-      (req as any).__setStatelessSession?.({ isAdmin: true, principalType: 'owner', principalId: 'owner', sid, remember: remember !== false });
-      if (!(req as any).session?.isAdmin) req.session = { isAdmin: true, principalType: 'owner', principalId: 'owner', sid } as any;
-      await authSessions.create({ sid, principalType: 'owner', principalId: 'owner', email: 'owner@derrickmotors.rw', role: 'owner', ip, userAgent: req.headers['user-agent'] || null, expiresAt: new Date(Date.now() + (remember !== false ? config.sessionTtl : 12 * 60 * 60 * 1000)).toISOString() }).catch((e) => console.error('[admin.login.session]', (e as Error).message));
-      await authSessions.logLoginEvent({ principalType: 'owner', principalId: 'owner', email: 'owner@derrickmotors.rw', success: true, ip, userAgent: req.headers['user-agent'] || null }).catch(() => undefined);
-      return res.json({ ok: true, principal: { type: 'owner', id: 'owner', role: 'owner' }, theme: await themeForSession((req as any).session) });
+      (req as any).__setStatelessSession?.({ isAdmin: false, employeeId: employee.id, employeeRole: employee.role, authVersion: employee.authVersion, principalType: 'employee', principalId: String(employee.id), sid, remember: remember !== false });
+      await authSessions.create({ sid, principalType: 'employee', principalId: String(employee.id), employeeId: employee.id, email: employee.email, role: employee.role, ip, userAgent, expiresAt }).catch((e) => console.error('[admin.login.session]', (e as Error).message));
+      await authSessions.logLoginEvent({ principalType: 'employee', principalId: String(employee.id), employeeId: employee.id, email: employee.email, success: true, ip, userAgent }).catch(() => undefined);
+      return res.json({
+        ok: true,
+        employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, role: employee.role, department: employee.department, position: employee.position },
+        principal: { type: 'employee', id: String(employee.id), employeeId: employee.id, role: employee.role },
+        theme: await themeForSession((req as any).session),
+      });
+    } catch (err) {
+      console.error('[admin.login] error:', (err as Error).message, err);
+      return res.status(500).json({ error: 'Internal Server Error' });
     }
-    await authSessions.logLoginEvent({ principalType: 'owner', principalId: 'owner', email: 'owner@derrickmotors.rw', success: false, failureReason: 'wrong_password', ip, userAgent: req.headers['user-agent'] || null }).catch(() => undefined);
-    res.status(401).json({ error: 'Wrong password' });
-  } catch (err) {
-    console.error('[admin.login] error:', (err as Error).message, err);
-    res.status(500).json({ error: 'Internal Server Error' });
-  }
-});
+  };
+}
+
+adminAuthRouter.post('/login', unifiedLoginHandler('admin-login'));
+// Legacy alias to the exact same handler; the frontend always calls /login.
+adminAuthRouter.post('/employee-login', unifiedLoginHandler('employee-login'));
 
 adminAuthRouter.post('/logout', async (req, res) => {
   const sid = (req as any).session?.sid;
@@ -160,37 +203,103 @@ adminAuthRouter.put('/preferences', requireAdmin, async (req, res) => {
   }
 });
 
-adminAuthRouter.post('/employee-login', async (req, res) => {
+const RECOVERY_RATE_MAX = 10;
+const RECOVERY_RATE_WINDOW_MS = config.auth.loginWindowMs;
+
+async function allowRecoveryAttempt(req: Request, res: Response, namespace: string): Promise<boolean> {
   try {
-    const ip = clientIp(req);
-    try {
-      const limit = await consumeRateLimit(`employee-login:${ip}`, config.auth.loginMaxAttempts, config.auth.loginWindowMs);
-      if (!limit.allowed) return res.status(429).json({ error: 'Too many login attempts - please wait a few minutes and try again.' });
-    } catch (limitErr) {
-      console.error('[admin.employee-login] rate limit unavailable:', (limitErr as Error).message);
+    const limit = await consumeRateLimit(`${namespace}:${clientIp(req)}`, RECOVERY_RATE_MAX, RECOVERY_RATE_WINDOW_MS);
+    if (!limit.allowed) {
+      res.status(429).json({ error: 'Too many recovery attempts - please try again later.' });
+      return false;
     }
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const password = String(req.body?.password || '');
-    const remember = req.body?.remember;
-    if (!email || !password || email.length > 200 || password.length > 200) return res.status(400).json({ error: 'Email and password are required' });
-    const employee = await employees.authenticate(email, password);
-    if (!employee) {
-      await authSessions.logLoginEvent({ principalType: 'employee', email, success: false, failureReason: 'invalid_credentials', ip, userAgent: req.headers['user-agent'] || null }).catch(() => undefined);
-      return res.status(401).json({ error: 'Invalid employee credentials' });
+  } catch (limitErr) {
+    console.error('[admin.recovery.rate-limit]', (limitErr as Error).message);
+  }
+  return true;
+}
+
+/** Public: an employee asks to recover their password. Always gives the same response (no email enumeration). */
+adminAuthRouter.post('/recovery/request', async (req, res) => {
+  if (!(await allowRecoveryAttempt(req, res, 'recovery-request'))) return;
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (email && email.length <= 200) {
+    await authRecovery.request(email).catch((e) => console.error('[admin.recovery.request]', (e as Error).message));
+  }
+  return res.json({
+    ok: true,
+    message: 'If that email belongs to an active employee, the Managing Director has been notified to verify your identity and issue a single-use recovery code.',
+  });
+});
+
+/** Public: redeem an owner-issued single-use code and set a new password. */
+adminAuthRouter.post('/recovery/complete', async (req, res) => {
+  if (!(await allowRecoveryAttempt(req, res, 'recovery-complete'))) return;
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const code = String(req.body?.code || '').trim();
+  const newPassword = String(req.body?.newPassword || '');
+  if (!email || email.length > 200 || !code || code.length > 64 || !newPassword) {
+    return res.status(400).json({ error: 'Email, recovery code and new password are required' });
+  }
+  if (newPassword.length < 12 || newPassword.length > 200) {
+    return res.status(400).json({ error: 'New password must be at least 12 characters' });
+  }
+  try {
+    if (!(await authRecovery.redeem(email, code, newPassword))) {
+      return res.status(401).json({ error: 'Invalid or expired recovery code' });
     }
-    const sid = createSessionId();
-    (req as any).__setStatelessSession?.({ isAdmin: false, employeeId: employee.id, employeeRole: employee.role, authVersion: employee.authVersion, principalType: 'employee', principalId: String(employee.id), sid, remember: remember !== false });
-    await authSessions.create({ sid, principalType: 'employee', principalId: String(employee.id), employeeId: employee.id, email: employee.email, role: employee.role, ip, userAgent: req.headers['user-agent'] || null, expiresAt: new Date(Date.now() + (remember !== false ? config.sessionTtl : 12 * 60 * 60 * 1000)).toISOString() }).catch((e) => console.error('[admin.employee-login.session]', (e as Error).message));
-    await authSessions.logLoginEvent({ principalType: 'employee', principalId: String(employee.id), employeeId: employee.id, email: employee.email, success: true, ip, userAgent: req.headers['user-agent'] || null }).catch(() => undefined);
+    return res.json({ ok: true, message: 'Password updated. You can now sign in with your new password.' });
+  } catch (err) {
+    console.error('[admin.recovery.complete]', (err as Error).message);
+    return res.status(401).json({ error: 'Invalid or expired recovery code' });
+  }
+});
+
+/** Owner-only: recovery requests awaiting identity verification or already issued. */
+adminAuthRouter.get('/recovery/requests', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  try {
+    return res.json({ requests: await authRecovery.listRequests() });
+  } catch (err) {
+    console.error('[admin.recovery.list]', (err as Error).message);
+    return res.status(500).json({ error: 'Could not load recovery requests' });
+  }
+});
+
+/** Owner-only: after verifying the employee's identity, issue a single-use code (shown once). */
+adminAuthRouter.post('/recovery/requests/:id/issue', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid recovery request id is required' });
+  try {
+    const issued = await authRecovery.issueCode(id, 'owner');
+    if (!issued) return res.status(404).json({ error: 'Recovery request is unavailable or expired' });
+    // The plaintext code is returned once and never stored or logged.
     return res.json({
       ok: true,
-      employee: { id: employee.id, publicId: employee.publicId, fullName: employee.fullName, email: employee.email, role: employee.role, department: employee.department, position: employee.position },
-      principal: { type: 'employee', id: String(employee.id), employeeId: employee.id, role: employee.role },
-      theme: await themeForSession((req as any).session),
+      code: issued.code,
+      expiresAt: issued.expiresAt,
+      email: issued.email,
+      employeeId: issued.employeeId,
+      notice: 'Share this code with the employee now. It expires in 15 minutes and cannot be shown again.',
     });
   } catch (err) {
-    console.error('[admin.employee-login] error:', (err as Error).message);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    console.error('[admin.recovery.issue]', (err as Error).message);
+    return res.status(500).json({ error: 'Could not issue recovery code' });
+  }
+});
+
+/** Owner-only: revoke a pending request or an unexpired issued code. */
+adminAuthRouter.post('/recovery/requests/:id/revoke', requireAdmin, async (req, res) => {
+  if (!(req as any).session?.isAdmin) return res.status(403).json({ error: 'Owner access required' });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Valid recovery request id is required' });
+  try {
+    if (!(await authRecovery.revokeCode(id))) return res.status(404).json({ error: 'Recovery request is unavailable or already closed' });
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('[admin.recovery.revoke]', (err as Error).message);
+    return res.status(500).json({ error: 'Could not revoke recovery request' });
   }
 });
 

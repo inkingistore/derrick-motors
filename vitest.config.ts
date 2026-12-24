@@ -11,6 +11,8 @@ export default defineConfig({
       NODE_ENV: 'test',
       ADMIN_PASSWORD: 'testpass',
       SESSION_SECRET: 'testsecret',
+      // Email used by the unified login for the Managing Director owner.
+      OWNER_EMAIL: 'owner@derrickmotors.test',
       // Keep uploads/sessions out of the repo during tests.
       UPLOAD_DIR: join(tmpdir(), 'derrick-motors-test', 'uploads'),
       DATA_DIR: join(tmpdir(), 'derrick-motors-test', 'data'),

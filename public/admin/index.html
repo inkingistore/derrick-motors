@@ -23,30 +23,54 @@
 </head>
 <body>
 
-    <!-- ===== Login ===== -->
+    <!-- ===== Unified Login (owner and employees) ===== -->
     <div class="login-screen" id="loginScreen">
         <div class="login-card">
             <div class="login-logo"><img src="/images/logo-mark.png" width="180" height="180" alt="DERRICK Motors"></div>
             <h1>DERRICK <span>Motors</span></h1>
             <p class="login-sub">Admin &amp; Employee Workspace</p>
             <form id="loginForm">
-                <input type="email" id="employeeEmail" placeholder="Work email" aria-label="Employee email" autocomplete="username" hidden>
+                <input type="email" id="employeeEmail" placeholder="Work email" aria-label="Email" autocomplete="username" required>
                 <div class="password-field">
-                    <input type="password" id="password" placeholder="Enter admin password" aria-label="Password" autocomplete="current-password" required>
+                    <input type="password" id="password" placeholder="Enter your password" aria-label="Password" autocomplete="current-password" required>
                     <button type="button" class="toggle-password" id="togglePassword" aria-label="Show password">
                         <i class="fas fa-eye"></i>
                     </button>
                 </div>
                 <label class="login-remember" id="loginRememberWrap"><input type="checkbox" id="rememberSession" checked> Keep me signed in on this device</label>
-                <p class="login-error" id="loginError"></p>
+                <p class="login-error" id="loginError" role="alert"></p>
                 <button type="submit" class="btn-primary" id="loginBtn">
                     <span>Sign In</span>
                     <i class="fas fa-arrow-right"></i>
                 </button>
             </form>
-            <button type="button" class="btn-ghost" id="loginModeToggle" style="width:100%;margin-top:12px">Sign in as employee</button>
-            <button type="button" class="btn-ghost" id="forgotPasswordBtn" style="width:100%;margin-top:6px;font-size:.9rem">Forgot password?</button>
-            <p class="muted small" id="loginHelpText" style="margin-top:10px;text-align:center">Employees use their own work email and password.</p>
+            <button type="button" class="btn-ghost" id="forgotPasswordBtn" style="width:100%;margin-top:12px;font-size:.9rem">Forgot password?</button>
+            <p class="muted small" id="loginHelpText" style="margin-top:10px;text-align:center">Sign in with your registered email and password. Access is set by the server.</p>
+
+            <div id="recoveryPanel" hidden>
+                <div class="recovery-divider"><span>Password recovery</span></div>
+                <p class="muted small" style="text-align:left;margin:0 0 12px">Enter your work email. The Managing Director verifies your identity and issues a single-use recovery code. No email is sent.</p>
+                <form id="recoveryRequestForm">
+                    <input type="email" id="recoveryEmail" placeholder="Work email" aria-label="Recovery email" autocomplete="email" required>
+                    <p class="login-info" id="recoveryRequestMessage" role="status"></p>
+                    <button type="submit" class="btn-primary" id="recoveryRequestBtn">Request recovery code</button>
+                </form>
+                <div class="recovery-divider"><span>Already have a code?</span></div>
+                <form id="recoveryCompleteForm">
+                    <input type="email" id="recoveryCompleteEmail" placeholder="Work email" aria-label="Recovery email" autocomplete="email" required>
+                    <input type="text" id="recoveryCode" placeholder="Single-use recovery code" aria-label="Recovery code" autocomplete="one-time-code" maxlength="64" required>
+                    <div class="password-field">
+                        <input type="password" id="recoveryNewPassword" placeholder="New password (12+ characters)" aria-label="New password" autocomplete="new-password" minlength="12" maxlength="200" required>
+                        <button type="button" class="toggle-password" id="toggleRecoveryPassword" aria-label="Show new password">
+                            <i class="fas fa-eye"></i>
+                        </button>
+                    </div>
+                    <p class="login-error" id="recoveryCompleteError" role="alert"></p>
+                    <p class="login-info" id="recoveryCompleteMessage" role="status"></p>
+                    <button type="submit" class="btn-primary" id="recoveryCompleteBtn">Set new password</button>
+                </form>
+                <button type="button" class="btn-ghost" id="recoveryBackBtn" style="width:100%;margin-top:10px">Back to sign in</button>
+            </div>
         </div>
     </div>
 
@@ -787,6 +811,14 @@
                     <div class="panel">
                         <div class="panel-head"><h3>Team accounts</h3><span class="muted small" id="employeeCount"></span></div>
                         <div class="table-wrap"><table class="data-table employee-table"><thead><tr><th>Employee</th><th>Department / Role</th><th>Status</th><th>Access</th><th>Action</th></tr></thead><tbody id="employeeRows"><tr><td colspan="5">Loading?</td></tr></tbody></table></div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-head">
+                            <h3>Password recovery requests</h3>
+                            <div class="inline-actions"><span class="muted small" id="recoveryRequestCount"></span><button class="btn-ghost btn-sm" id="recoveryRequestsRefresh"><i class="fas fa-rotate"></i> Refresh</button></div>
+                        </div>
+                        <div class="table-wrap"><table class="data-table recovery-table"><thead><tr><th>Employee</th><th>Status</th><th>Requested</th><th>Expires</th><th>Action</th></tr></thead><tbody id="recoveryRequestRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
+                        <p class="muted small" style="padding:0 15px 14px;margin:0">Verify the employee's identity before issuing a code. Issued codes are shown once, expire after 15 minutes, and can be used only once.</p>
                     </div>
                     <div class="notice"><i class="fas fa-shield-halved"></i><div><strong>Access is controlled by role and permissions.</strong> Employees only see what their role allows. Use "Manage" to edit details, permissions, status, or password.</div></div>
                 </section>
